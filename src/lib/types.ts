@@ -6,7 +6,8 @@ export type ViewId =
   | "money"
   | "family"
   | "library"
-  | "journal";
+  | "journal"
+  | "settings";
 
 export type ThemeMode = "light" | "dark";
 export type SceneMode = "dawn" | "day" | "dusk" | "night";

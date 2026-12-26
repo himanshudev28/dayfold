@@ -29,10 +29,11 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { weekdayIndex } from "@/lib/dates";
-import { nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
+import { allows, useNotifyPrefs } from "@/lib/notify";
+import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
 import { parseQuickAdd as readQuickAdd } from "@/lib/quickAdd";
 import { usePlanner } from "@/lib/store";
-import { NAV_ITEMS } from "./AppRail";
+import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
 
 const QUICK_MODES = [
   { id: "Auto", icon: Sparkles },
@@ -254,7 +255,7 @@ export function CommandPalette() {
   if (!commandOpen) return null;
 
   const q = query.trim().toLowerCase();
-  const navMatches = NAV_ITEMS.filter((i) => !q || i.label.toLowerCase().includes(q));
+  const navMatches = [...NAV_ITEMS, SETTINGS_ITEM].filter((i) => !q || i.label.toLowerCase().includes(q));
   const actions = [
     {
       label: "Quick add anything",
@@ -637,12 +638,13 @@ export function CloseDayModal() {
   );
 }
 
-const NUDGE_LOOK: Record<NudgeKind, { Icon: typeof Droplets; tone: string }> = {
+export const NUDGE_LOOK: Record<NudgeKind, { Icon: typeof Droplets; tone: string }> = {
   water: { Icon: Droplets, tone: "#1d8fe1" },
   plant: { Icon: Leaf, tone: "#0e9f6e" },
   block: { Icon: Calendar, tone: "#f5a700" },
   bill: { Icon: Wallet, tone: "#f5a700" },
   habit: { Icon: Repeat, tone: "#e5486a" },
+  task: { Icon: CheckSquare, tone: "#3451e8" },
   focus: { Icon: Sparkles, tone: "#7c5cff" },
   birthday: { Icon: HeartHandshake, tone: "#e5486a" },
 };
@@ -661,13 +663,14 @@ export function LiveToast() {
     resetOpen,
     firstSignIn,
   } = usePlanner();
+  const prefs = useNotifyPrefs();
   const [nudge, setNudge] = useState<(Nudge & { at: number }) | null>(null);
   const dialogOpen = Boolean(
     quickAddOpen || commandOpen || closeDayOpen || notesDrawerOpen || selectedBlockId || resetOpen || firstSignIn
   );
   // The timer reads the latest values without restarting on every edit
-  const latest = useRef({ state, todayKey, busy: false });
-  latest.current = { state, todayKey, busy: dialogOpen || Boolean(toast) };
+  const latest = useRef({ state, todayKey, prefs, busy: false });
+  latest.current = { state, todayKey, prefs, busy: dialogOpen || Boolean(toast) };
 
   useEffect(() => {
     const startedAt = Date.now();
@@ -675,12 +678,15 @@ export function LiveToast() {
     let lastId: string | null = null;
     const tick = setInterval(() => {
       const now = Date.now();
-      const { state, todayKey, busy } = latest.current;
+      const { state, todayKey, prefs, busy } = latest.current;
       if (!nudgeDue(now, startedAt, lastAt)) return;
       // Other windows (account, drawers, weekly review) mark themselves in the page
       if (busy || document.hidden || document.querySelector('[aria-modal="true"]')) return;
       const at = new Date(now);
-      const next = pickNudge(state, todayKey, at.getHours() * 60 + at.getMinutes(), lastId);
+      const skip = notAgain(now, lastAt, lastId);
+      const next = pickNudge(state, todayKey, at.getHours() * 60 + at.getMinutes(), skip, (kind) =>
+        allows(prefs, "site", kind)
+      );
       if (!next) return;
       lastAt = now;
       lastId = next.id;
@@ -694,6 +700,11 @@ export function LiveToast() {
     const hide = setTimeout(() => setNudge(null), 5200);
     return () => clearTimeout(hide);
   }, [nudge]);
+
+  // Switched off while its pop-up is on screen
+  useEffect(() => {
+    if (nudge && !allows(prefs, "site", nudge.kind)) setNudge(null);
+  }, [nudge, prefs]);
 
   const bgMap = {
     green: "#0e9f6e",
@@ -743,7 +754,7 @@ export function LiveToast() {
 
   return (
     <div
-      className="pointer-events-none fixed bottom-[148px] left-4 z-30 md:bottom-6 md:left-28"
+      className="pointer-events-none fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] z-30 md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))]"
       aria-live="polite"
     >
       <AnimatePresence mode="wait">

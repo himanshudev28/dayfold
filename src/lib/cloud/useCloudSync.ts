@@ -34,6 +34,7 @@ import {
   type SyncReport,
 } from "./sync";
 import { createUsage } from "./usage";
+import { removeThisDevice } from "../push/device";
 
 const LAST_UID_KEY = "dayfold_last_uid";
 const USAGE_KEY = "dayfold_cloud_usage";
@@ -341,6 +342,7 @@ export function useCloudSync(options: Options) {
       const pending = engine.current || keyRef.current !== STORAGE_KEY ? unsaved() : 0;
       signingOut.current = true;
       try {
+        await removeThisDevice(); // phone alerts go with the account, and only it can delete them
         await signOutUser();
       } catch {
         notify("Still signed in", "Sign-out did not work. Please try again.");

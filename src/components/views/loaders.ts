@@ -9,6 +9,7 @@ export const VIEW_LOADERS = {
   family: () => import("./FamilyView"),
   library: () => import("./LibraryView"),
   journal: () => import("./JournalView"),
+  settings: () => import("./SettingsView"),
 };
 
 export function preloadView(view: ViewId): void {

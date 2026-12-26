@@ -14,6 +14,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Sun,
   Users,
   Wallet,
@@ -24,11 +25,13 @@ import { preloadView } from "@/components/views/loaders";
 import { accountName } from "@/lib/cloud/auth";
 import { AccountGlyph, AccountPanel, FirstSignInDialog, MoreSheet, useAccountLabel } from "./Account";
 
-export const NAV_ITEMS: {
+interface NavItem {
   id: ViewId;
   label: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-}[] = [
+}
+
+export const NAV_ITEMS: NavItem[] = [
   { id: "today", label: "Today", icon: Home },
   { id: "calendar", label: "Calendar", icon: Calendar },
   { id: "plans", label: "Plans", icon: Mountain },
@@ -38,6 +41,8 @@ export const NAV_ITEMS: {
   { id: "library", label: "Library", icon: BookOpen },
   { id: "journal", label: "Journal", icon: PenLine },
 ];
+/** Apart from the main views: the gear on the rail, More on a phone, and the command palette. */
+export const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: Settings };
 
 export function AppRail() {
   const {
@@ -55,6 +60,7 @@ export function AppRail() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const accountLabel = useAccountLabel();
+  const onSettings = activeView === SETTINGS_ITEM.id;
   // Resetting to the demo would overwrite the online copy
   const canReset = !account && syncStatus === "off";
 
@@ -64,14 +70,18 @@ export function AppRail() {
   return (
     <>
       {/* Desktop Icon Rail */}
-      <aside className="hidden md:flex w-[84px] shrink-0 flex-col items-center justify-between border-r border-[var(--dl-line)] bg-[var(--dl-surface)] py-8 px-3 z-20 select-none [@media(max-height:820px)]:py-3">
+      <aside
+        // Buttons shrink on short windows: 14 of them, and 160px of level ring and gaps
+        style={{ "--rail-btn": "clamp(32px, calc((100dvh - 160px - env(safe-area-inset-top)) / 14), 44px)" } as React.CSSProperties}
+        className="hidden md:flex w-[84px] shrink-0 flex-col items-center justify-between border-r border-[var(--dl-line)] bg-[var(--dl-surface)] py-8 px-3 z-20 select-none [@media(max-height:820px)]:py-3 [@media(max-height:606px)]:overflow-y-auto"
+      >
         <div className="flex flex-col items-center">
           <button
             type="button"
             aria-label="Quick add"
             title="Quick add (N)"
             onClick={() => setQuickAddOpen(true)}
-            className="mb-3 flex h-11 w-11 items-center justify-center rounded-full text-white shadow-md transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+            className="mb-3 flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-full text-white shadow-md transition-transform hover:scale-110 active:scale-95 cursor-pointer"
             style={{ background: "var(--dl-primary)" }}
           >
             <Plus className="h-5 w-5" strokeWidth={2.2} />
@@ -82,7 +92,7 @@ export function AppRail() {
             aria-label="Search and commands"
             title="Search and commands (⌘K)"
             onClick={() => setCommandOpen(true)}
-            className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-primary)] cursor-pointer"
+            className="mb-3 flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-primary)] cursor-pointer"
           >
             <Search className="h-[19px] w-[19px]" strokeWidth={1.9} />
           </button>
@@ -100,14 +110,14 @@ export function AppRail() {
                   onClick={() => setActiveView(item.id)}
                   onPointerEnter={() => preloadView(item.id)}
                   onFocus={() => preloadView(item.id)}
-                  className={`group relative flex h-11 w-11 items-center justify-center rounded-2xl transition-colors cursor-pointer ${
+                  className={`group relative flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-2xl transition-colors cursor-pointer ${
                     active
                       ? "bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
                       : "text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)]"
                   }`}
                 >
                   <Icon className="dl-hop-icon h-[19px] w-[19px]" strokeWidth={active ? 2.1 : 1.75} />
-                  <span className="pointer-events-none absolute left-[56px] z-50 whitespace-nowrap rounded-lg bg-[var(--dl-ink)] px-2.5 py-1 text-[11px] font-semibold text-[var(--dl-bg)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
+                  <span className="pointer-events-none absolute left-[56px] z-50 whitespace-nowrap rounded-lg bg-[var(--dl-ink)] px-2.5 py-1 text-[11px] font-semibold text-[var(--dl-bg)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 [@media(max-height:606px)]:hidden">
                     {item.label}
                   </span>
                   <span className="sr-only">{item.label}</span>
@@ -124,9 +134,25 @@ export function AppRail() {
             aria-haspopup="dialog"
             title={account ? accountName(account) : "Sign in"}
             onClick={() => setAccountOpen(true)}
-            className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
+            className="flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
           >
             <AccountGlyph />
+          </button>
+
+          <button
+            type="button"
+            aria-label={SETTINGS_ITEM.label}
+            title={SETTINGS_ITEM.label}
+            onClick={() => setActiveView(SETTINGS_ITEM.id)}
+            onPointerEnter={() => preloadView(SETTINGS_ITEM.id)}
+            onFocus={() => preloadView(SETTINGS_ITEM.id)}
+            className={`flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-2xl transition-colors cursor-pointer ${
+              onSettings
+                ? "bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
+                : "text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)]"
+            }`}
+          >
+            <SETTINGS_ITEM.icon className="h-[19px] w-[19px]" strokeWidth={onSettings ? 2.1 : 1.8} />
           </button>
 
           <button
@@ -134,7 +160,7 @@ export function AppRail() {
             aria-label={state.theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
             title={state.theme === "light" ? "Dark mode" : "Light mode"}
             onClick={toggleTheme}
-            className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
+            className="flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
           >
             {state.theme === "light" ? (
               <Moon className="h-[19px] w-[19px]" strokeWidth={1.8} />
@@ -149,7 +175,7 @@ export function AppRail() {
               aria-label="Reset demo day"
               title="Reset demo day"
               onClick={requestReset}
-              className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
+              className="flex h-[var(--rail-btn)] w-[var(--rail-btn)] items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
             >
               <RotateCcw className="h-[18px] w-[18px]" strokeWidth={1.8} />
             </button>
@@ -192,7 +218,7 @@ export function AppRail() {
       <button
         type="button"
         onClick={() => setNotesDrawerOpen(true)}
-        className="fixed bottom-20 md:bottom-6 right-4 z-30 flex xl:hidden items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
+        className="fixed bottom-[calc(80px+env(safe-area-inset-bottom))] md:bottom-6 right-[calc(16px+env(safe-area-inset-right))] z-30 flex xl:hidden items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg transition-transform hover:scale-105 active:scale-95 cursor-pointer"
         style={{ background: "var(--dl-ai)" }}
       >
         <NotebookPen className="h-4 w-4" strokeWidth={2} />
@@ -204,7 +230,7 @@ export function AppRail() {
         type="button"
         aria-label="Quick add mobile"
         onClick={() => setQuickAddOpen(true)}
-        className="fixed bottom-[132px] right-4 z-30 flex md:hidden h-12 w-12 items-center justify-center rounded-full text-white shadow-lg cursor-pointer"
+        className="fixed bottom-[calc(132px+env(safe-area-inset-bottom))] right-[calc(16px+env(safe-area-inset-right))] z-30 flex md:hidden h-12 w-12 items-center justify-center rounded-full text-white shadow-lg cursor-pointer"
         style={{ background: "var(--dl-primary)" }}
       >
         <Plus className="h-5 w-5" strokeWidth={2.3} />
@@ -238,9 +264,11 @@ export function AppRail() {
           type="button"
           aria-haspopup="dialog"
           onClick={() => setMoreOpen(true)}
-          className="flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[9px] font-semibold tracking-tight text-[var(--dl-ink-3)] cursor-pointer"
+          className={`flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[9px] font-semibold tracking-tight cursor-pointer ${
+            onSettings ? "text-[var(--dl-primary)]" : "text-[var(--dl-ink-3)]"
+          }`}
         >
-          <Menu className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <Menu className="h-[18px] w-[18px]" strokeWidth={onSettings ? 2.2 : 1.75} />
           <span className="truncate">More</span>
         </button>
       </nav>

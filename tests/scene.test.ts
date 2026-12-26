@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sceneAt } from "../src/lib/scene";
+import { greetingAt, sceneAt } from "../src/lib/scene";
 
 describe("sceneAt", () => {
   it.each([
@@ -16,5 +16,24 @@ describe("sceneAt", () => {
   ])("%s is %s", (time, scene) => {
     const [h, m] = time.split(":").map(Number);
     expect(sceneAt(h * 60 + m)).toBe(scene);
+  });
+});
+
+describe("greetingAt", () => {
+  it.each([
+    ["00:00", "Good night"],
+    ["01:03", "Good night"],
+    ["05:29", "Good night"],
+    ["05:30", "Good morning"],
+    ["11:59", "Good morning"],
+    ["12:00", "Good afternoon"],
+    ["16:59", "Good afternoon"],
+    ["17:00", "Good evening"],
+    ["20:29", "Good evening"],
+    ["20:30", "Good night"],
+    ["23:59", "Good night"],
+  ])("%s is %s", (time, greeting) => {
+    const [h, m] = time.split(":").map(Number);
+    expect(greetingAt(h * 60 + m)).toBe(greeting);
   });
 });

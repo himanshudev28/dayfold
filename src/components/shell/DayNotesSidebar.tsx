@@ -318,7 +318,7 @@ export function DayNotesSidebar() {
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="relative z-10 h-full w-full max-w-[360px] shadow-2xl"
+              className="relative z-10 h-full w-full max-w-[360px] bg-[var(--dl-surface)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
             >
               {content(true)}
             </motion.div>

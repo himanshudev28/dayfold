@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
 import type { NextConfig } from "next";
 
 const EMULATOR = process.env.NEXT_PUBLIC_FIREBASE_EMULATOR === "1";
@@ -48,12 +50,84 @@ const SECURITY_HEADERS = [
   { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
 ];
 
+/** Names one build. An open page compares its own with the one the site sends now. */
+const BUILD = randomUUID();
+const BUILD_HEADER = { key: "X-Dayfold-Build", value: BUILD };
+const ALWAYS_ASK = { key: "Cache-Control", value: "no-cache" };
+
+const publicFiles = ["covers", "family"].flatMap((folder) =>
+  readdirSync(`public/${folder}`)
+    .filter((name) => !name.startsWith("."))
+    .map((name) => `/${folder}/${name}`),
+);
+
+/** Code only some visitors need. The service worker stores it once it has been used, not before. */
+const EXTRAS: [string, RegExp][] = [
+  ["account", /node_modules\/@?firebase\//],
+  ["pdf", /node_modules\/pdfjs-dist\//],
+];
+// The Pages Router's own files and old-browser polyfills: this app never asks for them
+const UNUSED = /^static\/chunks\/(pages\/|main-(?!app)|framework-|polyfills-)/;
+
+interface WebpackModule {
+  resource?: string;
+  modules?: WebpackModule[];
+}
+const holds = (module: WebpackModule, code: RegExp): boolean =>
+  code.test(module.resource ?? "") || Boolean(module.modules?.some((inner) => holds(inner, code)));
+
+/** Writes the list of files public/sw.js stores for offline use. */
+class AppFiles {
+  constructor(private buildId: string) {}
+  // Next does not export webpack's types
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  apply(compiler: any) {
+    const { Compilation, sources } = compiler.webpack;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    compiler.hooks.thisCompilation.tap("AppFiles", (compilation: any) => {
+      // The last stage: file names have their final hashes
+      const at = { name: "AppFiles", stage: Compilation.PROCESS_ASSETS_STAGE_REPORT };
+      compilation.hooks.processAssets.tap(at, () => {
+        const extras: Record<string, string[]> = { account: [], pdf: [] };
+        for (const chunk of compilation.chunks) {
+          const modules = [...compilation.chunkGraph.getChunkModulesIterable(chunk)] as WebpackModule[];
+          const extra = EXTRAS.find(([, code]) => modules.some((module) => holds(module, code)));
+          if (extra) extras[extra[0]].push(...[...chunk.files].map((file: string) => `/_next/${file}`));
+        }
+        const apart = new Set(Object.values(extras).flat());
+        const files = Object.keys(compilation.assets)
+          .filter((name) => /^static\/(chunks|css|media)\//.test(name) && !name.endsWith(".map") && !UNUSED.test(name))
+          .map((name) => `/_next/${name}`)
+          .filter((path) => !apart.has(path));
+        const list = JSON.stringify({ files: [...files, ...publicFiles], extras });
+        compilation.emitAsset(`static/${this.buildId}/app-files.json`, new sources.RawSource(list));
+      });
+    });
+  }
+}
+
 const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  generateBuildId: () => BUILD,
+  webpack(config, { buildId, dev, isServer, webpack }) {
+    config.plugins.push(new webpack.DefinePlugin({ "process.env.DAYFOLD_BUILD": JSON.stringify(buildId) }));
+    if (!dev && !isServer) config.plugins.push(new AppFiles(buildId));
+    return config;
+  },
   async headers() {
-    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+    return [
+      { source: "/:path*", headers: SECURITY_HEADERS },
+      { source: "/", headers: [BUILD_HEADER] },
+      { source: "/sw.js", headers: [ALWAYS_ASK] },
+      { source: "/push-sw.js", headers: [ALWAYS_ASK] },
+      {
+        source: "/clear-cache.txt",
+        // "cache" only: "storage" or "*" would delete the planner and the PDFs
+        headers: [BUILD_HEADER, { key: "Clear-Site-Data", value: '"cache"' }, { key: "Cache-Control", value: "no-store" }],
+      },
+    ];
   },
 };
 

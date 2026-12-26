@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Download, LogOut, Moon, NotebookPen, Search, Sun, Upload, UserRound, X } from "lucide-react";
+import { Download, LogOut, Moon, NotebookPen, Search, Settings, Sun, Upload, UserRound, X } from "lucide-react";
 import { AuthError, CloudUser, MAX_NAME, accountName, prepareSignIn } from "@/lib/cloud/auth";
 import { cloudConfigured } from "@/lib/cloud/client";
 import { formatTimeOfDay, formatDayMonth, toKey } from "@/lib/dates";
@@ -508,7 +508,7 @@ export function MoreSheet({
   onClose: () => void;
   onAccount: () => void;
 }) {
-  const { account, state, setCommandOpen, toggleTheme, setNotesDrawerOpen } = usePlanner();
+  const { account, state, setCommandOpen, toggleTheme, setNotesDrawerOpen, setActiveView } = usePlanner();
   const ref = useDialog<HTMLDivElement>(open, onClose);
   const then = (run: () => void) => () => {
     onClose();
@@ -523,6 +523,7 @@ export function MoreSheet({
       run: toggleTheme,
     },
     { label: "Day notes", icon: <NotebookPen className="h-[18px] w-[18px]" />, run: () => setNotesDrawerOpen(true) },
+    { label: "Settings", icon: <Settings className="h-[18px] w-[18px]" />, run: () => setActiveView("settings") },
   ];
 
   return (

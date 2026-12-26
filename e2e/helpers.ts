@@ -1,4 +1,5 @@
 import { test as base, expect, type Page } from "@playwright/test";
+import type { PlannerState } from "../src/lib/types";
 
 export const VIEWS = ["Today", "Calendar", "Plans", "Health", "Money", "Family", "Library", "Journal"] as const;
 export const STORAGE_KEY = "dayfold_planner_v3";
@@ -31,6 +32,23 @@ export async function open(page: Page) {
 export async function goTo(page: Page, view: (typeof VIEWS)[number]) {
   const rail = page.getByRole("navigation", { name: "Primary" });
   await rail.getByRole("button", { name: view, exact: true }).click();
+}
+
+/** Starts the app on this planner instead of the demo. A reload keeps what the app saved since. */
+export function seedPlanner(page: Page, state: PlannerState) {
+  return page.addInitScript(
+    ([key, json]) => {
+      if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, json);
+    },
+    [STORAGE_KEY, JSON.stringify(state)],
+  );
+}
+
+/** Opens Settings by its address. Its heading is drawn only once the app is running. */
+export async function openSettings(page: Page) {
+  await page.goto("/#settings");
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await ready(page);
 }
 
 /** Longer than the app waits before writing an edit, for checks that nothing changed. */
