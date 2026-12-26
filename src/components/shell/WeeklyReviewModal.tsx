@@ -16,6 +16,9 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { addDays, diffDays, fromKey, weekKeys, weekStart } from "@/lib/dates";
+import { recordFor, weekRecords } from "@/lib/day";
+import { formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 
 interface WeeklyReviewModalProps {
@@ -26,10 +29,8 @@ interface WeeklyReviewModalProps {
 const STEPS = ["Numbers", "Habits", "Highlights", "Goals", "Next week"];
 
 export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
-  const { state, toggleMilestone } = usePlanner();
+  const { state, todayKey, toggleMilestone, saveWeeklyReview } = usePlanner();
   const [step, setStep] = useState(0);
-  const [highlight, setHighlight] = useState("");
-  const [nextFocus, setNextFocus] = useState("");
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -47,11 +48,36 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
 
   if (!open || !mounted) return null;
 
-  const habitsKeptPct = Math.round(
-    (state.habits.reduce((acc, h) => acc + h.days.filter(Boolean).length, 0) /
-      (state.habits.length * 7)) *
-      100
+  const monday = weekStart(todayKey);
+  // ISO week number: the week belongs to the year that holds its Thursday
+  const thursday = addDays(monday, 3);
+  const weekNo = Math.floor(diffDays(`${thursday.slice(0, 4)}-01-01`, thursday) / 7) + 1;
+  const review = state.weeklyReviews[monday] ?? { highlight: "", nextFocus: "" };
+  const patchReview = (p: Partial<typeof review>) => saveWeeklyReview(monday, { ...review, ...p });
+
+  const records = weekRecords(state).filter((r) => r !== null);
+  const lastWeek = weekKeys(addDays(monday, -7))
+    .map((k) => recordFor(state, k))
+    .filter((r) => r !== null);
+  const focusHours = (list: typeof records) => list.reduce((s, r) => s + r.focusMinutes, 0) / 60;
+  const habitsKept = (list: typeof records) =>
+    Math.round(
+      (list.reduce((s, r) => s + r.habitsDone.length, 0) / Math.max(1, state.habits.length * 7)) * 100
+    );
+  const versus = (now: number, before: number, label: string) =>
+    lastWeek.length === 0
+      ? "this week so far"
+      : `${now > before ? "▲" : now < before ? "▼" : "="} vs ${label} last week`;
+  const tasksDone = records.reduce((s, r) => s + r.tasks.length, 0);
+  const tasksTotal = tasksDone + state.tasks.filter((t) => !t.done).length;
+  const focus = focusHours(records);
+  const habitsKeptPct = habitsKept(records);
+  const walked = records.filter((r) => r.steps > 0);
+  const slept = records.flatMap((r) =>
+    r.sleepBedMin === null || r.sleepWakeMin === null ? [] : [(r.sleepWakeMin - r.sleepBedMin + 1440) % 1440]
   );
+  const spent = records.reduce((s, r) => s + r.expenses.reduce((t, e) => t + e.amount, 0), 0);
+  const average = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
 
   return createPortal(
     <div
@@ -91,7 +117,9 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
                   ? "Goals check-in"
                   : "Set next week's tone"}
               </h2>
-              <p className="text-[13px] text-white/85">Week 52 · Monday 21 to today</p>
+              <p className="text-[13px] text-white/85">
+                Week {weekNo} · Monday {fromKey(monday).getDate()} to today
+              </p>
             </div>
             <button
               type="button"
@@ -135,12 +163,12 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
           {step === 0 && (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
               {[
-                { label: "Tasks done", value: "16/27", sub: "63% of the list", icon: CheckCircle2, bg: "var(--dl-soft-violet)", c: "var(--dl-tone-violet)" },
-                { label: "Focus", value: "17.4h", sub: "▼ vs 19.5h last week", icon: Timer, bg: "var(--dl-soft-green)", c: "var(--dl-mint)" },
-                { label: "Habits kept", value: `${habitsKeptPct}%`, sub: "▼ vs 71% last week", icon: Flame, bg: "var(--dl-soft-coral)", c: "var(--dl-coral)" },
-                { label: "Steps a day", value: "5285", sub: "goal 8,000", icon: Footprints, bg: "var(--dl-soft-sky)", c: "var(--dl-sky)" },
-                { label: "Sleep", value: "6.6h", sub: "average a night", icon: Moon, bg: "var(--dl-surface-2)", c: "var(--dl-ink-2)" },
-                { label: "Spent", value: "$277", sub: "this week so far", icon: Wallet, bg: "var(--dl-soft-sun)", c: "var(--dl-amber)" },
+                { label: "Tasks done", value: `${tasksDone}/${tasksTotal}`, sub: tasksTotal ? `${Math.round((tasksDone / tasksTotal) * 100)}% of the list` : "nothing listed", icon: CheckCircle2, bg: "var(--dl-soft-violet)", c: "var(--dl-tone-violet)" },
+                { label: "Focus", value: `${focus.toFixed(1)}h`, sub: versus(focus, focusHours(lastWeek), `${focusHours(lastWeek).toFixed(1)}h`), icon: Timer, bg: "var(--dl-soft-green)", c: "var(--dl-mint)" },
+                { label: "Habits kept", value: `${habitsKeptPct}%`, sub: versus(habitsKeptPct, habitsKept(lastWeek), `${habitsKept(lastWeek)}%`), icon: Flame, bg: "var(--dl-soft-coral)", c: "var(--dl-coral)" },
+                { label: "Steps a day", value: walked.length ? String(Math.round(average(walked.map((r) => r.steps)))) : "—", sub: `goal ${state.stepsGoal.toLocaleString("en-US")}`, icon: Footprints, bg: "var(--dl-soft-sky)", c: "var(--dl-sky)" },
+                { label: "Sleep", value: slept.length ? `${(average(slept) / 60).toFixed(1)}h` : "—", sub: "average a night", icon: Moon, bg: "var(--dl-surface-2)", c: "var(--dl-ink-2)" },
+                { label: "Spent", value: formatMoney(spent, { round: true }), sub: "this week so far", icon: Wallet, bg: "var(--dl-soft-sun)", c: "var(--dl-amber)" },
               ].map((stat) => {
                 const Icon = stat.icon;
                 return (
@@ -195,12 +223,13 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
           {step === 2 && (
             <div className="space-y-3">
               <p className="text-[13.5px] text-[var(--dl-ink-2)]">
-                Write down one win or small moment from Week 52 worth keeping.
+                Write down one win or small moment from Week {weekNo} worth keeping.
               </p>
               <textarea
                 rows={5}
-                value={highlight}
-                onChange={(e) => setHighlight(e.target.value)}
+                value={review.highlight}
+                onChange={(e) => patchReview({ highlight: e.target.value })}
+                aria-label="Highlight of the week"
                 placeholder="Opening the pitch deck with the customer quote clicked everything into place…"
                 className="w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-4 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
               />
@@ -254,8 +283,9 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
               </p>
               <textarea
                 rows={5}
-                value={nextFocus}
-                onChange={(e) => setNextFocus(e.target.value)}
+                value={review.nextFocus}
+                onChange={(e) => patchReview({ nextFocus: e.target.value })}
+                aria-label="Focus for next week"
                 placeholder="Finish Chapter 3, book the Goa flights, and keep mornings screen-free until 08:30."
                 className="w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-4 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
               />

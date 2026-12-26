@@ -28,6 +28,10 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
+import { greetingName } from "@/lib/cloud/auth";
+import { weekdayIndex } from "@/lib/dates";
+import { nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
+import { parseQuickAdd as readQuickAdd } from "@/lib/quickAdd";
 import { usePlanner } from "@/lib/store";
 import { NAV_ITEMS } from "./AppRail";
 
@@ -46,7 +50,7 @@ const QUICK_MODES = [
 
 const QUICK_SUGGESTIONS = [
   "Call mum tomorrow at 6",
-  "Coffee $4.50",
+  "Coffee ₹4.50",
   "Read 20 pages",
   "Yoga every Monday at 7",
   "Book flights by Friday",
@@ -56,7 +60,8 @@ const QUICK_SUGGESTIONS = [
 ];
 
 export function QuickAddModal() {
-  const { quickAddOpen, setQuickAddOpen, parseQuickAdd } = usePlanner();
+  const { quickAddOpen, setQuickAddOpen, parseQuickAdd, todayKey } = usePlanner();
+  const [problem, setProblem] = useState("");
   const [mode, setMode] = useState("Auto");
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -67,6 +72,7 @@ export function QuickAddModal() {
     } else {
       setInput("");
       setMode("Auto");
+      setProblem("");
     }
   }, [quickAddOpen]);
 
@@ -75,6 +81,12 @@ export function QuickAddModal() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
+    const at = new Date();
+    const read = readQuickAdd(input, mode, todayKey, at.getHours() * 60 + at.getMinutes());
+    if (read.kind === "needs-input") {
+      setProblem(read.message);
+      return;
+    }
     parseQuickAdd(input, mode);
   };
 
@@ -86,7 +98,11 @@ export function QuickAddModal() {
         onClick={() => setQuickAddOpen(false)}
         className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
       />
-      <div className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-6 shadow-2xl anim-in">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick add"
+        className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-6 shadow-2xl anim-in">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3.5">
             <div
@@ -123,7 +139,10 @@ export function QuickAddModal() {
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setMode(m.id)}
+                onClick={() => {
+                  setMode(m.id);
+                  setProblem("");
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer ${
                   active
                     ? "border-[var(--dl-primary)]/40 bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
@@ -145,9 +164,14 @@ export function QuickAddModal() {
           <input
             ref={inputRef}
             type="text"
-            placeholder='Try "Call mum tomorrow at 6" or "Coffee $4.50"'
+            placeholder='Try "Call mum tomorrow at 6" or "Coffee ₹4.50"'
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setProblem("");
+            }}
+            aria-label="What to add"
+            aria-describedby={problem ? "quick-add-problem" : undefined}
             className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--dl-ink)] placeholder:text-[var(--dl-ink-3)] outline-none"
           />
           <button
@@ -160,6 +184,11 @@ export function QuickAddModal() {
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
+        {problem && (
+          <p id="quick-add-problem" role="alert" className="mt-2 text-[12.5px] font-semibold text-[var(--dl-coral)]">
+            {problem}
+          </p>
+        )}
 
         {/* Suggestions */}
         <div className="mt-5">
@@ -203,10 +232,15 @@ export function CommandPalette() {
     state,
     addWater,
     setCloseDayOpen,
-    resetDemo,
+    requestReset,
     setQuickAddOpen,
+    account,
+    syncStatus,
+    parseQuickAdd,
+    todayKey,
   } = usePlanner();
   const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -214,6 +248,7 @@ export function CommandPalette() {
       setTimeout(() => inputRef.current?.focus(), 60);
     } else {
       setQuery("");
+      setPicked(0);
     }
   }, [commandOpen]);
 
@@ -254,15 +289,80 @@ export function CommandPalette() {
         setCloseDayOpen(true);
       },
     },
-    {
-      label: "Reset demo day",
-      icon: RotateCcw,
-      run: () => {
-        resetDemo();
-        setCommandOpen(false);
-      },
-    },
+    // Not offered when signed in: it would overwrite the online copy
+    ...(!account && syncStatus === "off"
+      ? [
+          {
+            label: "Reset demo day",
+            icon: RotateCcw,
+            run: () => {
+              requestReset();
+            },
+          },
+        ]
+      : []),
   ].filter((a) => !q || a.label.toLowerCase().includes(q));
+
+  // Nothing matches: offer to add what was typed
+  let add: { problem: string | null } | null = null;
+  if (q && navMatches.length + actions.length === 0) {
+    const at = new Date();
+    const read = readQuickAdd(query, "Auto", todayKey, at.getHours() * 60 + at.getMinutes());
+    add = { problem: read.kind === "needs-input" ? read.message : null };
+  }
+
+  // One list for the keyboard, in the order the rows appear
+  const runs = [
+    ...navMatches.map((item) => () => {
+      setActiveView(item.id);
+      setCommandOpen(false);
+    }),
+    ...actions.map((a) => a.run),
+    ...(add
+      ? [
+          () => {
+            if (add.problem) return;
+            parseQuickAdd(query, "Auto");
+            setCommandOpen(false);
+          },
+        ]
+      : []),
+  ];
+  const selected = Math.min(picked, runs.length - 1);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runs[selected]?.();
+      return;
+    }
+    const to =
+      e.key === "ArrowDown"
+        ? (selected + 1) % runs.length
+        : e.key === "ArrowUp"
+        ? (selected - 1 + runs.length) % runs.length
+        : e.key === "Home"
+        ? 0
+        : e.key === "End"
+        ? runs.length - 1
+        : null;
+    if (to === null) return;
+    e.preventDefault();
+    setPicked(to);
+    document.getElementById(`cmd-option-${to}`)?.scrollIntoView({ block: "nearest" });
+  };
+
+  const option = (index: number) => ({
+    id: `cmd-option-${index}`,
+    role: "option",
+    "aria-selected": index === selected,
+    tabIndex: -1,
+    // Move, not enter: a list scrolling under a resting pointer must not steal the selection
+    onMouseMove: () => setPicked(index),
+    onClick: runs[index],
+  });
+  const rowTone = (index: number) => (index === selected ? "bg-[var(--dl-primary-soft)]" : "");
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4">
@@ -272,14 +372,29 @@ export function CommandPalette() {
         onClick={() => setCommandOpen(false)}
         className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
       />
-      <div className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search and commands"
+        className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in"
+      >
         <div className="flex items-center gap-3 border-b border-[var(--dl-line)] px-4 py-3.5">
           <Search className="h-[18px] w-[18px] text-[var(--dl-ink-3)] shrink-0" />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-label="Search and commands"
+            aria-expanded="true"
+            aria-controls="cmd-list"
+            aria-autocomplete="list"
+            aria-activedescendant={selected >= 0 ? `cmd-option-${selected}` : undefined}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPicked(0);
+            }}
+            onKeyDown={onKeyDown}
             placeholder='Type "gym 6pm", "log 20 pages", "health"...'
             className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--dl-ink)] placeholder:text-[var(--dl-ink-3)] outline-none"
           />
@@ -292,9 +407,9 @@ export function CommandPalette() {
           </button>
         </div>
 
-        <div className="dl-scroll max-h-[60vh] overflow-y-auto p-2.5">
+        <div id="cmd-list" role="listbox" aria-label="Results" className="dl-scroll max-h-[60vh] overflow-y-auto p-2.5">
           {navMatches.length > 0 && (
-            <div>
+            <div role="group" aria-label="Go to">
               <div className="dl-eyebrow px-3 pt-1 pb-2">GO TO</div>
               {navMatches.map((item, idx) => {
                 const Icon = item.icon;
@@ -302,15 +417,8 @@ export function CommandPalette() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      setActiveView(item.id);
-                      setCommandOpen(false);
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
-                      idx === 0 && !q
-                        ? "bg-[var(--dl-primary-soft)] text-[var(--dl-ink)]"
-                        : "hover:bg-[var(--dl-surface-2)] text-[var(--dl-ink)]"
-                    }`}
+                    {...option(idx)}
+                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[var(--dl-ink)] transition-colors cursor-pointer ${rowTone(idx)}`}
                   >
                     <span className="flex items-center gap-3 text-[14px] font-medium">
                       <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--dl-surface)] text-[var(--dl-primary)] shadow-xs border border-[var(--dl-line)]/50">
@@ -318,9 +426,7 @@ export function CommandPalette() {
                       </span>
                       {item.label}
                     </span>
-                    {idx === 0 && !q && (
-                      <CornerDownLeft className="h-3.5 w-3.5 text-[var(--dl-primary)]" />
-                    )}
+                    {idx === selected && <CornerDownLeft className="h-3.5 w-3.5 text-[var(--dl-primary)]" />}
                   </button>
                 );
               })}
@@ -328,24 +434,47 @@ export function CommandPalette() {
           )}
 
           {actions.length > 0 && (
-            <div className="mt-2 border-t border-[var(--dl-line)] pt-2">
+            <div role="group" aria-label="Do" className="mt-2 border-t border-[var(--dl-line)] pt-2">
               <div className="dl-eyebrow px-3 pt-1 pb-2">DO</div>
-              {actions.map((a) => {
+              {actions.map((a, i) => {
                 const Icon = a.icon;
+                const idx = navMatches.length + i;
                 return (
                   <button
                     key={a.label}
                     type="button"
-                    onClick={a.run}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] font-medium text-[var(--dl-ink)] hover:bg-[var(--dl-surface-2)] cursor-pointer"
+                    {...option(idx)}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] font-medium text-[var(--dl-ink)] transition-colors cursor-pointer ${rowTone(idx)}`}
                   >
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)]">
                       <Icon className="h-4 w-4" />
                     </span>
                     {a.label}
+                    {idx === selected && <CornerDownLeft className="ml-auto h-3.5 w-3.5 text-[var(--dl-primary)]" />}
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {add && (
+            <div role="group" aria-label="Add">
+              <div className="dl-eyebrow px-3 pt-1 pb-2">DO</div>
+              <button
+                type="button"
+                {...option(0)}
+                aria-disabled={Boolean(add.problem)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] font-medium text-[var(--dl-ink)] cursor-pointer ${rowTone(0)}`}
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)]">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate">Add “{query.trim()}”</span>
+                  {add.problem && <span className="block text-[12px] text-[var(--dl-ink-3)]">{add.problem}</span>}
+                </span>
+                {!add.problem && <CornerDownLeft className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--dl-primary)]" />}
+              </button>
             </div>
           )}
         </div>
@@ -355,7 +484,8 @@ export function CommandPalette() {
 }
 
 export function CloseDayModal() {
-  const { closeDayOpen, setCloseDayOpen, state, addJournalEntry, setActiveView } = usePlanner();
+  const { closeDayOpen, setCloseDayOpen, state, addJournalEntry, setActiveView, todayKey, account } =
+    usePlanner();
   const [reflection, setReflection] = useState("");
   const [stage, setStage] = useState<"winding" | "summary">("winding");
 
@@ -371,7 +501,8 @@ export function CloseDayModal() {
   if (!closeDayOpen) return null;
 
   const doneTasks = state.tasks.filter((t) => t.done).length;
-  const habitsDone = state.habits.filter((h) => h.days[5] || h.doneToday).length;
+  const todayIdx = weekdayIndex(todayKey);
+  const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
 
   const saveAndClose = () => {
     if (reflection.trim()) {
@@ -430,7 +561,7 @@ export function CloseDayModal() {
                   CLOSING THE DAY
                 </div>
                 <h2 className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm">
-                  {stage === "winding" ? "Winding down…" : "Good night, Himanshu."}
+                  {stage === "winding" ? "Winding down…" : `Good night, ${greetingName(account)}.`}
                 </h2>
               </div>
               <button
@@ -507,35 +638,63 @@ export function CloseDayModal() {
   );
 }
 
-const AMBIENT_ALERTS = [
-  { Icon: Footprints, tone: "#0e9f6e", title: "Steps synced", body: "+184 steps from your walk" },
-  { Icon: HeartHandshake, tone: "#e5486a", title: "Kiki ticked a chore", body: "Dishes done. One less for tonight." },
-  { Icon: Droplets, tone: "#1d8fe1", title: "Time for a glass", body: "Last one was 1h 40m ago" },
-  { Icon: Coffee, tone: "#f5a700", title: "Coffee logged", body: "$4.20 · $37.80 left today" },
-  { Icon: Leaf, tone: "#0e9f6e", title: "Fernanda is thirsty", body: "Water her before 6 pm" },
-  { Icon: Sparkles, tone: "#7c5cff", title: "Focus streak", body: "3 days in a row with 2+ sessions" },
-];
+const NUDGE_LOOK: Record<NudgeKind, { Icon: typeof Droplets; tone: string }> = {
+  water: { Icon: Droplets, tone: "#1d8fe1" },
+  plant: { Icon: Leaf, tone: "#0e9f6e" },
+  block: { Icon: Calendar, tone: "#f5a700" },
+  bill: { Icon: Wallet, tone: "#f5a700" },
+  habit: { Icon: Repeat, tone: "#e5486a" },
+  focus: { Icon: Sparkles, tone: "#7c5cff" },
+  birthday: { Icon: HeartHandshake, tone: "#e5486a" },
+};
 
 export function LiveToast() {
-  const { toast, dismissToast } = usePlanner();
-  const [ambientIdx, setAmbientIdx] = useState(-1);
+  const {
+    toast,
+    dismissToast,
+    state,
+    todayKey,
+    quickAddOpen,
+    commandOpen,
+    closeDayOpen,
+    notesDrawerOpen,
+    selectedBlockId,
+    resetOpen,
+    firstSignIn,
+  } = usePlanner();
+  const [nudge, setNudge] = useState<(Nudge & { at: number }) | null>(null);
+  const dialogOpen = Boolean(
+    quickAddOpen || commandOpen || closeDayOpen || notesDrawerOpen || selectedBlockId || resetOpen || firstSignIn
+  );
+  // The timer reads the latest values without restarting on every edit
+  const latest = useRef({ state, todayKey, busy: false });
+  latest.current = { state, todayKey, busy: dialogOpen || Boolean(toast) };
 
   useEffect(() => {
-    let hideTimer: ReturnType<typeof setTimeout> | undefined;
-    let count = 0;
-    const trigger = () => {
-      setAmbientIdx(count % AMBIENT_ALERTS.length);
-      count += 1;
-      hideTimer = setTimeout(() => setAmbientIdx(-1), 5200);
-    };
-    const initialTimer = setTimeout(trigger, 4000);
-    const interval = setInterval(trigger, 16000);
-    return () => {
-      clearTimeout(initialTimer);
-      clearTimeout(hideTimer);
-      clearInterval(interval);
-    };
+    const startedAt = Date.now();
+    let lastAt: number | null = null;
+    let lastId: string | null = null;
+    const tick = setInterval(() => {
+      const now = Date.now();
+      const { state, todayKey, busy } = latest.current;
+      if (!nudgeDue(now, startedAt, lastAt)) return;
+      // Other windows (account, drawers, weekly review) mark themselves in the page
+      if (busy || document.hidden || document.querySelector('[aria-modal="true"]')) return;
+      const at = new Date(now);
+      const next = pickNudge(state, todayKey, at.getHours() * 60 + at.getMinutes(), lastId);
+      if (!next) return;
+      lastAt = now;
+      lastId = next.id;
+      setNudge({ ...next, at: now });
+    }, 2000);
+    return () => clearInterval(tick);
   }, []);
+
+  useEffect(() => {
+    if (!nudge) return;
+    const hide = setTimeout(() => setNudge(null), 5200);
+    return () => clearTimeout(hide);
+  }, [nudge]);
 
   const bgMap = {
     green: "#0e9f6e",
@@ -573,11 +732,13 @@ export function LiveToast() {
         Icon: ActionIcon,
         onDismiss: dismissToast,
       }
-    : ambientIdx >= 0
+    : nudge && !dialogOpen
     ? {
-        key: `ambient-${ambientIdx}`,
-        ...AMBIENT_ALERTS[ambientIdx],
-        onDismiss: () => setAmbientIdx(-1),
+        key: `ambient-${nudge.id}-${nudge.at}`,
+        title: nudge.title,
+        body: nudge.body,
+        ...NUDGE_LOOK[nudge.kind],
+        onDismiss: () => setNudge(null),
       }
     : null;
 
@@ -611,9 +772,125 @@ export function LiveToast() {
               </p>
               <p className="truncate text-[12px] text-[var(--dl-ink-2)]">{active.body}</p>
             </div>
+            {toast?.action && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toast.action?.run();
+                }}
+                className="dl-btn-ghost shrink-0 cursor-pointer rounded-full px-3 py-1.5 text-[11.5px] font-semibold"
+              >
+                {toast.action.label}
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+export function ResetDialog() {
+  const { resetOpen: asked, cancelReset, resetDemo, account } = usePlanner();
+  const resetOpen = asked && !account;
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!resetOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        cancelReset();
+        return;
+      }
+      if (e.key === "Tab") {
+        // Only two controls: keep the focus between them
+        e.preventDefault();
+        (document.activeElement === cancelRef.current ? confirmRef : cancelRef).current?.focus();
+        return;
+      }
+      // Planner shortcuts would open windows behind this dialog
+      const command = e.metaKey || e.ctrlKey;
+      if ((command && e.key.toLowerCase() === "k") || (!command && e.key.toLowerCase() === "n")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus?.({ preventScroll: true });
+    };
+  }, [resetOpen, cancelReset]);
+
+  if (!resetOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+      <button
+        type="button"
+        aria-label="Close modal"
+        tabIndex={-1}
+        onClick={cancelReset}
+        className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reset-title"
+        aria-describedby="reset-body"
+        className="relative z-10 w-full max-w-[420px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-6 shadow-2xl anim-in"
+      >
+        <h2 id="reset-title" className="dl-font-display text-[25px] leading-tight text-[var(--dl-ink)]">
+          Reset the demo day?
+        </h2>
+        <p id="reset-body" className="mt-2 text-[13px] text-[var(--dl-ink-2)]">
+          This replaces your tasks, history and notes with the demo. A copy is kept, and you can undo right after.
+        </p>
+        <div className="mt-5 flex items-center justify-end gap-2.5">
+          <button
+            ref={cancelRef}
+            type="button"
+            onClick={cancelReset}
+            className="dl-btn-ghost rounded-full px-4 py-2 text-[13px] font-medium cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            ref={confirmRef}
+            type="button"
+            onClick={resetDemo}
+            className="dl-btn-primary rounded-full px-5 py-2 text-[13px] font-semibold cursor-pointer"
+          >
+            Reset
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Stays until dismissed or until a save succeeds again. */
+export function SaveNotice() {
+  const { notice, dismissNotice } = usePlanner();
+  if (!notice) return null;
+  return (
+    <div
+      role="alert"
+      className="fixed inset-x-4 top-4 z-[110] mx-auto flex max-w-[480px] items-center gap-3 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] p-3 shadow-2xl anim-in"
+    >
+      <p className="min-w-0 flex-1 text-[13px] font-semibold text-[var(--dl-ink)]">{notice}</p>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={dismissNotice}
+        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)]"
+      >
+        <X className="h-4 w-4" />
+      </button>
     </div>
   );
 }

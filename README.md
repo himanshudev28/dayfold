@@ -58,9 +58,10 @@ An interactive, multi-view daily planner web app built with **Next.js 15 (App Ro
 - **Health (`#health`)** — Animated Water bottle (reminder bubble dismisses smoothly on tap, waves/slosh, `Undo`), Gym workout tracker with rest countdown & interactive muscle figure, curve-locked Steps road & 7-day bars, draggable Sleep arc & starry night constellation chart with hover tooltips, interactive `Today's plate`, and meal-linked grocery list.
 - **Money (`#money`)** — Interactive spending donut with slice hover & sibling dimming, segmented daily budget bar with 6 color-coded spend chips & locale-safe decimal parsing, 2-column Bills & subscriptions with single-line urgency badge & tilted `PAID` stamp, Savings jars with coin/confetti burst, and 6-month trend showing both spent and budget remaining/over.
 - **Family (`#family`)** — Member cards with hover outlines, `Whose turn` chore rotation, birthday cakes that light up on hover, shared `Chores`/`Groceries` lists, organic `Keep in touch` floating bubbles, thirsty potted plants with water droplets, `Who helped most` chart, and spinning Chore wheel.
-- **Library (`#library`)** — Tilted 3D `Reading now` cover with progress-linked bookmark ribbon & floating Book drawer, `Reading goal` ring + 24 mini book spines + 14-day bars, 3D flip Spanish flashcard, filterable bookshelf, reorderable reading pile, and 12-week heatmap.
+- **Library (`#library`)** — Tilted 3D `Reading now` cover with progress-linked bookmark ribbon & floating Book drawer, `Reading goal` ring + 24 mini book spines + 14-day bars, 3D flip Spanish flashcard, filterable bookshelf, reorderable reading pile, and 12-week heatmap. Add your own PDFs (kept on your device), read them full screen with progress that logs itself, and delete any book with Undo.
 - **Journal (`#journal`)** — Lined notebook `Three good things` card, 30-day Mood sparkline with top-layer hover tooltip, searchable/taggable entries with inline composer, `2026 in pixels` heatmap, and animated SVG `Focus garden`.
-- **Shared Shell & Persistence** — Single source of truth for live time (`src/lib/schedule.ts`) syncing Hero, `Day notes` sidebar, and Timeline; desktop rail + mobile bottom bar + spring drawer; Quick Add (`N`), Command Palette (`⌘K`), `Close the day` modal, Dark/Light themes, ambient live toasts, XP ring, and `localStorage` persistence with full demo reset.
+- **Shared Shell & Persistence** — Single source of truth for live time (`src/lib/schedule.ts`) syncing Hero, `Day notes` sidebar, and Timeline; desktop rail + mobile bottom bar + spring drawer; Quick Add (`N`), Command Palette (`⌘K`), `Close the day` modal, Dark/Light themes, ambient toasts built from your own data, XP ring, and a demo reset that asks first and can be undone.
+- **Your data** — One record per day, so yesterday stays yesterday. Works without an account, saved in the browser. Optional Google sign-in (Firebase) keeps the same planner on every device, works offline, and only the owner can read it (`firestore.rules`). Download or restore a backup at any time.
 
 ---
 
@@ -90,8 +91,22 @@ Open [http://localhost:3000](http://localhost:3000).
 ```bash
 npx tsc --noEmit # TypeScript typecheck
 npm run lint     # ESLint
+npm test         # Unit tests, including a multi-device sync simulation
+npm run test:rules # Privacy rules, on the local Firestore emulator (needs Java)
 npm run build    # Production build
 npm run start    # Serve production build
+npm run test:e2e # Browser tests; set E2E_URL to the running app, e.g. http://localhost:3000
+```
+
+### Sign-in and sync (optional)
+
+Without these the app runs in this browser only. Create a Firebase project with Google sign-in and Firestore, publish `firestore.rules`, and put the web app's settings in `.env.local`:
+
+```bash
+NEXT_PUBLIC_FIREBASE_API_KEY=
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=
+NEXT_PUBLIC_FIREBASE_APP_ID=
 ```
 
 ---
@@ -100,7 +115,9 @@ npm run start    # Serve production build
 
 - **Next.js 15** (App Router) · **React 19** · **TypeScript**
 - **Tailwind CSS v4**
-- **Framer Motion** & **GSAP**
+- **Framer Motion**
+- **Firebase** Authentication & Cloud Firestore (optional sign-in and sync)
+- **Vitest** & **Playwright** for tests
 - **Lucide React** icons
 - **Geist** & **Instrument Serif** via `next/font/google`
 

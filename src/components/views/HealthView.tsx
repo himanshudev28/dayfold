@@ -16,20 +16,25 @@ import {
   Utensils,
   X,
 } from "lucide-react";
-import { INITIAL_STEPS_WEEK } from "@/lib/seed";
+import { WEEKDAY_SHORT, addDays, weekdayIndex } from "@/lib/dates";
+import { recordFor, weekRecords } from "@/lib/day";
 import { usePlanner } from "@/lib/store";
 import type { ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, ViewRoot } from "@/components/shared/Drawers";
 
-const MUSCLES: { name: string; tone: ToneKey; when: string }[] = [
-  { name: "Shoulders", tone: "sun", when: "Shoulders · trained Mon & Thu" },
-  { name: "Chest", tone: "coral", when: "Chest · trained today" },
-  { name: "Arms", tone: "violet", when: "Arms · trained Mon, Wed & today" },
-  { name: "Core", tone: "green", when: "Core · trained Tue, Thu & today" },
-  { name: "Upper back", tone: "sky", when: "Upper back · trained Tue & Thu" },
-  { name: "Legs", tone: "blue", when: "Legs · trained Wed & Fri" },
+const MUSCLES: { name: string; tone: ToneKey }[] = [
+  { name: "Shoulders", tone: "sun" },
+  { name: "Chest", tone: "coral" },
+  { name: "Arms", tone: "violet" },
+  { name: "Core", tone: "green" },
+  { name: "Upper back", tone: "sky" },
+  { name: "Legs", tone: "blue" },
 ];
+
+/** ["Mon", "Wed", "today"] -> "Mon, Wed & today" */
+const joinDays = (d: string[]) =>
+  d.length < 2 ? d.join("") : `${d.slice(0, -1).join(", ")} & ${d[d.length - 1]}`;
 
 const STEPS_ROAD_D = "M24 140 C 110 150, 110 62, 210 70 S 330 158, 420 112 S 530 36, 584 46";
 const BOTTLE_D =
@@ -44,17 +49,6 @@ const WEEK_MEALS = [
   { id: "sat", d: "Sat", name: "Shakshuka", ingredients: ["Tomatoes", "Onions", "Spinach"] },
   { id: "sun", d: "Sun", name: "Roast + veg", ingredients: ["Potatoes", "Carrots", "Courgette", "Peas"] },
 ];
-
-const SLEEP_WEEK = [
-  { day: "Sun", h: 6.4 },
-  { day: "Mon", h: 7.3 },
-  { day: "Tue", h: 8.1 },
-  { day: "Wed", h: 5.8 },
-  { day: "Thu", h: 7.6 },
-  { day: "Fri", h: 6.9 },
-  { day: "Sat", h: 7.5 },
-];
-const SLEEP_POINTS = SLEEP_WEEK.map((n, i) => ({ ...n, x: 24 + (i * 292) / 6, y: 54 - (n.h - 7) * 16 }));
 
 const PLATE = [
   { k: "vegetables", label: "Vegetables", max: 3, start: 270, tone: "green", color: "#0e9f6e" },
@@ -117,18 +111,33 @@ export function HealthView() {
     incrementPlate,
     toggleGrocery,
     showToast,
+    todayKey,
+    setPlannedMeals,
   } = usePlanner();
 
   const [muscle, setMuscle] = useState<string | null>(null);
   const [stepDay, setStepDay] = useState<string | null>(null);
   const [night, setNight] = useState<number | null>(null);
   const [plateKey, setPlateKey] = useState<string | null>(null);
-  const [meals, setMeals] = useState<string[]>(["mon", "tue", "wed", "thu", "fri"]);
+  const meals = state.plannedMeals;
   const [knob, setKnob] = useState<"bed" | "wake" | null>(null);
   const [restLeft, setRestLeft] = useState(0);
   const [slosh, setSlosh] = useState(0);
   const [waterReminderDismissed, setWaterReminderDismissed] = useState(false);
   const sleepRef = useRef<SVGSVGElement>(null);
+  const knobHeld = useRef(false);
+
+  // A swipe over the dial scrolls the page; only a finger on the moon or sun holds it still.
+  // React's touch listeners are passive, so this one is added by hand.
+  useEffect(() => {
+    const dial = sleepRef.current;
+    if (!dial) return;
+    const stopScroll = (e: TouchEvent) => {
+      if (knobHeld.current && e.cancelable) e.preventDefault();
+    };
+    dial.addEventListener("touchmove", stopScroll, { passive: false });
+    return () => dial.removeEventListener("touchmove", stopScroll);
+  }, []);
   const roadRef = useRef<SVGPathElement>(null);
   const [road, setRoad] = useState({
     house: { x: 157.6, y: 68.2 },
@@ -157,14 +166,54 @@ export function HealthView() {
 
   const totalSets = state.exercises.reduce((s, e) => s + e.sets.length, 0);
   const doneSets = state.exercises.reduce((s, e) => s + e.sets.filter(Boolean).length, 0);
-  const sleepMin = (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440;
+  // The dial starts from the last times set; they count only once set today
+  const sleptToday = state.sleepSetOn === todayKey;
+  const sleepMin = sleptToday ? (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440 : 0;
   const stepFrac = Math.min(1, state.steps / state.stepsGoal);
+
+  const todayIdx = weekdayIndex(todayKey);
+  const records = weekRecords(state);
+  const stepWeek = WEEKDAY_SHORT.map((day, i) => ({
+    day,
+    today: i === todayIdx,
+    known: i === todayIdx || Boolean(records[i]),
+    steps: i === todayIdx ? state.steps : records[i]?.steps ?? 0,
+  }));
+
+  // Seven nights ending today; a night without a record has no star
+  const sleepWeek = Array.from({ length: 7 }, (_, i) => {
+    const key = addDays(todayKey, i - 6);
+    const rec = i === 6 ? null : recordFor(state, key);
+    const bed = i === 6 ? (sleptToday ? state.sleepBedMin : null) : rec?.sleepBedMin ?? null;
+    const wake = i === 6 ? (sleptToday ? state.sleepWakeMin : null) : rec?.sleepWakeMin ?? null;
+    const h =
+      bed === null || wake === null ? null : Math.round((((1440 - bed + wake) % 1440) / 60) * 10) / 10;
+    return { key, day: WEEKDAY_SHORT[weekdayIndex(key)], h, x: 24 + (i * 292) / 6 };
+  });
+  const sleepPoints = sleepWeek.flatMap((n) =>
+    n.h === null
+      ? []
+      : [{ ...n, h: n.h, y: Math.min(108, Math.max(12, 54 - (n.h - 7) * 16)) }]
+  );
+  const sleepAvg = sleepPoints.reduce((sum, p) => sum + p.h, 0) / Math.max(1, sleepPoints.length);
+  const goodNights = sleepPoints.filter((p) => p.h >= 7).length;
+
+  const trainedWhen = (name: string) => {
+    const ids = state.exercises.filter((e) => e.muscles.includes(name)).map((e) => e.id);
+    const trained = WEEKDAY_SHORT.flatMap((day, i) => {
+      if (i === todayIdx) {
+        return state.exercises.some((e) => ids.includes(e.id) && e.sets.some(Boolean)) ? ["today"] : [];
+      }
+      return ids.some((id) => records[i]?.exerciseSets[id]?.some(Boolean)) ? [day] : [];
+    });
+    return trained.length ? `${name} · trained ${joinDays(trained)}` : `${name} · not trained yet this week`;
+  };
 
   const rings: { name: string; label: string; frac: number; tone: ToneKey; color: string; icon: typeof Droplet }[] = [
     { name: "Water", label: `${state.waterGlasses}/${state.waterGoal}`, frac: Math.min(1, state.waterGlasses / state.waterGoal), tone: "sky", color: "#1d8fe1", icon: Droplet },
     { name: "Steps", label: `${(state.steps / 1000).toFixed(1)}k`, frac: stepFrac, tone: "green", color: "#0e9f6e", icon: Footprints },
-    { name: "Gym", label: `${doneSets}/${totalSets}`, frac: doneSets / totalSets, tone: "coral", color: "#e5486a", icon: Dumbbell },
-    { name: "Sleep", label: `${(sleepMin / 60).toFixed(1)}h`, frac: Math.min(1, sleepMin / 480), tone: "violet", color: "#7c5cff", icon: Moon },
+    { name: "Gym", label: `${doneSets}/${totalSets}`, frac: doneSets / Math.max(1, totalSets), tone: "coral", color: "#e5486a", icon: Dumbbell },
+    { name: "Sleep", label: sleptToday ? `${(sleepMin / 60).toFixed(1)}h` : "—", frac: Math.min(1, sleepMin / 480), tone: "violet", color: "#7c5cff", icon: Moon },
   ];
   const ringsPct = Math.round((rings.reduce((s, r) => s + r.frac, 0) / rings.length) * 100);
 
@@ -231,10 +280,17 @@ export function HealthView() {
     style: { cursor: knob === which ? "grabbing" : "grab" } as React.CSSProperties,
     onPointerDown: (e: React.PointerEvent<SVGGElement>) => {
       e.currentTarget.setPointerCapture?.(e.pointerId);
+      knobHeld.current = true;
       setKnob(which);
     },
-    onPointerUp: () => setKnob(null),
-    onPointerCancel: () => setKnob(null),
+    onPointerUp: () => {
+      knobHeld.current = false;
+      setKnob(null);
+    },
+    onPointerCancel: () => {
+      knobHeld.current = false;
+      setKnob(null);
+    },
     onKeyDown: (e: React.KeyboardEvent) => {
       const step = { ArrowLeft: -15, ArrowDown: -15, ArrowRight: 15, ArrowUp: 15 }[e.key];
       if (!step) return;
@@ -540,7 +596,7 @@ export function HealthView() {
             <div
               className="h-full rounded-full transition-[width] duration-700"
               style={{
-                width: `${(doneSets / totalSets) * 100}%`,
+                width: `${(doneSets / Math.max(1, totalSets)) * 100}%`,
                 background: "linear-gradient(90deg, #ff8fa6, #e5486a)",
               }}
             />
@@ -658,7 +714,7 @@ export function HealthView() {
                 ))}
               </div>
               <p className="mt-2 text-center text-[11.5px] text-[var(--dl-ink-3)]">
-                {MUSCLES.find((m) => m.name === muscle)?.when ?? "Hover a muscle to see when"}
+                {muscle ? trainedWhen(muscle) : "Hover a muscle to see when"}
               </p>
             </div>
           </div>
@@ -780,8 +836,8 @@ export function HealthView() {
               <span className="absolute -top-5 right-0 text-[10.5px] font-semibold text-[var(--dl-mint)]">Goal 8k</span>
             </div>
             <div className="absolute inset-0 grid grid-cols-7 items-end gap-2" onMouseLeave={() => setStepDay(null)}>
-              {INITIAL_STEPS_WEEK.map((d, i) => {
-                const steps = d.today ? state.steps : d.steps;
+              {stepWeek.map((d, i) => {
+                const steps = d.steps;
                 const hot = stepDay === d.day;
                 return (
                   <div key={d.day} className="relative flex h-full flex-col justify-end">
@@ -812,7 +868,7 @@ export function HealthView() {
                           background: "var(--dl-solid)",
                         }}
                       >
-                        {steps.toLocaleString("en-US")} steps
+                        {d.known ? `${steps.toLocaleString("en-US")} steps` : "No data"}
                       </span>
                     )}
                   </div>
@@ -821,7 +877,7 @@ export function HealthView() {
             </div>
           </div>
           <div className="mt-1.5 grid grid-cols-7 gap-2">
-            {INITIAL_STEPS_WEEK.map((d) => (
+            {stepWeek.map((d) => (
               <span
                 key={d.day}
                 className="text-center text-[11px] font-semibold"
@@ -839,7 +895,7 @@ export function HealthView() {
             <svg
               ref={sleepRef}
               viewBox="0 0 340 196"
-              className="block w-full touch-none overflow-visible select-none"
+              className="block w-full overflow-visible select-none"
               aria-label={`Bed at ${formatHHMM(state.sleepBedMin)}, wake at ${formatHHMM(state.sleepWakeMin)}`}
               onPointerMove={onDialMove}
             >
@@ -921,7 +977,9 @@ export function HealthView() {
           >
             <div className="flex items-center justify-between px-4 pt-3 text-[12px] font-semibold text-white/80">
               <span>Last 7 nights</span>
-              <span>avg 7.1h · 4 good</span>
+              <span>
+                {sleepPoints.length ? `avg ${sleepAvg.toFixed(1)}h · ${goodNights} good` : "No nights recorded"}
+              </span>
             </div>
             <div className="relative" onMouseLeave={() => setNight(null)}>
               <svg viewBox="0 0 340 120" className="block w-full" aria-hidden="true">
@@ -939,7 +997,7 @@ export function HealthView() {
                 ))}
                 <path d="M0 54 L340 54" stroke="#fff" strokeOpacity="0.25" strokeDasharray="4 6" />
                 <motion.path
-                  d={SLEEP_POINTS.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ")}
+                  d={sleepPoints.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ")}
                   fill="none"
                   stroke="#b9a6ea"
                   strokeWidth="1.5"
@@ -949,13 +1007,13 @@ export function HealthView() {
                   viewport={{ once: true }}
                   transition={{ duration: 1.2, ease: "easeOut" }}
                 />
-                {SLEEP_POINTS.map((p, i) => {
+                {sleepPoints.map((p, i) => {
                   const good = p.h >= 7;
                   const r = good ? 7 : 4.5;
                   const hot = night === i;
                   return (
                     <g
-                      key={p.day}
+                      key={p.key}
                       onMouseEnter={() => setNight(i)}
                       style={{
                         cursor: "pointer",
@@ -976,16 +1034,16 @@ export function HealthView() {
                   );
                 })}
               </svg>
-              {night !== null && (
+              {night !== null && sleepPoints[night] && (
                 <span
                   className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-white shadow-lg"
                   style={{
-                    left: `clamp(52px, ${(SLEEP_POINTS[night].x / 340) * 100}%, calc(100% - 52px))`,
-                    top: `calc(${(SLEEP_POINTS[night].y / 120) * 100}% - 14px)`,
+                    left: `clamp(52px, ${(sleepPoints[night].x / 340) * 100}%, calc(100% - 52px))`,
+                    top: `calc(${(sleepPoints[night].y / 120) * 100}% - 14px)`,
                     background: "#0e1530",
                   }}
                 >
-                  {SLEEP_POINTS[night].day} night · {SLEEP_POINTS[night].h}h
+                  {sleepPoints[night].day} night · {sleepPoints[night].h}h
                 </span>
               )}
             </div>
@@ -1117,7 +1175,7 @@ export function HealthView() {
                   aria-pressed={on}
                   title={on ? "In the plan. Tap to drop it." : "Tap to add to the plan"}
                   whileTap={{ scale: 0.95 }}
-                  onClick={() => setMeals((prev) => (on ? prev.filter((x) => x !== m.id) : [...prev, m.id]))}
+                  onClick={() => setPlannedMeals(on ? meals.filter((x) => x !== m.id) : [...meals, m.id])}
                   className="w-[104px] shrink-0 cursor-pointer rounded-2xl border p-2.5 text-left transition-colors"
                   style={{
                     borderColor: on ? "transparent" : "var(--dl-line)",

@@ -1,0 +1,344 @@
+/** Who is signed in, which planner is on screen, and the sync engine for it. */
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { toKey } from "../dates";
+import { settle } from "../day";
+import { loadState, STORAGE_KEY } from "../persist";
+import type { PlannerState } from "../types";
+import { signInWithGoogle, signOutUser, wasSignedIn, watchUser, type CloudUser } from "./auth";
+import { getCloud } from "./client";
+import { countChanges, diffDocs } from "./merge";
+import { createRemote } from "./remote";
+import { isUntouchedDemo, toDocs } from "./shape";
+import {
+  createSync,
+  firstPlanner,
+  hasBase,
+  metaOf,
+  openAccount,
+  ownerOf,
+  readUserCopy,
+  removeUserData,
+  saveUserCopy,
+  userKey,
+  type Remote,
+  type SyncReport,
+} from "./sync";
+import { createUsage } from "./usage";
+
+const LAST_UID_KEY = "dayfold_last_uid";
+const USAGE_KEY = "dayfold_cloud_usage";
+const todaysUsage = () => createUsage(window.localStorage, USAGE_KEY, () => toKey(new Date()));
+const OFF: SyncReport = { syncStatus: "off", syncMessage: null, lastSyncedAt: null, pendingCount: 0 };
+
+/** The signed-in copy to show straight away on reload, before Firebase has loaded. */
+export function cachedUserPlanner(store: Storage, todayKey: string) {
+  if (!wasSignedIn()) return null;
+  const uid = store.getItem(LAST_UID_KEY);
+  if (!uid || !hasBase(store, uid)) return null;
+  const state = readUserCopy(store, uid, todayKey);
+  return state && { key: userKey(uid), uid, state };
+}
+
+interface Options {
+  hydrated: boolean;
+  state: PlannerState;
+  stateRef: RefObject<PlannerState>;
+  setState: (next: PlannerState) => void;
+  /** The storage key of the planner on screen. */
+  keyRef: RefObject<string>;
+  /** False when the guest planner must not be overwritten. */
+  canSave: RefObject<boolean>;
+  /** The pending write of the planner on screen. */
+  writer: { flush: () => void; cancel: () => void };
+  /** Closes anything that refers to the planner being swapped out. */
+  onSwap: () => void;
+  notify: (title: string, subtitle: string) => void;
+}
+
+export function useCloudSync(options: Options) {
+  const { hydrated, state, stateRef, setState, keyRef, canSave, writer, onSwap, notify } = options;
+  const [account, setAccount] = useState<CloudUser | null>(null);
+  const [report, setReportState] = useState<SyncReport>(OFF);
+  const [firstSignIn, setFirstSignIn] = useState<{ hasGuestChanges: boolean } | null>(null);
+
+  const accountRef = useRef<CloudUser | null>(null);
+  const engine = useRef<ReturnType<typeof createSync> | null>(null);
+  const remoteRef = useRef<Remote | null>(null);
+  const unwatch = useRef<Promise<() => void> | null>(null);
+  const opening = useRef<string | null>(null);
+  const awaitingChoice = useRef(false);
+  const choosing = useRef(false);
+  const signingOut = useRef(false);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const setReport = useCallback((next: SyncReport) => {
+    setReportState((old) =>
+      (Object.keys(next) as (keyof SyncReport)[]).every((k) => old[k] === next[k]) ? old : next,
+    );
+  }, []);
+
+  const show = useCallback(
+    (key: string, next: PlannerState) => {
+      writer.flush(); // the planner being left, under its own key
+      keyRef.current = key;
+      onSwap();
+      setState(settle(next, new Date(), toKey));
+    },
+    [keyRef, onSwap, setState, writer],
+  );
+
+  const run = useCallback(
+    (uid: string, remote: Remote) => {
+      engine.current?.stop();
+      window.localStorage.setItem(LAST_UID_KEY, uid);
+      engine.current = createSync({
+        uid,
+        remote,
+        store: window.localStorage,
+        usage: todaysUsage(),
+        host: {
+          get: () => stateRef.current,
+          set: setState,
+          online: () => navigator.onLine,
+          visible: () => document.visibilityState === "visible",
+          report: setReport,
+        },
+      });
+      engine.current.start();
+    },
+    [setReport, setState, stateRef],
+  );
+
+  const toGuest = useCallback(() => {
+    engine.current?.stop();
+    engine.current = null;
+    remoteRef.current = null;
+    accountRef.current = null;
+    opening.current = null;
+    awaitingChoice.current = false;
+    if (retry.current) clearTimeout(retry.current);
+    setAccount(null);
+    setFirstSignIn(null);
+    setReport(OFF);
+    if (keyRef.current === STORAGE_KEY) return;
+    const loaded = loadState(window.localStorage, toKey(new Date()));
+    canSave.current = loaded.canSave;
+    show(STORAGE_KEY, loaded.state);
+  }, [canSave, keyRef, setReport, show]);
+
+  /** The guest planner as stored: the only thing that may go into a new account. */
+  const storedGuest = useCallback(() => {
+    writer.flush();
+    return loadState(window.localStorage, toKey(new Date())).state;
+  }, [writer]);
+
+  /** Gets the signed-in planner on screen and syncing. Safe to call again after a failure. */
+  const open = useCallback(
+    async (uid: string) => {
+      if (opening.current === uid || engine.current || awaitingChoice.current) return;
+      opening.current = uid;
+      const current = () => accountRef.current?.uid === uid;
+      setReport({ ...OFF, syncStatus: "starting" });
+      try {
+        const remote = await createRemote((await getCloud()).db, uid);
+        if (!current()) return;
+        remoteRef.current = remote;
+        const store = window.localStorage;
+        // On screen already: what is held for it is newer than or equal to what is stored
+        if (keyRef.current === userKey(uid) && hasBase(store, uid)) {
+          run(uid, remote);
+          return;
+        }
+        const copy = readUserCopy(store, uid, toKey(new Date()));
+        if (copy) {
+          show(userKey(uid), copy);
+          run(uid, remote);
+          return;
+        }
+        const found = await openAccount(remote, store, uid, stateRef.current, todaysUsage());
+        if (!current()) return;
+        const changed = !isUntouchedDemo(storedGuest());
+        if (found.kind === "cloud") {
+          show(userKey(uid), found.state);
+          if (changed) {
+            notify("Opened your saved planner", "What you did before signing in stays on this device.");
+          }
+          run(uid, remote);
+        } else {
+          awaitingChoice.current = true;
+          setFirstSignIn({ hasGuestChanges: changed });
+        }
+      } catch {
+        if (!current()) return;
+        setReport({
+          ...OFF,
+          syncStatus: navigator.onLine ? "error" : "offline",
+          syncMessage: navigator.onLine
+            ? "Your saved planner could not be loaded. Trying again shortly."
+            : "Connect to the internet to load your saved planner.",
+        });
+        retry.current = setTimeout(() => void open(uid), 60 * 1000);
+      } finally {
+        if (opening.current === uid) opening.current = null;
+      }
+    },
+    [keyRef, notify, run, setReport, show, stateRef, storedGuest],
+  );
+
+  const onUser = useCallback(
+    (user: CloudUser | null) => {
+      if (signingOut.current) return;
+      const owner = ownerOf(keyRef.current);
+      if (!user) {
+        // The copy stays under its own key, so nothing waiting is lost
+        if (owner) {
+          const kept = window.localStorage.getItem(keyRef.current) !== null;
+          notify(
+            "You have been signed out",
+            kept ? "Sign in again to see your planner. It is kept on this device." : "You signed out in another tab.",
+          );
+        }
+        window.localStorage.removeItem(LAST_UID_KEY);
+        toGuest();
+        return;
+      }
+      // Never one person's planner on screen under another's account
+      if ((owner && owner !== user.uid) || (accountRef.current && accountRef.current.uid !== user.uid)) toGuest();
+      accountRef.current = user;
+      setAccount(user);
+      void open(user.uid);
+    },
+    [keyRef, notify, open, toGuest],
+  );
+
+  const watch = useCallback(async () => {
+    unwatch.current ??= watchUser(onUser);
+    try {
+      await unwatch.current;
+    } catch {
+      unwatch.current = null;
+      setReport({ ...OFF, syncStatus: "offline", syncMessage: "Connect to the internet to sync." });
+    }
+  }, [onUser, setReport]);
+
+  // Guests never load Firebase: only someone who was signed in is looked up
+  useEffect(() => {
+    if (!hydrated || !wasSignedIn()) return;
+    setReport({ ...OFF, syncStatus: "starting" });
+    void watch();
+  }, [hydrated, setReport, watch]);
+
+  useEffect(() => {
+    const wake = () => {
+      engine.current?.wake();
+      if (!navigator.onLine) return;
+      if (accountRef.current) void open(accountRef.current.uid);
+      else if (wasSignedIn()) void watch();
+    };
+    const onStorage = (e: StorageEvent) => {
+      // Signed out in another tab: its copy is gone, so leave it
+      if (e.key === keyRef.current && e.newValue === null && ownerOf(keyRef.current)) toGuest();
+    };
+    const events = ["online", "offline", "pagehide"] as const;
+    events.forEach((name) => window.addEventListener(name, wake));
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      events.forEach((name) => window.removeEventListener(name, wake));
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [keyRef, open, toGuest, watch]);
+
+  useEffect(() => {
+    engine.current?.changed();
+  }, [state]);
+
+  const signIn = useCallback(async () => {
+    const user = await signInWithGoogle(); // AuthError reaches the caller
+    await watch();
+    onUser(user);
+  }, [onUser, watch]);
+
+  const chooseFirstSignIn = useCallback(
+    async (choice: "bring" | "fresh") => {
+      const uid = accountRef.current?.uid;
+      const remote = remoteRef.current;
+      if (!uid || !remote || !awaitingChoice.current || choosing.current) return;
+      choosing.current = true;
+      try {
+        const store = window.localStorage;
+        const guest = storedGuest();
+        // Another device may have filled the account while the question was open
+        const found = await openAccount(remote, store, uid, guest, todaysUsage());
+        if (accountRef.current?.uid !== uid || !awaitingChoice.current) return;
+        const next = found.kind === "cloud" ? found.state : firstPlanner(choice, guest);
+        if (found.kind === "empty" && !saveUserCopy(store, uid, next, {}, null)) {
+          notify("Could not start sync", "Browser storage is full or blocked.");
+          return;
+        }
+        awaitingChoice.current = false;
+        setFirstSignIn(null);
+        show(userKey(uid), next);
+        if (found.kind === "cloud") {
+          notify("This account already has a planner", "It was opened. What is on this device stays here.");
+        }
+        run(uid, remote);
+      } catch {
+        notify("Could not reach your account", "Check the connection and choose again.");
+      } finally {
+        choosing.current = false;
+      }
+    },
+    [notify, run, show, storedGuest],
+  );
+
+  /** Changes not yet online, for when no engine is running. */
+  const unsaved = useCallback(() => {
+    const owner = ownerOf(keyRef.current);
+    if (!owner) return 0;
+    return countChanges(diffDocs(metaOf(window.localStorage, owner).base, toDocs(stateRef.current)));
+  }, [keyRef, stateRef]);
+
+  const signOut = useCallback(
+    async (force = false) => {
+      const uid = accountRef.current?.uid;
+      writer.flush();
+      // With the first question still open there is nothing of this account on the device
+      if (!force && !awaitingChoice.current) {
+        const result = engine.current
+          ? await engine.current.flush()
+          : { ok: unsaved() === 0, pending: unsaved() };
+        if (!result.ok) return result;
+      }
+      const pending = engine.current || keyRef.current !== STORAGE_KEY ? unsaved() : 0;
+      signingOut.current = true;
+      try {
+        await signOutUser();
+      } catch {
+        notify("Still signed in", "Sign-out did not work. Please try again.");
+        return { ok: false, pending };
+      } finally {
+        signingOut.current = false;
+      }
+      engine.current?.stop();
+      writer.cancel(); // or it would write the copy back
+      if (uid) removeUserData(window.localStorage, uid);
+      window.localStorage.removeItem(LAST_UID_KEY);
+      toGuest();
+      return { ok: true, pending: 0 };
+    },
+    [keyRef, notify, toGuest, unsaved, writer],
+  );
+
+  return {
+    account,
+    ...report,
+    firstSignIn,
+    chooseFirstSignIn,
+    signIn,
+    signOut,
+    /** True for a guest with nothing loading, the only time the demo may be reset. */
+    isGuest: !account && report.syncStatus === "off",
+  };
+}

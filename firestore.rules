@@ -1,0 +1,74 @@
+rules_version = '2';
+
+// Each signed-in person can read and write their own planner, and nothing else.
+// Sign-in is open to anyone with a Google account. Rules can limit what each
+// document holds, but not how many documents or requests an account makes.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      function owner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      // Only the listed fields, the right version, the server's time
+      function shaped(fields) {
+        return request.resource.data.keys().hasOnly(fields.concat(['v', 'updatedAt', 'seen']))
+          && request.resource.data.v == 1
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.get('seen', {}) is map
+          && request.resource.data.get('seen', {}).size() <= 20;
+      }
+      function map_(field) {
+        return request.resource.data.get(field, {}) is map;
+      }
+      function number_(field) {
+        return request.resource.data.get(field, 0) is number;
+      }
+
+      match /days/{day} {
+        allow read: if owner();
+        allow create, update: if owner()
+          && day.matches('20[2-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+          && shaped(['tasks', 'blocks', 'notes', 'expenses', 'habitsDone', 'focusSessions',
+                     'focusMinutes', 'flowers', 'waterGlasses', 'steps', 'mood', 'sleepBedMin',
+                     'sleepWakeMin', 'plate', 'exerciseSets', 'gratitude', 'waterLastTime'])
+          && map_('tasks') && map_('blocks') && map_('notes') && map_('expenses')
+          && map_('habitsDone') && map_('plate') && map_('exerciseSets')
+          && number_('focusSessions') && number_('focusMinutes') && number_('flowers')
+          && number_('waterGlasses') && number_('steps') && number_('mood')
+          && number_('sleepBedMin') && number_('sleepWakeMin')
+          && request.resource.data.get('gratitude', []) is list
+          && request.resource.data.get('gratitude', []).size() <= 10
+          && request.resource.data.get('waterLastTime', '') is string
+          && request.resource.data.get('waterLastTime', '').size() <= 40;
+      }
+
+      match /data/{name} {
+        function content() {
+          return name == 'settings' ? shaped(['xp', 'level', 'focusSessionsTotal', 'gratitudeRun'])
+              && number_('xp') && number_('level') && number_('focusSessionsTotal') && map_('gratitudeRun')
+            : name == 'tasks' ? shaped(['tasks']) && map_('tasks')
+            : name == 'habits' ? shaped(['habits']) && map_('habits')
+            : name == 'calendar' ? shaped(['events']) && map_('events')
+            : name == 'plans' ? shaped(['goals', 'goalExtras', 'trips', 'chips', 'packed',
+                                        'unscheduled', 'weeklyReviews'])
+              && map_('goals') && map_('goalExtras') && map_('trips') && map_('chips')
+              && map_('packed') && map_('unscheduled') && map_('weeklyReviews')
+            : name == 'health' ? shaped(['exercises', 'plannedMeals', 'waterGoal', 'stepsGoal'])
+              && map_('exercises') && map_('plannedMeals') && number_('waterGoal') && number_('stepsGoal')
+            : name == 'money' ? shaped(['bills', 'jars', 'monthBaseline', 'budget'])
+              && map_('bills') && map_('jars') && map_('monthBaseline') && number_('budget')
+            : name == 'home' ? shaped(['family', 'chores', 'birthdays', 'shared', 'groceries',
+                                       'contacts', 'plants'])
+              && map_('family') && map_('chores') && map_('birthdays') && map_('shared')
+              && map_('groceries') && map_('contacts') && map_('plants')
+            : name == 'library' ? shaped(['books', 'queue', 'removedBooks', 'spanishStreak', 'spanishXp'])
+              && map_('books') && map_('queue') && map_('removedBooks')
+              && number_('spanishStreak') && number_('spanishXp')
+            : name.matches('journal-20[2-9][0-9]') && shaped(['entries']) && map_('entries');
+        }
+        allow read: if owner();
+        allow create, update: if owner() && content();
+      }
+    }
+  }
+}

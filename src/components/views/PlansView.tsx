@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BarChart3,
@@ -14,10 +14,23 @@ import {
   Target,
 } from "lucide-react";
 import { TONE_HEX } from "@/lib/seed";
-import { usePlanner } from "@/lib/store";
+import { newId, usePlanner } from "@/lib/store";
+import {
+  WEEKDAY_SHORT,
+  addDays,
+  diffDays,
+  formatDayMonth,
+  fromKey,
+  weekKeys,
+  weekStart,
+  weekdayIndex,
+} from "@/lib/dates";
+import { recordFor } from "@/lib/day";
+import { useFollowToday } from "./useFollowToday";
 import { MiniRing } from "@/components/shared/MiniRing";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { GoalDetailDrawer } from "@/components/shared/Drawers";
+import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { GoalItem } from "@/lib/types";
 
@@ -48,7 +61,7 @@ const POSTCARDS = [
     id: "tr1",
     loc: "Palolem, Goa",
     stamp: "JAN",
-    days: 15,
+    iso: "2027-01-10",
     title: "Goa trip",
     date: "10 Jan 2027",
     kind: "beach" as const,
@@ -63,7 +76,7 @@ const POSTCARDS = [
     id: "tr2",
     loc: "Udaipur",
     stamp: "FEB",
-    days: 42,
+    iso: "2027-02-06",
     title: "Ana's wedding",
     date: "6 Feb 2027",
     kind: "palace" as const,
@@ -77,7 +90,7 @@ const POSTCARDS = [
     id: "tr3",
     loc: "Riverside 21k",
     stamp: "MAR",
-    days: 78,
+    iso: "2027-03-14",
     title: "Half marathon",
     date: "14 Mar 2027",
     kind: "race" as const,
@@ -94,22 +107,11 @@ interface WeekChip {
   t: string;
   c: string;
 }
-interface WeekDay {
-  day: string;
-  num: string;
-  today?: boolean;
-  items: WeekChip[];
+/** ISO week number: the week belongs to the year of its Thursday. */
+function weekNumber(key: string) {
+  const thursday = addDays(weekStart(key), 3);
+  return Math.floor(diffDays(`${thursday.slice(0, 4)}-01-01`, thursday) / 7) + 1;
 }
-
-const WEEK_SEED: WeekDay[] = [
-  { day: "Mon", num: "21", items: [{ id: "w1", t: "Gym: legs", c: "#0e9f6e" }, { id: "w2", t: "Pitch deck draft", c: "#3451e8" }] },
-  { day: "Tue", num: "22", items: [{ id: "w3", t: "Call Mum", c: "#e0559b" }, { id: "w4", t: "Chapter 3", c: "#7c5cff" }] },
-  { day: "Wed", num: "23", items: [{ id: "w5", t: "Design review", c: "#3451e8" }] },
-  { day: "Thu", num: "24", items: [{ id: "w6", t: "Long run 16k", c: "#0e9f6e" }, { id: "w7", t: "Pay rent", c: "#d48a00" }] },
-  { day: "Fri", num: "25", items: [{ id: "w8", t: "Lunch with Ana", c: "#e5486a" }, { id: "w9", t: "Deep work", c: "#3451e8" }, { id: "w10", t: "Yoga", c: "#e0559b" }] },
-  { day: "Sat", num: "26", today: true, items: [{ id: "w11", t: "Farmers market", c: "#d48a00" }] },
-  { day: "Sun", num: "27", items: [{ id: "w12", t: "Plan next week", c: "#5b6796" }] },
-];
 
 const FULL_DAY_PLANS = 4;
 
@@ -147,23 +149,44 @@ function MiniRoad({ items }: { items: WeekChip[] }) {
 }
 
 export function PlansView() {
-  const { state, selectGoal, toggleMilestone, addGoal, setActiveView } = usePlanner();
+  const {
+    state,
+    selectGoal,
+    toggleMilestone,
+    addGoal,
+    setActiveView,
+    todayKey,
+    setWeekPlan,
+    moveWeekPlanChip,
+    togglePacked,
+  } = usePlanner();
   const [subTab, setSubTab] = useState<"goals" | "trips" | "week" | "review">("goals");
   const [reviewOpen, setReviewOpen] = useState(false);
   const [drawerGoal, setDrawerGoal] = useState<GoalItem | null>(null);
   const [addingGoal, setAddingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState("");
   const [flippedCards, setFlippedCards] = useState<Record<string, boolean>>({});
-  const [packed, setPacked] = useState<Record<string, boolean>>({ p1: true, p4: true, p6: true, p9: true });
-  const [weekPlan, setWeekPlan] = useState(WEEK_SEED);
   const [planInput, setPlanInput] = useState("");
-  const [planDay, setPlanDay] = useState("Sat");
+  const [planDay, setPlanDay] = useFollowToday(todayKey);
   const [dragChipId, setDragChipId] = useState<string | null>(null);
+  // The chip whose "move to" list is open (the tap alternative to dragging)
+  const [movingChipId, setMovingChipId] = useState<string | null>(null);
+  // A moved chip is drawn again in another column, so focus has to follow it
+  const refocusChip = useRef<{ id: string; old: Element | null } | null>(null);
+  useLayoutEffect(() => {
+    const wanted = refocusChip.current;
+    if (!wanted) return;
+    const copy = document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(wanted.id)}"]`);
+    if (!copy || copy === wanted.old) return;
+    copy.focus();
+    refocusChip.current = null;
+  });
   const [dropDay, setDropDay] = useState<string | null>(null);
   const [hoveredMsIdx, setHoveredMsIdx] = useState<number | null>(null);
 
   const selectedGoal =
-    state.goals.find((g) => g.id === state.selectedGoalId) || state.goals[0];
+    state.goals.find((g) => g.id === state.selectedGoalId) ??
+    state.goals[0] ?? { id: "", shortTitle: "", title: "No goals yet", tagline: "", tone: "blue" as const, milestones: [] };
 
   const totalMilestones = state.goals.reduce((s, g) => s + g.milestones.length, 0);
   const doneMilestones = state.goals.reduce(
@@ -180,34 +203,66 @@ export function PlansView() {
   }, []);
   const maxCum = cumulativePts[cumulativePts.length - 1] || 1;
 
+  const weekDates = weekKeys(todayKey);
+  const weekPlan = weekDates.map((key, i) => ({
+    key,
+    day: WEEKDAY_SHORT[i],
+    num: fromKey(key).getDate(),
+    today: key === todayKey,
+    items: state.weekPlan[key] ?? [],
+  }));
+  const planDate = weekDates.includes(planDay) ? planDay : todayKey;
+
+  const moveChip = (id: string, title: string, to: string) => {
+    moveWeekPlanChip(id, to);
+    announce(`${title} moved to ${WEEKDAY_SHORT[weekdayIndex(to)]} ${formatDayMonth(to)}`);
+  };
+
   const addWeekChip = (e: React.FormEvent) => {
     e.preventDefault();
     if (!planInput.trim()) return;
-    setWeekPlan((prev) =>
-      prev.map((d) =>
-        d.day === planDay
-          ? { ...d, items: [...d.items, { id: `w-${Date.now()}`, t: planInput.trim(), c: "#3451e8" }] }
-          : d
-      )
-    );
+    setWeekPlan(planDate, [
+      ...(state.weekPlan[planDate] ?? []),
+      { id: newId("w"), t: planInput.trim(), c: "#3451e8" },
+    ]);
     setPlanInput("");
   };
 
-  const moveChip = (chipId: string, toDay: string) =>
-    setWeekPlan((prev) => {
-      const from = prev.find((d) => d.items.some((i) => i.id === chipId));
-      const chip = from?.items.find((i) => i.id === chipId);
-      if (!from || !chip || from.day === toDay) return prev;
-      return prev.map((d) =>
-        d.day === from.day
-          ? { ...d, items: d.items.filter((i) => i.id !== chipId) }
-          : d.day === toDay
-          ? { ...d, items: [...d.items, chip] }
-          : d
-      );
-    });
-
   const weekPlanCount = weekPlan.reduce((n, d) => n + d.items.length, 0);
+
+  // Trips held in the planner count down with it; the rest from their own date
+  const postcards = POSTCARDS.map((card) => {
+    const trip = state.trips.find((t) => t.id === card.id);
+    const iso = trip ? addDays(todayKey, trip.daysAway) : card.iso;
+    return {
+      ...card,
+      days: Math.max(0, diffDays(todayKey, iso)),
+      stamp: formatDayMonth(iso).split(" ")[1].toUpperCase(),
+      date: `${formatDayMonth(iso)} ${iso.slice(0, 4)}`,
+    };
+  });
+  const nextTrip = [...postcards].filter((c) => c.days > 0).sort((a, b) => a.days - b.days)[0];
+
+  const thisWeek = weekStart(todayKey);
+  const savedReviews = Object.entries(state.weeklyReviews)
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, 2)
+    .map(([start, review]) => {
+      const records = weekKeys(start).flatMap((k) => recordFor(state, k) ?? []);
+      const ticks = records.reduce((n, r) => n + r.habitsDone.length, 0);
+      const possible = records.length * state.habits.length;
+      return {
+        start,
+        review,
+        metrics: records.length
+          ? [
+              { label: "Tasks", value: String(records.reduce((n, r) => n + r.tasks.filter((t) => t.done).length, 0)) },
+              { label: "Focus", value: `${(records.reduce((n, r) => n + r.focusMinutes, 0) / 60).toFixed(1)}h` },
+              { label: "Habits", value: possible ? `${Math.min(100, Math.round((ticks / possible) * 100))}%` : "–" },
+            ]
+          : [],
+      };
+    });
 
   return (
     <div className="space-y-5 max-w-[1040px] mx-auto anim-in">
@@ -238,7 +293,9 @@ export function PlansView() {
             className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
           >
             <Plane className="h-3.5 w-3.5 text-[var(--dl-primary)]" />
-            Goa trip in 15 days
+            {nextTrip
+              ? `${nextTrip.title} ${nextTrip.days === 0 ? "today" : `in ${nextTrip.days} ${nextTrip.days === 1 ? "day" : "days"}`}`
+              : "Trips & events"}
           </button>
         </div>
       </header>
@@ -424,6 +481,7 @@ export function PlansView() {
                     <input
                       value={goalDraft}
                       onChange={(e) => setGoalDraft(e.target.value)}
+                      aria-label="Goal title"
                       placeholder="Goal title…"
                       className="dl-input h-9 text-[12.5px]"
                     />
@@ -716,7 +774,7 @@ export function PlansView() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {POSTCARDS.map((card) => {
+            {postcards.map((card) => {
               const flipped = !!flippedCards[card.id];
               return (
                 <div key={card.id} className="perspective-1000 h-[280px]">
@@ -836,14 +894,12 @@ export function PlansView() {
                         </h3>
                         <div className="mt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
                           {card.packing.map((item) => {
-                            const on = !!packed[item.id];
+                            const on = !!state.packed[item.id];
                             return (
                               <button
                                 key={item.id}
                                 type="button"
-                                onClick={() =>
-                                  setPacked((p) => ({ ...p, [item.id]: !p[item.id] }))
-                                }
+                                onClick={() => togglePacked(item.id)}
                                 className="flex w-full items-center gap-2.5 text-left cursor-pointer dl-row"
                               >
                                 <span data-on={on} className="dl-check">
@@ -885,7 +941,7 @@ export function PlansView() {
                 <div>
                   <h2 className="dl-label">This week</h2>
                   <p className="text-[12px] text-[var(--dl-ink-2)]">
-                    {weekPlanCount} {weekPlanCount === 1 ? "plan" : "plans"} · drag a chip to another day
+                    {weekPlanCount} {weekPlanCount === 1 ? "plan" : "plans"} · drag a chip, or tap it, to move it
                   </p>
                 </div>
               </div>
@@ -899,12 +955,12 @@ export function PlansView() {
                 />
                 <select
                   aria-label="Day"
-                  value={planDay}
+                  value={planDate}
                   onChange={(e) => setPlanDay(e.target.value)}
                   className="dl-input h-9 w-[74px] text-[12.5px] cursor-pointer"
                 >
                   {weekPlan.map((d) => (
-                    <option key={d.day} value={d.day}>
+                    <option key={d.key} value={d.key}>
                       {d.day}
                     </option>
                   ))}
@@ -923,24 +979,25 @@ export function PlansView() {
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
               {weekPlan.map((col) => {
                 const load = Math.min(1, col.items.length / FULL_DAY_PLANS);
-                const isDrop = dropDay === col.day;
+                const isDrop = dropDay === col.key;
                 return (
                   <div
-                    key={col.day}
+                    key={col.key}
                     data-day={col.day}
                     onDragOver={(e) => {
                       if (!dragChipId) return;
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
-                      if (!isDrop) setDropDay(col.day);
+                      if (!isDrop) setDropDay(col.key);
                     }}
                     onDragLeave={(e) => {
                       if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                      setDropDay((d) => (d === col.day ? null : d));
+                      setDropDay((d) => (d === col.key ? null : d));
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      if (dragChipId) moveChip(dragChipId, col.day);
+                      const chip = weekPlan.flatMap((d) => d.items).find((c) => c.id === dragChipId);
+                      if (chip && !col.items.includes(chip)) moveChip(chip.id, chip.t, col.key);
                       setDragChipId(null);
                       setDropDay(null);
                     }}
@@ -984,10 +1041,29 @@ export function PlansView() {
 
                     <div className="space-y-1.5">
                       {col.items.map((item) => (
+                        <div key={item.id}>
                         <div
-                          key={item.id}
                           draggable
                           title={item.t}
+                          data-chip={item.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${item.t}, ${col.day}. Left and right arrow keys move it, Enter lists the days`}
+                          aria-expanded={movingChipId === item.id}
+                          onClick={() => setMovingChipId(movingChipId === item.id ? null : item.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              setMovingChipId(movingChipId === item.id ? null : item.id);
+                              return;
+                            }
+                            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                            e.preventDefault();
+                            const to = weekDates[weekDates.indexOf(col.key) + (e.key === "ArrowLeft" ? -1 : 1)];
+                            if (!to) return;
+                            refocusChip.current = { id: item.id, old: e.currentTarget };
+                            moveChip(item.id, item.t, to);
+                          }}
                           onDragStart={(e) => {
                             e.dataTransfer.effectAllowed = "move";
                             e.dataTransfer.setData("text/plain", item.t);
@@ -1006,6 +1082,31 @@ export function PlansView() {
                             style={{ background: item.c }}
                           />
                           <span className="truncate">{item.t}</span>
+                        </div>
+                        {movingChipId === item.id && (
+                          <select
+                            aria-label={`Move ${item.t} to`}
+                            value={col.key}
+                            onChange={(e) => {
+                              setMovingChipId(null);
+                              refocusChip.current = { id: item.id, old: document.querySelector(`[data-chip="${CSS.escape(item.id)}"]`) };
+                              moveChip(item.id, item.t, e.target.value);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key !== "Escape") return;
+                              setMovingChipId(null);
+                              // The chip stays put, so focus it straight away
+                              document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(item.id)}"]`)?.focus();
+                            }}
+                            className="dl-input mt-1 h-8 w-full cursor-pointer text-[12px]"
+                          >
+                            {weekPlan.map((d) => (
+                              <option key={d.key} value={d.key}>
+                                {d.day} {d.num}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         </div>
                       ))}
                     </div>
@@ -1035,7 +1136,9 @@ export function PlansView() {
               <div>
                 <h2 className="dl-label">Weekly reviews</h2>
                 <p className="text-[12px] text-[var(--dl-ink-2)]">
-                  Week 52 isn&apos;t reviewed yet · takes about 3 minutes
+                  {state.weeklyReviews[thisWeek]
+                    ? `Week ${weekNumber(thisWeek)} is reviewed`
+                    : `Week ${weekNumber(thisWeek)} isn't reviewed yet · takes about 3 minutes`}
                 </p>
               </div>
             </div>
@@ -1045,11 +1148,40 @@ export function PlansView() {
               className="dl-btn-primary inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer shadow-sm"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              Start review
+              {state.weeklyReviews[thisWeek] ? "Edit review" : "Start review"}
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {savedReviews.map(({ start, review, metrics }) => (
+              <article key={start} className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[13.5px] font-semibold text-[var(--dl-ink)]">
+                    Week {weekNumber(start)} · {formatDayMonth(start)}
+                  </h3>
+                  <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
+                    Saved
+                  </span>
+                </div>
+                {metrics.length > 0 && (
+                  <dl className="mt-3 grid grid-cols-3 gap-2">
+                    {metrics.map((m) => (
+                      <div key={m.label} className="flex flex-col-reverse rounded-xl bg-[var(--dl-surface-2)] px-3 py-2">
+                        <dt className="text-[10.5px] text-[var(--dl-ink-3)]">{m.label}</dt>
+                        <dd className="dl-font-display text-[21px] leading-tight text-[var(--dl-ink)]">{m.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <p className="mt-3 text-[13px] text-[var(--dl-ink)]">
+                  {review.highlight ? <>&ldquo;{review.highlight}&rdquo;</> : "No highlight written."}
+                </p>
+                {review.nextFocus && (
+                  <p className="mt-1.5 truncate text-[11.5px] text-[var(--dl-ink-3)]">Next: {review.nextFocus}</p>
+                )}
+              </article>
+            ))}
+            {savedReviews.length === 0 && (
             <article className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-[13.5px] font-semibold text-[var(--dl-ink)]">Week 50 · 7 Dec</h3>
@@ -1081,6 +1213,7 @@ export function PlansView() {
                 Three: Pitch deck draft · Long run 16k · Book dentist for January
               </p>
             </article>
+            )}
           </div>
         </section>
       )}

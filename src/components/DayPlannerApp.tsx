@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { Suspense, useDeferredValue, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
+import { MotionConfig } from "framer-motion";
 import { PlannerProvider, usePlanner } from "@/lib/store";
 import { AppRail } from "@/components/shell/AppRail";
 import { DayNotesSidebar } from "@/components/shell/DayNotesSidebar";
@@ -9,22 +11,39 @@ import {
   CommandPalette,
   LiveToast,
   QuickAddModal,
+  ResetDialog,
+  SaveNotice,
 } from "@/components/shell/Modals";
 import { ConfettiLayer } from "@/components/shared/ConfettiBurst";
 import { BlockDetailDrawer } from "@/components/shared/Drawers";
 import { ScrollRevealObserver } from "@/components/shared/ScrollReveal";
 import { TodayView } from "@/components/views/TodayView";
-import { CalendarView } from "@/components/views/CalendarView";
-import { PlansView } from "@/components/views/PlansView";
-import { HealthView } from "@/components/views/HealthView";
-import { MoneyView } from "@/components/views/MoneyView";
-import { FamilyView } from "@/components/views/FamilyView";
-import { LibraryView } from "@/components/views/LibraryView";
-import { JournalView } from "@/components/views/JournalView";
+import { VIEW_LOADERS, preloadView } from "@/components/views/loaders";
+
+// Today is in the first load; the other views arrive when first needed or when the browser is idle
+const CalendarView = dynamic(() => VIEW_LOADERS.calendar().then((m) => m.CalendarView));
+const PlansView = dynamic(() => VIEW_LOADERS.plans().then((m) => m.PlansView));
+const HealthView = dynamic(() => VIEW_LOADERS.health().then((m) => m.HealthView));
+const MoneyView = dynamic(() => VIEW_LOADERS.money().then((m) => m.MoneyView));
+const FamilyView = dynamic(() => VIEW_LOADERS.family().then((m) => m.FamilyView));
+const LibraryView = dynamic(() => VIEW_LOADERS.library().then((m) => m.LibraryView));
+const JournalView = dynamic(() => VIEW_LOADERS.journal().then((m) => m.JournalView));
 
 function WorkspaceShell() {
   const { state, activeView, selectedBlockId, setSelectedBlockId } = usePlanner();
   const mainRef = useRef<HTMLElement>(null);
+  // A deferred switch keeps the old view on screen until the new one has arrived: no blank frame
+  const shownView = useDeferredValue(activeView);
+
+  useEffect(() => {
+    const warm = () => (Object.keys(VIEW_LOADERS) as (keyof typeof VIEW_LOADERS)[]).forEach(preloadView);
+    if (!("requestIdleCallback" in window)) {
+      const later = setTimeout(warm, 1500); // Safari has no idle callback
+      return () => clearTimeout(later);
+    }
+    const idle = window.requestIdleCallback(warm, { timeout: 4000 });
+    return () => window.cancelIdleCallback(idle);
+  }, []);
   const selectedBlock = selectedBlockId
     ? state.blocks.find((b) => b.id === selectedBlockId) || null
     : null;
@@ -37,7 +56,7 @@ function WorkspaceShell() {
     if (mainRef.current) {
       mainRef.current.scrollTo({ top: 0, behavior: "auto" });
     }
-  }, [activeView]);
+  }, [shownView]);
 
   return (
     <div
@@ -50,16 +69,18 @@ function WorkspaceShell() {
         ref={mainRef}
         className="dl-scroll relative min-w-0 flex-1 overflow-y-auto px-4 pt-4 pb-24 md:px-6 md:pt-4 md:pb-10"
       >
-        <div key={activeView} className="dl-stagger">
-          {activeView === "today" && <TodayView />}
-          {activeView === "calendar" && <CalendarView />}
-          {activeView === "plans" && <PlansView />}
-          {activeView === "health" && <HealthView />}
-          {activeView === "money" && <MoneyView />}
-          {activeView === "family" && <FamilyView />}
-          {activeView === "library" && <LibraryView />}
-          {activeView === "journal" && <JournalView />}
-        </div>
+        <Suspense fallback={null}>
+          <div key={shownView} className="dl-stagger">
+            {shownView === "today" && <TodayView />}
+            {shownView === "calendar" && <CalendarView />}
+            {shownView === "plans" && <PlansView />}
+            {shownView === "health" && <HealthView />}
+            {shownView === "money" && <MoneyView />}
+            {shownView === "family" && <FamilyView />}
+            {shownView === "library" && <LibraryView />}
+            {shownView === "journal" && <JournalView />}
+          </div>
+        </Suspense>
       </main>
 
       <DayNotesSidebar />
@@ -68,20 +89,24 @@ function WorkspaceShell() {
       <CommandPalette />
       <CloseDayModal />
       <LiveToast />
+      <ResetDialog />
+      <SaveNotice />
       <ConfettiLayer />
       <BlockDetailDrawer
         block={selectedBlock}
         onClose={() => setSelectedBlockId(null)}
       />
-      <ScrollRevealObserver containerRef={mainRef} activeView={activeView} />
+      <ScrollRevealObserver containerRef={mainRef} activeView={shownView} />
     </div>
   );
 }
 
 export function DayPlannerApp() {
   return (
-    <PlannerProvider>
-      <WorkspaceShell />
-    </PlannerProvider>
+    <MotionConfig reducedMotion="user">
+      <PlannerProvider>
+        <WorkspaceShell />
+      </PlannerProvider>
+    </MotionConfig>
   );
 }

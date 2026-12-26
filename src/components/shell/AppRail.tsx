@@ -1,11 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   BookOpen,
   Calendar,
   HeartPulse,
   Home,
+  Menu,
   Moon,
   Mountain,
   NotebookPen,
@@ -19,6 +20,8 @@ import {
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
 import { ViewId } from "@/lib/types";
+import { preloadView } from "@/components/views/loaders";
+import { AccountGlyph, AccountPanel, FirstSignInDialog, MoreSheet, useAccountLabel } from "./Account";
 
 export const NAV_ITEMS: {
   id: ViewId;
@@ -43,9 +46,16 @@ export function AppRail() {
     setQuickAddOpen,
     setCommandOpen,
     toggleTheme,
-    resetDemo,
+    requestReset,
     setNotesDrawerOpen,
+    account,
+    syncStatus,
   } = usePlanner();
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const accountLabel = useAccountLabel();
+  // Resetting to the demo would overwrite the online copy
+  const canReset = !account && syncStatus === "off";
 
   const xpCircumference = 2 * Math.PI * 16;
   const xpOffset = xpCircumference * (1 - Math.min(100, state.xp) / 100);
@@ -53,7 +63,7 @@ export function AppRail() {
   return (
     <>
       {/* Desktop Icon Rail */}
-      <aside className="hidden md:flex w-[84px] shrink-0 flex-col items-center justify-between border-r border-[var(--dl-line)] bg-[var(--dl-surface)] py-8 px-3 z-20 select-none">
+      <aside className="hidden md:flex w-[84px] shrink-0 flex-col items-center justify-between border-r border-[var(--dl-line)] bg-[var(--dl-surface)] py-8 px-3 z-20 select-none [@media(max-height:820px)]:py-3">
         <div className="flex flex-col items-center">
           <button
             type="button"
@@ -87,6 +97,8 @@ export function AppRail() {
                   aria-label={item.label}
                   title={item.label}
                   onClick={() => setActiveView(item.id)}
+                  onPointerEnter={() => preloadView(item.id)}
+                  onFocus={() => preloadView(item.id)}
                   className={`group relative flex h-11 w-11 items-center justify-center rounded-2xl transition-colors cursor-pointer ${
                     active
                       ? "bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
@@ -107,6 +119,17 @@ export function AppRail() {
         <div className="flex flex-col items-center gap-1.5">
           <button
             type="button"
+            aria-label={accountLabel}
+            aria-haspopup="dialog"
+            title={account ? account.name : "Sign in"}
+            onClick={() => setAccountOpen(true)}
+            className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
+          >
+            <AccountGlyph />
+          </button>
+
+          <button
+            type="button"
             aria-label={state.theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
             title={state.theme === "light" ? "Dark mode" : "Light mode"}
             onClick={toggleTheme}
@@ -119,15 +142,17 @@ export function AppRail() {
             )}
           </button>
 
-          <button
-            type="button"
-            aria-label="Reset demo day"
-            title="Reset demo day"
-            onClick={resetDemo}
-            className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
-          >
-            <RotateCcw className="h-[18px] w-[18px]" strokeWidth={1.8} />
-          </button>
+          {canReset && (
+            <button
+              type="button"
+              aria-label="Reset demo day"
+              title="Reset demo day"
+              onClick={requestReset}
+              className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
+            >
+              <RotateCcw className="h-[18px] w-[18px]" strokeWidth={1.8} />
+            </button>
+          )}
 
           <div
             title={`Level ${state.level} · ${state.xp}/100 XP`}
@@ -197,6 +222,8 @@ export function AppRail() {
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
+                  onPointerEnter={() => preloadView(item.id)}
+                  onFocus={() => preloadView(item.id)}
               className={`flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[9px] font-semibold tracking-tight cursor-pointer ${
                 active ? "text-[var(--dl-primary)]" : "text-[var(--dl-ink-3)]"
               }`}
@@ -206,7 +233,20 @@ export function AppRail() {
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setMoreOpen(true)}
+          className="flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[9px] font-semibold tracking-tight text-[var(--dl-ink-3)] cursor-pointer"
+        >
+          <Menu className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          <span className="truncate">More</span>
+        </button>
       </nav>
+
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} onAccount={() => setAccountOpen(true)} />
+      <AccountPanel open={accountOpen} onClose={() => setAccountOpen(false)} />
+      <FirstSignInDialog />
     </>
   );
 }

@@ -59,6 +59,13 @@ export interface HabitItem {
   days: boolean[]; // 7 days Mon-Sun
   doneToday: boolean;
   isNew?: boolean;
+  /** The streak as last changed by the user: `n` days, the latest being `on`. */
+  run?: Run;
+}
+
+export interface Run {
+  n: number;
+  on: string; // YYYY-MM-DD
 }
 
 export interface QuickNote {
@@ -147,6 +154,10 @@ export interface BillItem {
   paid: boolean;
   tone: ToneKey;
   isSub?: boolean;
+  /** "YYYY-MM" of the last month it was paid in. */
+  paidMonth?: string;
+  /** Due dates before this day are not counted as overdue. */
+  since?: string; // YYYY-MM-DD
 }
 
 export interface SavingsJar {
@@ -184,7 +195,8 @@ export interface BirthdayItem {
   turns: number;
   daysLeft: number;
   tone: ToneKey;
-  gifts: { id: string; text: string; done: boolean }[];
+  /** `doneFor` is the year of the birthday a ticked gift was for. */
+  gifts: { id: string; text: string; done: boolean; doneFor?: number }[];
 }
 
 export interface SharedListItem {
@@ -224,6 +236,9 @@ export interface BookItem {
   year?: number;
   rating?: number;
   notes?: string;
+  /** SHA-256 and size of an added PDF. The file itself stays on the device. */
+  fileHash?: string;
+  fileSize?: number;
 }
 
 export interface FlashcardItem {
@@ -240,6 +255,7 @@ export interface JournalEntry {
   body: string;
   mood: "Rough" | "Low" | "Okay" | "Good" | "Great";
   tags: string[];
+  dateKey?: string; // YYYY-MM-DD; absent on entries saved before schema 3
 }
 
 export interface ToastItem {
@@ -248,16 +264,84 @@ export interface ToastItem {
   subtitle: string;
   tone: ToneKey;
   icon: "steps" | "heart" | "check" | "water" | "sparkle" | "coffee" | "plant";
+  action?: { label: string; run: () => void };
+}
+
+/**
+ * Everything that belongs to one calendar day. Past days live in
+ * PlannerState.days; today's values stay in the top-level fields until the day
+ * rolls over. One record per day is also the unit that will sync.
+ */
+export interface DayRecord {
+  date: string; // YYYY-MM-DD
+  tasks: TaskItem[]; // tasks finished that day; unfinished ones carry forward
+  blocks: ScheduleBlock[];
+  habitsDone: string[]; // habit ids
+  notes: QuickNote[];
+  focusSessions: number;
+  focusMinutes: number;
+  flowers: number;
+  mood: number | null; // 0..4
+  waterGlasses: number;
+  steps: number;
+  sleepBedMin: number | null;
+  sleepWakeMin: number | null;
+  plate: PlannerState["plate"];
+  exerciseSets: Record<string, boolean[]>; // exercise id -> sets
+  expenses: ExpenseItem[];
+  gratitude: string[];
+  waterLastTime?: string;
+}
+
+export interface WeekPlanChip {
+  id: string;
+  t: string;
+  c: string;
+}
+
+export interface GoalExtras {
+  target: string;
+  notes: string;
+  order: string[];
+  habitIds: string[] | null;
+}
+
+export interface WeeklyReview {
+  highlight: string;
+  nextFocus: string;
+}
+
+/** While running, `endsAt` is the truth; while paused, `secondsLeft` is. */
+export interface FocusTimer {
+  mode: 25 | 50;
+  taskId: string | null;
+  endsAt: number | null; // epoch ms
+  secondsLeft: number;
 }
 
 export interface PlannerState {
+  schemaVersion: 3;
+  /** The day the top-level "today" fields belong to. */
+  currentDate: string; // YYYY-MM-DD
+  days: Record<string, DayRecord>;
+  /** Spend known only as a monthly total (demo history), by "YYYY-MM" then category. */
+  monthBaseline: Record<string, Partial<Record<ExpenseItem["category"], number>>>;
+  weekPlan: Record<string, WeekPlanChip[]>; // by date
+  packed: Record<string, boolean>;
+  plannedMeals: string[];
+  weeklyReviews: Record<string, WeeklyReview>; // by Monday's date
+  goalExtras: Record<string, Partial<GoalExtras>>;
+  focusTimer: FocusTimer;
+  /** The day the sleep times were last set by hand; only then do they go into a record. */
+  sleepSetOn?: string;
+  gratitudeRun?: Run;
   theme: ThemeMode;
-  scene: SceneMode;
   weather: WeatherMode;
   xp: number;
   level: number;
   blocks: ScheduleBlock[];
   tasks: TaskItem[];
+  laterTasks: TaskItem[]; // dated after today, by date; they join tasks on that day
   habits: HabitItem[];
   notes: QuickNote[];
   focusSessionsDone: number;
@@ -291,6 +375,8 @@ export interface PlannerState {
   plants: PlantItem[];
   books: BookItem[];
   bookQueueIds: string[];
+  /** Deleted books, so another device cannot bring one back. */
+  removedBookIds?: string[];
   spanishStreak: number;
   spanishXp: number;
   flashcardIndex: number;

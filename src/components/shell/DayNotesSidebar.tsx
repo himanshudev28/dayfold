@@ -3,7 +3,9 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
+import { addDays, weekdayIndex } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
+import { useNow } from "@/lib/useNow";
 import { TONE_HEX } from "@/lib/seed";
 import { formatClock, formatDuration, getDayStatus, isBlockActive } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
@@ -11,19 +13,48 @@ import { MiniRing } from "@/components/shared/MiniRing";
 export function DayNotesSidebar() {
   const {
     state,
-    now,
     addNote,
     notesDrawerOpen,
     setNotesDrawerOpen,
     setSelectedBlockId,
+    todayKey,
+    account,
+    syncStatus,
+    lastSyncedAt,
+    notice,
   } = usePlanner();
+  const now = useNow(60 * 1000);
   const [draft, setDraft] = useState("");
   const [collapsed, setCollapsed] = useState(false);
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const upcoming = getDayStatus(state.blocks, nowMin).upcoming.slice(0, 3);
 
-  const habitsDone = state.habits.filter((h) => h.days[5] || h.doneToday).length;
+  const todayIdx = weekdayIndex(todayKey);
+  const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
+  const tomorrowKey = addDays(todayKey, 1);
+  const tomorrow = state.calendarEvents
+    .filter((e) => e.date === tomorrowKey && !e.done)
+    .sort((a, b) => (a.time ?? "99").localeCompare(b.time ?? "99"))
+    .slice(0, 4);
+
+  const clock = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // What is really true about where the latest edits are
+  const syncLine = notice
+    ? "Changes are not being saved"
+    : !account
+    ? `Synced locally · ${clock(now)}`
+    : syncStatus === "saved"
+    ? lastSyncedAt
+      ? `Synced · ${clock(new Date(lastSyncedAt))}`
+      : "Synced"
+    : syncStatus === "saving" || syncStatus === "starting"
+    ? "Saving online…"
+    : syncStatus === "offline"
+    ? "Offline · saved on this device"
+    : syncStatus === "paused"
+    ? "Sync paused · saved on this device"
+    : "Not synced · saved on this device";
 
   const submitNote = (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,6 +169,9 @@ export function DayNotesSidebar() {
         <section>
           <div className="dl-eyebrow mb-2.5">NOTES</div>
           <div className="rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] divide-y divide-[var(--dl-line)]">
+            {state.notes.length === 0 && (
+              <p className="px-3.5 py-3 text-[12.5px] text-[var(--dl-ink-2)]">No notes yet today.</p>
+            )}
             {state.notes.map((n) => (
               <div key={n.id} className="flex gap-2.5 px-3.5 py-3 text-[12.5px] leading-snug">
                 <span className="shrink-0 font-mono text-[10.5px] text-[var(--dl-ink-3)] pt-0.5">
@@ -197,26 +231,24 @@ export function DayNotesSidebar() {
         <section>
           <div className="dl-eyebrow mb-2.5">TOMORROW</div>
           <div className="space-y-2 text-[12px]">
-            {[
-              { time: "07:00", dot: "#0e9f6e", text: "Run 5k by the river" },
-              { time: "09:30", dot: "#3451e8", text: "Team stand-up" },
-              { time: "12:30", dot: "#e5486a", text: "Pick up Ana's gift" },
-              { time: "18:00", dot: "#7c5cff", text: "Kiki's swim class" },
-            ].map((item) => (
-              <div key={item.text} className="flex items-center gap-2.5 text-[var(--dl-ink-2)]">
+            {tomorrow.length === 0 && (
+              <p className="text-[var(--dl-ink-2)]">Nothing on the calendar yet.</p>
+            )}
+            {tomorrow.map((item) => (
+              <div key={item.id} className="flex items-center gap-2.5 text-[var(--dl-ink-2)]">
                 <span className="w-10 font-mono text-[10.5px] text-[var(--dl-ink-3)]">
-                  {item.time}
+                  {item.time ?? "—"}
                 </span>
                 <span
                   className="h-2 w-2 rounded-full shrink-0"
-                  style={{ background: item.dot }}
+                  style={{ background: TONE_HEX[item.tone] }}
                 />
-                <span className="truncate text-[var(--dl-ink)]">{item.text}</span>
+                <span className="truncate text-[var(--dl-ink)]">{item.title}</span>
               </div>
             ))}
           </div>
           <div className="mt-3 text-[10px] text-[var(--dl-ink-3)]" suppressHydrationWarning>
-            Synced locally · {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            {syncLine}
           </div>
         </section>
       </div>

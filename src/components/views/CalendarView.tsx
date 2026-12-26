@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowUpRight,
+  CalendarDays,
   CalendarPlus,
   Check,
   ChevronLeft,
@@ -15,9 +16,25 @@ import {
 } from "lucide-react";
 import { formatClock } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
+import { useNow } from "@/lib/useNow";
+import { formatMoney } from "@/lib/money";
 import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
+import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import {
+  addDays,
+  daysInMonth,
+  diffDays,
+  formatDayMonth,
+  formatMonth,
+  formatWeekday,
+  fromKey,
+  monthKey,
+  weekKeys,
+  weekStart,
+} from "@/lib/dates";
+import { useFollowToday } from "./useFollowToday";
 
 type Category = CalendarEvent["category"];
 
@@ -30,8 +47,6 @@ const CATEGORIES: { key: Category; tone: ToneKey }[] = [
   { key: "Trips", tone: "coral" },
 ];
 
-const TODAY = "2026-12-26";
-const MONTH_PREFIX = "2026-12-";
 const MAX_PILLS = 3;
 // Calendar events carry a start time but no length, so count each timed one as an hour
 const DEFAULT_EVENT_MIN = 60;
@@ -42,34 +57,24 @@ const WEEK_LAST_HOUR = 22;
 const HOUR_PX = 46;
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const parseDate = (dateStr: string) => {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return new Date(y, m - 1, d);
-};
-const toDateStr = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
-function dateRange(year: number, monthIdx: number, day: number, length: number) {
-  return Array.from({ length }, (_, i) => toDateStr(new Date(year, monthIdx, day + i)));
-}
-
-const MONTH_CELLS = dateRange(2026, 10, 30, 42); // Mon 30 Nov → Sun 10 Jan
-const WEEK_DATES = dateRange(2026, 11, 21, 7);
-
 function describeDate(dateStr: string) {
-  const d = parseDate(dateStr);
-  const weekday = d.toLocaleDateString("en-GB", { weekday: "long" });
-  const month = d.toLocaleDateString("en-GB", { month: "long" });
-  return { day: d.getDate(), weekday, dayMonth: `${d.getDate()} ${month}`, long: `${weekday} ${d.getDate()} ${month}` };
+  const day = fromKey(dateStr).getDate();
+  const weekday = formatWeekday(dateStr);
+  const month = formatMonth(dateStr);
+  return { day, weekday, dayMonth: `${day} ${month}`, long: `${weekday} ${day} ${month}` };
 }
 
-const daysFromToday = (dateStr: string) =>
-  Math.round((parseDate(dateStr).getTime() - parseDate(TODAY).getTime()) / 86_400_000);
+const shiftMonth = (key: string, by: number) => {
+  const first = `${monthKey(key)}-01`;
+  return `${monthKey(addDays(first, by > 0 ? daysInMonth(first) : -1))}-01`;
+};
 
 /** One shape for everything a date can hold: calendar events, today's tasks and today's blocks. */
 interface CalItem {
   key: string;
   id: string;
-  source: "event" | "task" | "block";
+  /** "record" = from a past day, "marker" = worked out from a bill or birthday */
+  source: "event" | "task" | "block" | "record" | "marker";
   title: string;
   category: Category;
   tone: ToneKey;
@@ -102,7 +107,11 @@ function eventMeta(ev: CalendarEvent) {
   return `${when} · ${ev.weekly ? "Every week" : "Your event"}`;
 }
 
-function buildItems({ calendarEvents, tasks, blocks, bills }: PlannerState) {
+function buildItems(
+  { calendarEvents, tasks, laterTasks, blocks, bills, birthdays, days }: PlannerState,
+  todayKey: string,
+  months: string[]
+) {
   const byDate = new Map<string, CalItem[]>();
   const push = (date: string, item: CalItem) => {
     const list = byDate.get(date);
@@ -110,8 +119,9 @@ function buildItems({ calendarEvents, tasks, blocks, bills }: PlannerState) {
     else byDate.set(date, [item]);
   };
 
-  for (const t of tasks) {
-    push(t.date ?? TODAY, {
+  for (const t of [...tasks, ...laterTasks]) {
+    const later = t.date !== undefined && t.date > todayKey;
+    push(later ? t.date! : todayKey, {
       key: `task-${t.id}`,
       id: t.id,
       source: "task",
@@ -122,7 +132,7 @@ function buildItems({ calendarEvents, tasks, blocks, bills }: PlannerState) {
       tickable: true,
       done: t.done,
       meta: "",
-      link: t.starred ? "Today's top three" : "Today's list",
+      link: later ? "Scheduled task" : t.starred ? "Today's top three" : "Today's list",
     });
   }
   for (const ev of calendarEvents) {
@@ -145,7 +155,7 @@ function buildItems({ calendarEvents, tasks, blocks, bills }: PlannerState) {
     });
   }
   for (const b of blocks) {
-    push(TODAY, {
+    push(todayKey, {
       key: `block-${b.id}`,
       id: b.id,
       source: "block",
@@ -160,6 +170,90 @@ function buildItems({ calendarEvents, tasks, blocks, bills }: PlannerState) {
       location: b.location,
       link: "Today's plan",
     });
+  }
+  // Past days: what was finished and what was on the plan
+  for (const record of Object.values(days)) {
+    if (record.date >= todayKey) continue;
+    for (const t of record.tasks) {
+      push(record.date, {
+        key: `record-${record.date}-${t.id}`,
+        id: t.id,
+        source: "record",
+        title: t.title,
+        category: taskCategory(t.category),
+        tone: TASK_TONE[t.category] ?? "violet",
+        durationMin: 0,
+        tickable: false,
+        done: true,
+        meta: "All day · Finished",
+      });
+    }
+    for (const b of record.blocks) {
+      push(record.date, {
+        key: `record-${record.date}-${b.id}`,
+        id: b.id,
+        source: "record",
+        title: b.title,
+        category: b.category,
+        tone: b.tone,
+        startMin: b.startMin,
+        durationMin: b.durationMin,
+        tickable: false,
+        done: Boolean(b.done),
+        meta: "",
+        location: b.location,
+      });
+    }
+  }
+  // Bills and birthdays repeat: mark the months that have no event of their own
+  for (const month of months) {
+    if (month < monthKey(todayKey)) continue;
+    const length = daysInMonth(`${month}-01`);
+    for (const bill of bills) {
+      const hasEvent = calendarEvents.some(
+        (e) =>
+          monthKey(e.date) === month &&
+          (e.billId === bill.id || (e.kind === "bill" && e.title.startsWith(bill.name)))
+      );
+      if (hasEvent) continue;
+      const date = `${month}-${String(Math.min(Math.max(bill.dueDay, 1), length)).padStart(2, "0")}`;
+      const current = month === monthKey(todayKey);
+      if (!current && date < todayKey) continue;
+      push(date, {
+        key: `bill-${bill.id}-${month}`,
+        id: bill.id,
+        source: "marker",
+        title: `${bill.name} · ${formatMoney(bill.amount)}`,
+        category: "Money",
+        tone: "sun",
+        durationMin: 0,
+        tickable: current,
+        done: current && bill.paid,
+        meta: "All day · Bill · Money",
+        billId: current ? bill.id : undefined,
+      });
+    }
+    for (const person of birthdays) {
+      const next = addDays(todayKey, person.daysLeft);
+      const date = `${month}${next.slice(7)}`;
+      if (monthKey(next).slice(5) !== month.slice(5) || date < next) continue;
+      if (calendarEvents.some((e) => e.kind === "birthday" && e.date === date && e.title.startsWith(person.name))) {
+        continue;
+      }
+      const turns = person.turns + Number(date.slice(0, 4)) - Number(next.slice(0, 4));
+      push(date, {
+        key: `birthday-${person.id}-${month}`,
+        id: person.id,
+        source: "marker",
+        title: `${person.name}'s birthday · ${turns}`,
+        category: "Family",
+        tone: "pink",
+        durationMin: 0,
+        tickable: false,
+        done: false,
+        meta: "All day · Birthday · Family",
+      });
+    }
   }
   // All-day first, then by start time (sort is stable, so insertion order breaks ties)
   for (const list of byDate.values()) list.sort((a, z) => (a.startMin ?? -1) - (z.startMin ?? -1));
@@ -191,15 +285,35 @@ function layoutLanes(items: CalItem[]) {
   return placed;
 }
 
+const ARROW_DAYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+
+/** Lets the arrow keys move an event: a day sideways, a week up or down. */
+function moveKeys(item: CalItem, onStep: (item: CalItem, days: number) => void) {
+  return {
+    role: "button",
+    tabIndex: 0,
+    "aria-label": `${item.startMin !== undefined ? `${formatClock(item.startMin)} ` : ""}${item.title}. Arrow keys move it to another day`,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      const days = ARROW_DAYS[e.key];
+      if (!days) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onStep(item, days);
+    },
+  };
+}
+
 /** Only real calendar events can move; today's tasks and blocks belong to the Today page. */
 function ItemPill({
   item,
   dragging,
   onDragStart,
   onDragEnd,
+  onStep,
 }: {
   item: CalItem;
   dragging: boolean;
+  onStep: (item: CalItem, days: number) => void;
   onDragStart: (item: CalItem) => void;
   onDragEnd: () => void;
 }) {
@@ -208,6 +322,7 @@ function ItemPill({
   return (
     <div
       data-item={item.key}
+      {...(movable && moveKeys(item, onStep))}
       draggable={movable}
       onDragStart={(e) => {
         e.stopPropagation();
@@ -243,12 +358,54 @@ function ItemPill({
   );
 }
 
+/** Tap alternative to dragging: a button that opens a date field. */
+function MoveDate({ item, date, onMove }: { item: CalItem; date: string; onMove: (item: CalItem, date: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <button
+        type="button"
+        aria-label={`Move ${item.title} to another day`}
+        title="Move to another day"
+        onClick={() => setOpen(true)}
+        className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+      >
+        <CalendarDays className="h-3.5 w-3.5" />
+      </button>
+    );
+  }
+  return (
+    <form
+      className="flex shrink-0 items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const to = new FormData(e.currentTarget).get("to");
+        setOpen(false);
+        if (typeof to === "string" && to && to !== date) onMove(item, to);
+      }}
+      onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
+    >
+      <input
+        type="date"
+        name="to"
+        autoFocus
+        required
+        aria-label={`New date for ${item.title}`}
+        defaultValue={date}
+        className="dl-input h-8 w-[140px] text-[12px]"
+      />
+      <button type="submit" className="dl-btn dl-btn-primary h-8 cursor-pointer px-2.5 text-[12px]">
+        Move
+      </button>
+    </form>
+  );
+}
+
 type DragItem = { type: "event"; item: CalItem } | { type: "unscheduled"; title: string };
 
 export function CalendarView() {
   const {
     state,
-    now,
     scheduleUnscheduled,
     addCalendarEvent,
     moveCalendarEvent,
@@ -257,10 +414,14 @@ export function CalendarView() {
     payBill,
     setActiveView,
     showToast,
+    todayKey,
   } = usePlanner();
+  const now = useNow(60 * 1000);
   const [viewMode, setViewMode] = useState<"month" | "week">("month");
   const [activeCat, setActiveCat] = useState<Category | null>(null);
-  const [selectedDate, setSelectedDate] = useState(TODAY);
+  const [selectedDate, setSelectedDate] = useFollowToday(todayKey);
+  // Which month (or week) is on screen
+  const [cursor, setCursor] = useFollowToday(todayKey);
   const [addKind, setAddKind] = useState<"event" | "task">("event");
   const [addTitle, setAddTitle] = useState("");
   const [addCategory, setAddCategory] = useState<Category>("Me");
@@ -270,12 +431,27 @@ export function CalendarView() {
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
 
-  // `now` ticks every second, so only rebuild when the planner data changes
-  const itemsByDate = useMemo(() => buildItems(state), [state]);
+  const shownMonth = monthKey(cursor);
+  const monthCells = useMemo(() => {
+    const start = weekStart(`${shownMonth}-01`);
+    return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  }, [shownMonth]);
+  const weekDates = weekKeys(cursor);
+
+  // `now` moves every minute, so only rebuild when the planner data changes
+  const itemsByDate = useMemo(
+    () =>
+      buildItems(state, todayKey, [
+        ...new Set(
+          [...monthCells, ...weekKeys(cursor), todayKey, shiftMonth(todayKey, 1)].map(monthKey)
+        ),
+      ]),
+    [state, todayKey, monthCells, cursor]
+  );
   const itemsOn = (date: string) =>
     (itemsByDate.get(date) ?? []).filter((i) => !activeCat || i.category === activeCat);
 
-  const monthItems = [...itemsByDate].filter(([date]) => date.startsWith(MONTH_PREFIX));
+  const monthItems = [...itemsByDate].filter(([date]) => monthKey(date) === shownMonth);
   const countFor = (cat: Category) =>
     monthItems.reduce((n, [, items]) => n + items.filter((i) => i.category === cat).length, 0);
   const monthTotal = monthItems.reduce((n, [, items]) => n + items.length, 0);
@@ -283,13 +459,22 @@ export function CalendarView() {
     (best, [date, items]) => (items.length > best[1] ? [date, items.length] : best),
     ["", 0]
   );
+  // Days of the shown month with nothing timed running past 18:00
+  const freeEvenings = Array.from({ length: daysInMonth(cursor) }, (_, i) =>
+    addDays(`${shownMonth}-01`, i)
+  ).filter(
+    (date) =>
+      !(itemsByDate.get(date) ?? []).some(
+        (i) => i.startMin !== undefined && i.startMin + i.durationMin > 18 * 60
+      )
+  ).length;
   const comingUp = [...itemsByDate]
-    .filter(([date]) => date > TODAY)
+    .filter(([date]) => date > todayKey)
     .sort(([a], [b]) => a.localeCompare(b))
     .flatMap(([date, items]) => items.map((item) => ({ date, item })))
     .slice(0, 8);
 
-  const isTodaySelected = selectedDate === TODAY;
+  const isTodaySelected = selectedDate === todayKey;
   const selected = describeDate(selectedDate);
   const addTarget = isTodaySelected ? "today" : selected.long;
   const selectedItems = itemsOn(selectedDate);
@@ -319,9 +504,39 @@ export function CalendarView() {
     setDropTarget(null);
   };
 
+  // A moved event is drawn again in its new day, so focus has to follow it there.
+  // The screen can redraw before the move shows, so wait for a copy that is not the old one.
+  const refocus = useRef<{ key: string; old: Element | null } | null>(null);
+  useLayoutEffect(() => {
+    const wanted = refocus.current;
+    if (!wanted) return;
+    const copy = document.querySelector<HTMLElement>(`[data-item="${CSS.escape(wanted.key)}"]`);
+    if (!copy || copy === wanted.old) return;
+    copy.focus();
+    refocus.current = null;
+  });
+
+  const moveTo = (item: CalItem, date: string) => {
+    moveCalendarEvent(item.id, date);
+    announce(`${item.title} moved to ${describeDate(date).long}`);
+  };
+
+  const stepItem = (item: CalItem, days: number) => {
+    const from = [...itemsByDate].find(([, items]) => items.some((i) => i.key === item.key))?.[0];
+    if (!from) return;
+    const to = addDays(from, days);
+    refocus.current = { key: item.key, old: document.activeElement };
+    // Follow the event when it leaves the month or week on screen
+    if (viewMode === "month" ? monthKey(to) !== shownMonth : !weekDates.includes(to)) setCursor(to);
+    setSelectedDate(to);
+    setExpandedDate(to);
+    moveTo(item, to);
+  };
+
   const dropOn = (date: string) => {
     if (dragItem?.type === "unscheduled") {
       scheduleUnscheduled(dragItem.title, date);
+      announce(`${dragItem.title} scheduled on ${describeDate(date).long}`);
     } else if (dragItem && !itemsByDate.get(date)?.some((i) => i.key === dragItem.item.key)) {
       moveCalendarEvent(dragItem.item.id, date);
       showToast({
@@ -358,6 +573,7 @@ export function CalendarView() {
     dragging: dragItem?.type === "event" && dragItem.item.key === item.key,
     onDragStart: (it: CalItem) => setDragItem({ type: "event", item: it }),
     onDragEnd: endDrag,
+    onStep: stepItem,
   });
 
   const handleAdd = (e: React.FormEvent) => {
@@ -393,7 +609,11 @@ export function CalendarView() {
               <button
                 key={m}
                 type="button"
-                onClick={() => setViewMode(m)}
+                onClick={() => {
+                    // Open the week that holds the picked day, if it is in the month on screen
+                    if (m === "week" && monthKey(selectedDate) === shownMonth) setCursor(selectedDate);
+                    setViewMode(m);
+                  }}
                 className={`relative rounded-full px-4 py-1.5 text-[12.5px] font-semibold capitalize transition-colors cursor-pointer ${
                   viewMode === m
                     ? "text-[var(--dl-bg)]"
@@ -413,7 +633,10 @@ export function CalendarView() {
           </div>
           <button
             type="button"
-            onClick={() => setSelectedDate(TODAY)}
+            onClick={() => {
+              setSelectedDate(todayKey);
+              setCursor(todayKey);
+            }}
             className="dl-btn-ghost rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
           >
             Today
@@ -434,20 +657,28 @@ export function CalendarView() {
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              aria-label="Previous month"
+              aria-label={`Previous ${viewMode}`}
+              onClick={() =>
+                setCursor(viewMode === "month" ? shiftMonth(cursor, -1) : addDays(cursor, -7))
+              }
               className="dl-btn-ghost flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
             <button
               type="button"
-              aria-label="Next month"
+              aria-label={`Next ${viewMode}`}
+              onClick={() =>
+                setCursor(viewMode === "month" ? shiftMonth(cursor, 1) : addDays(cursor, 7))
+              }
               className="dl-btn-ghost flex h-8 w-8 items-center justify-center rounded-full cursor-pointer"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
             <h2 className="dl-font-display text-[26px] text-[var(--dl-ink)] ml-1">
-              {viewMode === "month" ? "December 2026" : "21 Dec – 27 Dec"}
+              {viewMode === "month"
+                ? `${formatMonth(cursor)} ${cursor.slice(0, 4)}`
+                : `${formatDayMonth(weekDates[0])} – ${formatDayMonth(weekDates[6])}`}
             </h2>
           </div>
 
@@ -498,7 +729,10 @@ export function CalendarView() {
                   setDragItem({ type: "unscheduled", title: item });
                 }}
                 onDragEnd={endDrag}
-                onClick={() => scheduleUnscheduled(item, selectedDate)}
+                onClick={() => {
+                  scheduleUnscheduled(item, selectedDate);
+                  announce(`${item} scheduled on ${selected.long}`);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[var(--dl-line)] bg-[var(--dl-surface)] px-3 py-1 text-[12px] font-medium text-[var(--dl-ink)] hover:border-[var(--dl-primary)] hover:shadow-xs transition-all cursor-grab active:cursor-grabbing"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[var(--dl-primary)]" />
@@ -516,12 +750,12 @@ export function CalendarView() {
               ))}
             </div>
             <div className="grid grid-cols-7 gap-1.5">
-              {MONTH_CELLS.map((date) => {
+              {monthCells.map((date) => {
                 const { day, long, dayMonth } = describeDate(date);
-                const inMonth = date.startsWith(MONTH_PREFIX);
-                const isToday = date === TODAY;
+                const inMonth = monthKey(date) === shownMonth;
+                const isToday = date === todayKey;
                 const isSel = date === selectedDate;
-                const isWeekend = [0, 6].includes(parseDate(date).getDay());
+                const isWeekend = [0, 6].includes(fromKey(date).getDay());
                 const items = itemsOn(date);
                 return (
                   <div
@@ -615,8 +849,8 @@ export function CalendarView() {
           <div className="dl-hscroll mt-5 overflow-x-auto">
             <div className="grid min-w-[700px] grid-cols-[54px_repeat(7,minmax(0,1fr))] gap-x-1.5">
               <div />
-              {WEEK_DATES.map((date) => {
-                const isToday = date === TODAY;
+              {weekDates.map((date) => {
+                const isToday = date === todayKey;
                 const isSel = date === selectedDate;
                 const { day, weekday } = describeDate(date);
                 return (
@@ -646,14 +880,14 @@ export function CalendarView() {
               <div className="pt-1.5 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--dl-ink-3)]">
                 ALL DAY
               </div>
-              {WEEK_DATES.map((date) => (
+              {weekDates.map((date) => (
                 <div
                   key={date}
                   {...dropZone(date)}
                   className={`min-w-0 min-h-[54px] space-y-1 rounded-xl p-1 transition-colors ${
                     dropTarget === date
                       ? "bg-[var(--dl-primary-soft)] ring-1 ring-inset ring-[var(--dl-primary)]"
-                      : date === TODAY
+                      : date === todayKey
                       ? "bg-[var(--dl-primary-soft)]/50"
                       : "bg-[var(--dl-surface-2)]"
                   }`}
@@ -677,14 +911,14 @@ export function CalendarView() {
                   </span>
                 ))}
               </div>
-              {WEEK_DATES.map((date) => (
+              {weekDates.map((date) => (
                 <div
                   key={date}
                   {...dropZone(date)}
                   className={`relative mt-3 min-w-0 transition-colors ${
                     dropTarget === date
                       ? "bg-[var(--dl-primary-soft)]/70"
-                      : date === TODAY
+                      : date === todayKey
                       ? "bg-[var(--dl-primary-soft)]/30"
                       : ""
                   }`}
@@ -701,6 +935,8 @@ export function CalendarView() {
                     return (
                       <div
                         key={item.key}
+                        data-item={item.key}
+                        {...(movable && moveKeys(item, stepItem))}
                         draggable={movable}
                         onDragStart={(e) => {
                           e.dataTransfer.effectAllowed = "move";
@@ -727,7 +963,7 @@ export function CalendarView() {
                       </div>
                     );
                   })}
-                  {date === TODAY && weekTop(nowMin) >= 0 && weekTop(nowMin) <= weekHeight && (
+                  {date === todayKey && weekTop(nowMin) >= 0 && weekTop(nowMin) <= weekHeight && (
                     <div
                       className="pointer-events-none absolute inset-x-0 z-10 flex -translate-y-1/2 items-center"
                       style={{ top: weekTop(nowMin) }}
@@ -782,7 +1018,7 @@ export function CalendarView() {
                       className="mt-0.5 h-9 w-[3px] rounded-full shrink-0"
                       style={{ background: `var(--dl-tone-${item.tone})` }}
                     />
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="text-[13px] font-semibold text-[var(--dl-ink)]">{item.title}</div>
                       <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--dl-ink-3)]">
                         {item.location && (
@@ -804,6 +1040,7 @@ export function CalendarView() {
                         )}
                       </div>
                     </div>
+                    {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
                   </div>
                 ))}
               </div>
@@ -835,7 +1072,7 @@ export function CalendarView() {
                     >
                       {item.done && <Check className="h-3 w-3" strokeWidth={3} />}
                     </button>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div
                         className={`text-[13px] ${
                           item.done
@@ -857,6 +1094,7 @@ export function CalendarView() {
                         <div className="text-[11px] text-[var(--dl-ink-3)]">{item.meta}</div>
                       )}
                     </div>
+                    {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
                   </div>
                 ))}
               </div>
@@ -956,7 +1194,7 @@ export function CalendarView() {
             </p>
             <div className="space-y-2.5">
               {comingUp.map(({ date, item }) => {
-                const days = daysFromToday(date);
+                const days = diffDays(todayKey, date);
                 return (
                   <div key={item.key} className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
@@ -968,7 +1206,7 @@ export function CalendarView() {
                         }}
                       >
                         <span className="text-[8.5px] uppercase">
-                          {date.startsWith(MONTH_PREFIX) ? "DEC" : "JAN"}
+                          {formatDayMonth(date).split(" ")[1]}
                         </span>
                         <span className="text-[14px]">{describeDate(date).day}</span>
                       </div>
@@ -988,12 +1226,12 @@ export function CalendarView() {
             </div>
 
             <div className="mt-5 pt-4 border-t border-[var(--dl-line)]">
-              <div className="dl-eyebrow mb-3">DECEMBER AT A GLANCE</div>
+              <div className="dl-eyebrow mb-3">{formatMonth(cursor).toUpperCase()} AT A GLANCE</div>
               <div className="grid grid-cols-3 gap-2.5">
                 {[
                   { label: "Events", value: String(monthTotal), bg: "var(--dl-soft-blue)" },
                   { label: "Busiest", value: String(busiest[0] ? describeDate(busiest[0]).day : "–"), sub: `${busiest[1]} things`, bg: "var(--dl-soft-violet)" },
-                  { label: "Free eves", value: "20", bg: "var(--dl-soft-green)" },
+                  { label: "Free eves", value: String(freeEvenings), bg: "var(--dl-soft-green)" },
                 ].map((st) => (
                   <div key={st.label} className="rounded-2xl p-3" style={{ background: st.bg }}>
                     <div className="text-[10.5px] font-medium text-[var(--dl-ink-2)]">{st.label}</div>

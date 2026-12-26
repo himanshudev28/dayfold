@@ -27,9 +27,14 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { usePlanner } from "@/lib/store";
+import { addDays, diffDays, fromKey, isDateKey, weekdayIndex } from "@/lib/dates";
+import { newId, usePlanner } from "@/lib/store";
+import { useNow } from "@/lib/useNow";
 import { BookItem, GoalItem, ScheduleBlock, ToneKey } from "@/lib/types";
+import type { GoalExtras } from "@/lib/types";
 import { triggerBurst } from "./ConfettiBurst";
+import { BookFile } from "@/components/books/BookFile";
+import { useLocalFile } from "@/components/books/useLocalFile";
 
 /* ===========================
    SHARED CARD KIT
@@ -235,6 +240,9 @@ function DrawerShell({
     const opener = document.activeElement as HTMLElement | null;
     panelRef.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
+      // A dialog opened over the drawer has the keyboard to itself
+      const modal = (e.target as Element | null)?.closest?.("[aria-modal=true]");
+      if (modal && !panelRef.current?.contains(modal) && !modal.contains(panelRef.current)) return;
       if (e.key === "Escape") {
         closeRef.current();
         return;
@@ -376,7 +384,8 @@ function TimeStepper({
 }
 
 function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: () => void }) {
-  const { state, now, updateBlock, deleteBlock } = usePlanner();
+  const { state, updateBlock, deleteBlock } = usePlanner();
+  const now = useNow(60 * 1000);
   const [stepDraft, setStepDraft] = useState("");
 
   const live = state.blocks.find((b) => b.id === block.id) || block;
@@ -527,7 +536,7 @@ function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: ()
               e.preventDefault();
               const text = stepDraft.trim();
               if (!text) return;
-              saveChecklist([...checklist, { id: `cl-${Date.now()}`, text, done: false }]);
+              saveChecklist([...checklist, { id: newId("cl"), text, done: false }]);
               setStepDraft("");
             }}
           >
@@ -599,39 +608,11 @@ function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: ()
    2. GOAL DETAIL DRAWER
    =========================== */
 
-/**
- * Drawer details the planner store has no fields for (target date, notes, milestone order,
- * linked habits), saved in the browser under their own key. "Reset demo day" lives in the
- * store and does not clear them.
- */
-type GoalExtras = { target: string; notes: string; order: string[]; habitIds: string[] | null };
-const GOAL_TARGETS: Record<string, string> = {
-  goal1: "2027-03-14",
-  goal2: "2027-06-30",
-  goal3: "2027-10-12",
-  goal4: "2027-05-31",
-};
 const GOAL_HABITS: Record<string, string[]> = {
   goal1: ["Move", "Sleep by 11"],
   goal2: ["Journal"],
   goal4: ["Read"],
 };
-const GOAL_EXTRAS_KEY = "smartduke_planner_himanshu_v2_goal_details";
-
-function readGoalExtras(): Record<string, Partial<GoalExtras>> {
-  try {
-    return JSON.parse(localStorage.getItem(GOAL_EXTRAS_KEY) ?? "{}") ?? {};
-  } catch {
-    return {};
-  }
-}
-function saveGoalExtras(id: string, extras: GoalExtras) {
-  try {
-    localStorage.setItem(GOAL_EXTRAS_KEY, JSON.stringify({ ...readGoalExtras(), [id]: extras }));
-  } catch {
-    // ignore quota errors
-  }
-}
 
 /** Month index (0 = Jan) in which each ticked milestone landed; later ones count as this month. */
 const TICK_MONTHS = [3, 5, 10];
@@ -732,20 +713,19 @@ function MilestoneRow({
 }
 
 function GoalDrawerBody({ goal }: { goal: GoalItem }) {
-  const { state, now, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday } = usePlanner();
+  const { state, todayKey, saveGoalExtras, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday } =
+    usePlanner();
   const [draft, setDraft] = useState("");
-  const [extras, setExtras] = useState<GoalExtras>(() => ({
-    target: GOAL_TARGETS[goal.id] ?? "2027-06-30",
+  const extras: GoalExtras = {
+    target: addDays(todayKey, 180),
     notes: "",
     order: [],
     habitIds: null,
-    ...readGoalExtras()[goal.id],
-  }));
-  const patch = (p: Partial<GoalExtras>) => {
-    const next = { ...extras, ...p };
-    setExtras(next);
-    saveGoalExtras(goal.id, next);
+    ...state.goalExtras[goal.id],
   };
+  const patch = (p: Partial<GoalExtras>) => saveGoalExtras(goal.id, { ...extras, ...p });
+  const todayIdx = weekdayIndex(todayKey);
+  const thisMonth = fromKey(todayKey).getMonth();
 
   const live = state.goals.find((g) => g.id === goal.id) || goal;
   const rank = (id: string) => {
@@ -758,18 +738,20 @@ function GoalDrawerBody({ goal }: { goal: GoalItem }) {
   const frac = done / Math.max(1, total);
   const nextStep = milestones.find((m) => !m.done)?.text ?? "All done";
 
-  const targetDate = extras.target ? new Date(`${extras.target}T00:00:00`) : null;
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const daysLeft = targetDate ? Math.round((targetDate.getTime() - today.getTime()) / 86400000) : null;
+  const daysLeft = isDateKey(extras.target) ? diffDays(todayKey, extras.target) : null;
 
   const tone = `var(--dl-tone-${live.tone})`;
   const soft = `var(--dl-soft-${live.tone})`;
 
   const chart = MONTH_LETTERS.map((_, i) => {
-    const ticked = Array.from({ length: done }).filter((__, k) => (TICK_MONTHS[k] ?? 11) <= i).length;
+    const ticked = Array.from({ length: done }).filter(
+      (__, k) => Math.min(TICK_MONTHS[k] ?? thisMonth, thisMonth) <= i,
+    ).length;
     return { x: 16 + i * (328 / 11), y: 102 - (ticked / Math.max(1, total)) * 84 };
   });
-  const linePath = chart.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ");
+  // The line stops at the current month
+  const sofar = chart.slice(0, thisMonth + 1);
+  const linePath = sofar.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ");
 
   const linked =
     extras.habitIds ??
@@ -928,7 +910,7 @@ function GoalDrawerBody({ goal }: { goal: GoalItem }) {
               <line x1="16" x2="344" y1="60" y2="60" stroke="var(--dl-track)" strokeDasharray="3 4" />
               <line x1="16" x2="344" y1="18" y2="18" stroke="var(--dl-track)" strokeDasharray="3 4" />
               <motion.path
-                d={`${linePath} L344 102 L16 102 Z`}
+                d={`${linePath} L${chart[thisMonth].x} 102 L16 102 Z`}
                 fill={soft}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
@@ -945,13 +927,13 @@ function GoalDrawerBody({ goal }: { goal: GoalItem }) {
                 animate={{ pathLength: 1 }}
                 transition={{ duration: 1, ease: EASE_OUT }}
               />
-              {chart.map((p, i) => (
+              {sofar.map((p, i) => (
                 <circle
                   key={i}
                   cx={p.x}
                   cy={p.y}
-                  r={i === 11 ? 4.5 : 2.5}
-                  fill={i === 11 ? tone : "var(--dl-surface)"}
+                  r={i === thisMonth ? 4.5 : 2.5}
+                  fill={i === thisMonth ? tone : "var(--dl-surface)"}
                   stroke={tone}
                   strokeWidth="2"
                 />
@@ -1008,7 +990,7 @@ function GoalDrawerBody({ goal }: { goal: GoalItem }) {
                   </span>
                   <span className="flex gap-1">
                     {DAY_LETTERS.map((d, i) => {
-                      const isToday = i === 5;
+                      const isToday = i === todayIdx;
                       return (
                         <button
                           key={i}
@@ -1071,14 +1053,24 @@ export const BOOK_LOOK: Record<string, { tone: ToneKey; width: number; height: n
   bk13: { tone: "violet", width: 46, height: 201.6 },
   bk14: { tone: "blue", width: 44, height: 197.9 },
 };
-export const bookLook = (id: string) => BOOK_LOOK[id] ?? { tone: "blue" as ToneKey, width: 46, height: 200 };
+const ADDED_TONES: ToneKey[] = ["blue", "coral", "green", "violet", "sky", "sun", "pink", "ink"];
+export const bookLook = (id: string) => {
+  if (BOOK_LOOK[id]) return BOOK_LOOK[id];
+  // Added books get a tone and size of their own, the same every time
+  let n = 0;
+  for (const c of id) n = (n * 31 + c.charCodeAt(0)) % 9973;
+  return { tone: ADDED_TONES[n % ADDED_TONES.length], width: 38 + (n % 19), height: 184 + (n % 33) };
+};
 
 /** Cover art, or a drawn cover in the book's own tone when the project has no image for it. */
 export function BookCover({ book, className = "" }: { book: BookItem; className?: string }) {
-  if (book.cover) {
+  // The first page of an added PDF, kept on this device
+  const local = useLocalFile(book.fileHash);
+  const cover = book.cover || local?.cover;
+  if (cover) {
     return (
       <img
-        src={book.cover}
+        src={cover}
         alt={`${book.title} cover`}
         draggable={false}
         className={`aspect-[2/3] w-full rounded-[10px] object-cover ${className}`}
@@ -1111,15 +1103,21 @@ const BOOK_STATUSES = [
   { id: "want", label: "Want to read" },
 ] as const;
 
-export function BookDetailDrawer({ book, onClose }: { book: BookItem | null; onClose: () => void }) {
+interface BookActions {
+  onClose: () => void;
+  onRead: (id: string) => void;
+  onDelete: (id: string) => void;
+}
+
+export function BookDetailDrawer({ book, onClose, onRead, onDelete }: { book: BookItem | null } & BookActions) {
   return (
     <DrawerShell open={!!book} label={book?.title ?? "Book"} width={420} inset={false} onClose={onClose}>
-      {book && <BookDrawerBody key={book.id} book={book} onClose={onClose} />}
+      {book && <BookDrawerBody key={book.id} book={book} onClose={onClose} onRead={onRead} onDelete={onDelete} />}
     </DrawerShell>
   );
 }
 
-function BookDrawerBody({ book, onClose }: { book: BookItem; onClose: () => void }) {
+function BookDrawerBody({ book, onClose, onRead, onDelete }: { book: BookItem } & BookActions) {
   const { state, updateBook, startQueuedBook } = usePlanner();
   const [hoverStar, setHoverStar] = useState(0);
   const live = state.books.find((b) => b.id === book.id) || book;
@@ -1259,6 +1257,16 @@ function BookDrawerBody({ book, onClose }: { book: BookItem; onClose: () => void
           onChange={(e) => updateBook(live.id, { notes: e.target.value })}
         />
       </label>
+
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <BookFile book={live} onRead={() => onRead(live.id)} />
+        </div>
+        <button type="button" onClick={() => onDelete(live.id)} className="dl-btn dl-btn-ghost">
+          <Trash2 className="h-4 w-4" />
+          Delete book
+        </button>
+      </div>
     </>
   );
 }

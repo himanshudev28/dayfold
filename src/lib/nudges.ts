@@ -1,0 +1,136 @@
+/** Which pop-up is worth showing right now. Pure, and only ever built from the planner's own data. */
+import { addDays, daysInMonth, fromKey, weekdayIndex } from "./dates";
+import { formatMoney } from "./money";
+import type { PlannerState } from "./types";
+
+export type NudgeKind = "water" | "plant" | "block" | "bill" | "habit" | "focus" | "birthday";
+
+export interface Nudge {
+  /** Stable for the same subject, so it is not shown twice in a row. */
+  id: string;
+  kind: NudgeKind;
+  title: string;
+  body: string;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const span = (min: number) => {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
+};
+const clock = (min: number) =>
+  `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const inDays = (days: number) => (days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`);
+
+/** Everything true and useful now, most pressing first. */
+export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: number): Nudge[] {
+  // Nothing interrupts a running focus session
+  if (state.focusTimer.endsAt !== null) return [];
+  const out: Nudge[] = [];
+  const awake = nowMin >= 8 * 60 && nowMin < 22 * 60;
+  if (!awake) return out;
+
+  const block = state.blocks
+    .filter((b) => !b.done && b.startMin > nowMin && b.startMin - nowMin <= 60)
+    .sort((a, b) => a.startMin - b.startMin)[0];
+  if (block) {
+    out.push({
+      id: `block:${block.id}`,
+      kind: "block",
+      title: `${block.title} in ${span(block.startMin - nowMin)}`,
+      body: `Starts at ${clock(block.startMin)}${block.subtitle ? ` · ${block.subtitle}` : ""}`,
+    });
+  }
+
+  if (state.waterGlasses < state.waterGoal) {
+    const count = `${state.waterGlasses}/${state.waterGoal} today`;
+    const [h, m] = state.waterLastTime.split(":").map(Number);
+    const since = state.waterLastTime ? nowMin - (h * 60 + m) : null;
+    if (since !== null && since >= 90) {
+      out.push({ id: "water", kind: "water", title: "Time for a glass", body: `Last one was ${span(since)} ago · ${count}` });
+    } else if (state.waterGlasses === 0 && nowMin >= 10 * 60) {
+      out.push({ id: "water", kind: "water", title: "Time for a glass", body: "No water logged yet today" });
+    }
+  }
+
+  const thirsty = state.plants.filter((p) => p.daysUntilWater <= 0).sort((a, b) => a.daysUntilWater - b.daysUntilWater);
+  if (thirsty.length) {
+    const late = -thirsty[0].daysUntilWater;
+    const more = thirsty.length > 1 ? ` · ${thirsty.length - 1} more waiting` : "";
+    out.push({
+      id: `plant:${thirsty[0].id}`,
+      kind: "plant",
+      title: `${thirsty[0].name} is thirsty`,
+      body: `${late === 0 ? "Water due today" : `${plural(late, "day")} overdue`}${more}`,
+    });
+  }
+
+  for (let days = 0; days <= 3; days++) {
+    const key = addDays(todayKey, days);
+    const day = fromKey(key).getDate();
+    const bill = state.bills.find((b) => !b.paid && Math.min(b.dueDay, daysInMonth(key)) === day);
+    if (bill) {
+      out.push({
+        id: `bill:${bill.id}`,
+        kind: "bill",
+        title: `${bill.name} due ${inDays(days)}`,
+        body: `${formatMoney(bill.amount)} · mark it paid in Money`,
+      });
+      break;
+    }
+  }
+
+  const person = state.birthdays
+    .filter((b) => b.daysLeft >= 0 && b.daysLeft <= 7)
+    .sort((a, b) => a.daysLeft - b.daysLeft)[0];
+  if (person) {
+    const done = person.gifts.filter((g) => g.done).length;
+    out.push({
+      id: `birthday:${person.id}`,
+      kind: "birthday",
+      title: `${person.name}'s birthday ${inDays(person.daysLeft)}`,
+      body: person.gifts.length ? `${done} of ${person.gifts.length} gift ideas done` : `Turns ${person.turns}`,
+    });
+  }
+
+  const today = weekdayIndex(todayKey);
+  const unfinished = state.habits.filter((h) => !h.days[today] && !h.doneToday);
+  if (nowMin >= 18 * 60 && unfinished.length) {
+    out.push({
+      id: "habit",
+      kind: "habit",
+      title: `${plural(unfinished.length, "habit")} left today`,
+      body: unfinished.map((h) => h.name).join(", "),
+    });
+  }
+
+  if (nowMin >= 11 * 60 && nowMin < 20 * 60 && state.focusSessionsDone < state.focusSessionsTotal) {
+    out.push({
+      id: "focus",
+      kind: "focus",
+      title: state.focusMinutesToday ? `${span(state.focusMinutesToday)} of focus today` : "No focus session yet",
+      body: state.focusMinutesToday
+        ? `${state.focusSessionsDone} of ${state.focusSessionsTotal} sessions done`
+        : "A 25 minute sprint is ready on Today",
+    });
+  }
+
+  return out;
+}
+
+/** The next one after `lastId`, taking turns; never `lastId` again straight away. */
+export function pickNudge(state: PlannerState, todayKey: string, nowMin: number, lastId: string | null): Nudge | null {
+  const all = nudgeCandidates(state, todayKey, nowMin);
+  const last = all.findIndex((n) => n.id === lastId);
+  const next = all[(last + 1) % Math.max(1, all.length)];
+  return next && next.id !== lastId ? next : null;
+}
+
+export const FIRST_AFTER_MS = 20_000;
+export const GAP_MS = 3 * 60_000;
+
+/** Whether enough time has passed. `lastShownAt` is null until the first one. */
+export function nudgeDue(now: number, startedAt: number, lastShownAt: number | null): boolean {
+  return lastShownAt === null ? now - startedAt >= FIRST_AFTER_MS : now - lastShownAt >= GAP_MS;
+}

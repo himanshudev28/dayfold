@@ -1,0 +1,57 @@
+import { useEffect, useRef } from "react";
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="file"]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Dialog keyboard behaviour: focus moves in (to [data-autofocus] if there is
+ * one), Tab stays inside, Escape closes, and focus returns to the opener.
+ * `view` re-places focus when the dialog's content is swapped.
+ */
+export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => void, view = "") {
+  const ref = useRef<T>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close.current();
+        return;
+      }
+      if (e.key === "Tab") {
+        const items = [...(ref.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+        if (!items.length) return;
+        const at = items.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at + 1) % items.length;
+        e.preventDefault();
+        items[next].focus();
+        return;
+      }
+      // Planner shortcuts would open windows behind this dialog
+      const command = e.metaKey || e.ctrlKey;
+      if ((command && e.key.toLowerCase() === "k") || (!command && e.key.toLowerCase() === "n")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus?.({ preventScroll: true });
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const box = ref.current;
+    (box?.querySelector<HTMLElement>("[data-autofocus]") ?? box?.querySelector<HTMLElement>(FOCUSABLE))?.focus({
+      preventScroll: true,
+    });
+  }, [open, view]);
+
+  return ref;
+}
