@@ -155,15 +155,52 @@ function DayTimeline({
     else if (previewStart !== origStart) onMove(id, previewStart);
   };
 
+  // Compute non-overlapping vertical lanes (accounts for visual min-width ~62m
+  // and live drag preview so colliding blocks glide smoothly down as you drag).
+  const LANE_TOP_BASE = 34;
+  const LANE_HEIGHT = 68;
+  const LANE_GAP = 8;
+  const LANE_STRIDE = LANE_HEIGHT + LANE_GAP;
+
+  const laneById: Record<string, number> = {};
+  const laneEnds: number[] = [];
+  const laneOrder = [...blocks].sort((a, z) => {
+    const as = dragPreview?.id === a.id ? dragPreview.previewStart : a.startMin;
+    const zs = dragPreview?.id === z.id ? dragPreview.previewStart : z.startMin;
+    if (as !== zs) return as - zs;
+    return a.id.localeCompare(z.id);
+  });
+  for (const b of laneOrder) {
+    const start = dragPreview?.id === b.id ? dragPreview.previewStart : b.startMin;
+    const end = start + Math.max(b.durationMin, 62);
+    let lane = laneEnds.findIndex((le) => le <= start);
+    if (lane === -1) {
+      lane = laneEnds.length;
+      laneEnds.push(end);
+    } else {
+      laneEnds[lane] = end;
+    }
+    laneById[b.id] = lane;
+  }
+  const laneCount = Math.max(1, laneEnds.length);
+  const trackHeight = LANE_TOP_BASE + laneCount * LANE_HEIGHT + (laneCount - 1) * LANE_GAP + 16;
+
   return (
     <div ref={scrollerRef} className="dl-hscroll mt-5 overflow-x-auto pb-2">
-      <div ref={trackRef} className="relative min-w-[1440px] h-[118px] pt-6 select-none">
+      <div
+        ref={trackRef}
+        className="relative min-w-[1440px] pt-6 select-none"
+        style={{
+          height: `${trackHeight}px`,
+          transition: "height 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      >
         {/* Hour tick lines & labels */}
-        <div className="absolute inset-x-0 top-0 flex justify-between text-[10.5px] text-[var(--dl-ink-3)] font-medium">
+        <div className="pointer-events-none absolute inset-0 flex justify-between text-[10.5px] text-[var(--dl-ink-3)] font-medium">
           {Array.from({ length: TRACK_HOURS }).map((_, i) => (
-            <div key={i} className="relative flex-1">
+            <div key={i} className="relative flex flex-1 flex-col">
               <span>{String(i + 6).padStart(2, "0")}:00</span>
-              <div className="mt-1 h-[84px] border-l border-dashed border-[var(--dl-line)]/80" />
+              <div className="mt-1 flex-1 border-l border-dashed border-[var(--dl-line)]/80" />
             </div>
           ))}
         </div>
@@ -171,6 +208,8 @@ function DayTimeline({
         {blocks.map((b) => {
           const drag = dragPreview?.id === b.id ? dragPreview : null;
           const isNow = b.id === currentId;
+          const lane = laneById[b.id] ?? 0;
+          const topPx = LANE_TOP_BASE + lane * LANE_STRIDE;
           const width = `max(82px, ${pct(b.durationMin)})`;
           return (
             <React.Fragment key={b.id}>
@@ -178,16 +217,23 @@ function DayTimeline({
                 <div
                   aria-hidden="true"
                   data-testid="drop-slot"
-                  className="pointer-events-none absolute top-[31px] h-[74px] rounded-[18px] border-2 border-dashed border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
+                  className="pointer-events-none absolute h-[74px] rounded-[18px] border-2 border-dashed border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
                   style={{
+                    top: `${topPx - 3}px`,
                     left: `calc(${pct(drag.previewStart - DAY_START_MIN)} - 3px)`,
                     width: `calc(${width} + 6px)`,
+                    transition: "top 0.3s cubic-bezier(0.22, 1, 0.36, 1)",
                   }}
                 />
               )}
               <div
-                className={`absolute top-[34px] h-[68px] ${drag ? "z-30" : ""}`}
-                style={{ left: pct(b.startMin - DAY_START_MIN), width }}
+                className={`absolute h-[68px] ${drag ? "z-30" : ""}`}
+                style={{
+                  top: `${topPx}px`,
+                  left: pct(b.startMin - DAY_START_MIN),
+                  width,
+                  transition: "top 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+                }}
               >
                 {drag && (
                   <span
