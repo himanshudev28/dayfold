@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nudgeCandidates, nudgeDue, pickNudge } from "../src/lib/nudges";
+import { allows, DEFAULT_PREFS, type NotifyPrefs } from "../src/lib/notify";
+import { notAgain, nudgeCandidates, nudgeDue, pickNudge, type NudgeKind } from "../src/lib/nudges";
 import { createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
 
@@ -9,6 +10,7 @@ const demo = () => createInitialState(TODAY);
 const quiet = (patch: Partial<PlannerState> = {}): PlannerState => ({
   ...demo(),
   blocks: [],
+  tasks: [],
   plants: [],
   bills: [],
   birthdays: [],
@@ -96,6 +98,86 @@ describe("nudges", () => {
     expect(new Set(seen).size).toBe(nudgeCandidates(s, TODAY, 12 * 60).length);
     const one = quiet({ waterGlasses: 0 });
     expect(pickNudge(one, TODAY, 600, "water")).toBeNull();
+  });
+
+  it("names the to-dos still open today, from 10:00", () => {
+    const task = { ...demo().tasks[0], done: false };
+    const tasks = [
+      { ...task, id: "a", title: "Call the bank" },
+      { ...task, id: "b", title: "Post the letter", done: true },
+      { ...task, id: "c", title: "Buy milk" },
+    ];
+    expect(nudgeCandidates(quiet({ tasks }), TODAY, 10 * 60)).toEqual([
+      { id: "task", kind: "task", title: "2 to-dos left today", body: "Call the bank, Buy milk" },
+    ]);
+    expect(nudgeCandidates(quiet({ tasks: [task] }), TODAY, 600)[0].title).toBe("1 to-do left today");
+    expect(kinds(quiet({ tasks }), 10 * 60 - 1)).toEqual([]);
+    expect(kinds(quiet({ tasks: [{ ...task, done: true }] }))).toEqual([]);
+    // Tasks for another day do not count
+    expect(kinds(quiet({ laterTasks: [{ ...task, date: "2026-12-30" }] }))).toEqual([]);
+  });
+
+  it("puts to-dos after a birthday and before habits", () => {
+    const s = quiet({
+      tasks: [{ ...demo().tasks[0], done: false }],
+      birthdays: [{ ...demo().birthdays[0], daysLeft: 3 }],
+      habits: [{ ...demo().habits[0], days: Array(7).fill(false), doneToday: false }],
+    });
+    expect(kinds(s, 19 * 60)).toEqual(["birthday", "task", "habit"]);
+  });
+
+  describe("with some kinds switched off", () => {
+    // Four to take turns: water, birthday, task, habit
+    const s = quiet({
+      waterGlasses: 0,
+      waterLastTime: "",
+      tasks: [{ ...demo().tasks[0], done: false }],
+      birthdays: [{ ...demo().birthdays[0], id: "p", daysLeft: 3 }],
+      habits: [{ ...demo().habits[0], days: Array(7).fill(false), doneToday: false }],
+    });
+    const site = (patch: Partial<NotifyPrefs["site"]>) => (kind: NudgeKind) =>
+      allows({ ...DEFAULT_PREFS, site: { ...DEFAULT_PREFS.site, ...patch } }, "site", kind);
+    const turns = (allowed: (kind: NudgeKind) => boolean, n: number, last: string | null = null) =>
+      Array.from({ length: n }, () => {
+        const next = pickNudge(s, TODAY, 19 * 60, last, allowed);
+        last = next?.id ?? last;
+        return next?.kind ?? null;
+      });
+
+    it("allows every kind by default", () => {
+      expect(turns(site({}), 5)).toEqual(["water", "birthday", "task", "habit", "water"]);
+      expect(pickNudge(s, TODAY, 19 * 60, null)!.kind).toBe("water");
+    });
+
+    it("skips one kind and keeps taking turns", () => {
+      expect(turns(site({ off: ["water"] }), 4)).toEqual(["birthday", "task", "habit", "birthday"]);
+      expect(turns(site({ off: ["birthday", "task"] }), 4)).toEqual(["water", "habit", "water", "habit"]);
+    });
+
+    it("carries on from the last one when its kind was just switched off", () => {
+      expect(turns(site({ off: ["birthday"] }), 3, "birthday:p")).toEqual(["task", "habit", "water"]);
+      expect(turns(site({ off: ["habit"] }), 1, "habit")).toEqual(["water"]);
+    });
+
+    it("does not repeat the only kind left on", () => {
+      const only = site({ off: ["water", "birthday", "habit"] });
+      expect(turns(only, 2)).toEqual(["task", null]);
+    });
+
+    it("shows the only kind left on again after an hour", () => {
+      const hour = 60 * 60_000;
+      expect(notAgain(hour - 1, 0, "task")).toBe("task");
+      expect(notAgain(hour, 0, "task")).toBeNull();
+      expect(notAgain(hour, null, null)).toBeNull();
+      const only = site({ off: ["water", "birthday", "habit"] });
+      expect(turns(only, 1, notAgain(hour, 0, "task"))).toEqual(["task"]);
+    });
+
+    it("shows nothing when every kind or the whole channel is off", () => {
+      expect(turns(site({ off: ["water", "birthday", "task", "habit"] }), 1)).toEqual([null]);
+      expect(turns(site({ on: false }), 1)).toEqual([null]);
+      expect(turns(site({ on: false }), 1, "water")).toEqual([null]);
+    });
   });
 
   it("waits 20 seconds, then 3 minutes", () => {

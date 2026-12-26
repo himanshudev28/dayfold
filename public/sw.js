@@ -1,0 +1,231 @@
+/**
+ * Keeps Dayfold working offline. Registered as /sw.js?v=<build>, so each build
+ * gets its own worker and its own cache, filled in one go while it installs.
+ * Only the app's files are stored here, never the planner, accounts or books.
+ * Wrapped in a function so no name clashes with /push-sw.js.
+ * To switch it off for everybody, see docs/RELEASE.md.
+ */
+(() => {
+  const PREFIX = "dayfold-";
+  const BUILD = new URL(self.location.href).searchParams.get("v") || "none";
+  const CACHE = PREFIX + BUILD;
+  const PATIENCE = 3000; // how long a slow network may hold up a file we already have
+  const PAGE_LOADS = 5000; // time for a stored page to read its own files from the cache
+  const BUILD_HEADER = "x-dayfold-build";
+  // A note in our cache: the build the site serves, when that is not ours
+  const SITE_BUILD = "/site-build";
+
+  try {
+    importScripts("/push-sw.js"); // phone alerts
+  } catch {
+    // The app must open offline without them too
+  }
+
+  /** Files with no hash in their name. A known, finite set, so the cache stays small. */
+  const isPublic = (path) => /^\/(covers|family|icons|pdfjs)\//.test(path) || path === "/manifest.webmanifest";
+  const isHashed = (path) => path.startsWith("/_next/static/");
+
+  const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
+
+  /** Storage can fail or hang. For somebody who is online that must never matter: it counts as "not stored". */
+  const lookup = (read) => Promise.race([Promise.resolve().then(read).catch(() => undefined), wait(PATIENCE)]);
+
+  const ourCaches = async () => (await caches.keys()).filter((name) => name.startsWith(PREFIX));
+
+  /** The files of one build, as next.config.ts listed them: { files, extras: { account, pdf } }. */
+  const listPath = (cacheName) => `/_next/static/${cacheName.slice(PREFIX.length)}/app-files.json`;
+  async function listed(path) {
+    const list = await (await caches.open(CACHE)).match(listPath(CACHE));
+    if (!list) return false;
+    const { files, extras } = await list.json();
+    return files.includes(path) || Object.values(extras).flat().includes(path);
+  }
+
+  async function download(path, mode) {
+    const response = await fetch(path, { cache: mode });
+    if (response.status !== 200 || response.redirected) throw new Error(`${path}: ${response.status}`);
+    await response.clone().arrayBuffer(); // the whole file, not just its headers
+    return response;
+  }
+
+  /** What this visitor has needed beyond the basics: sign-in or PDF code, and public files. */
+  async function usedSoFar() {
+    const extras = new Set();
+    const files = new Set();
+    for (const name of await ourCaches()) {
+      const cache = await caches.open(name);
+      const paths = (await cache.keys()).map((request) => new URL(request.url).pathname);
+      paths.filter(isPublic).forEach((path) => files.add(path));
+      const list = await cache.match(listPath(name));
+      if (!list) continue;
+      for (const [extra, chunks] of Object.entries((await list.json()).extras)) {
+        if (chunks.some((chunk) => paths.includes(chunk))) extras.add(extra);
+      }
+    }
+    return { extras, files };
+  }
+
+  /** The page is always stored last, so a cache that has it has everything. */
+  const pageOf = (cacheName) => caches.match("/", { cacheName, ignoreVary: true });
+  const isComplete = async (cacheName) => Boolean(await pageOf(cacheName));
+
+  /** Downloads a build. Nothing is stored before every file has arrived, or removed before all are stored. */
+  async function fill(build, mode) {
+    const name = PREFIX + build;
+    const page = await download("/", "no-store");
+    if (page.headers.get(BUILD_HEADER) !== build) throw new Error("The site serves another build");
+    const list = await download(listPath(name), mode);
+    const { files, extras } = await list.clone().json();
+    const used = await usedSoFar();
+    const needed = [...files, ...[...used.extras].flatMap((extra) => extras[extra] ?? [])];
+    const optional = [...used.files].filter((path) => !needed.includes(path));
+
+    const fresh = new Map([[listPath(name), list]]);
+    await Promise.all([
+      ...needed.map(async (path) => fresh.set(path, await download(path, mode))),
+      ...optional.map(async (path) => {
+        const file = await download(path, mode).catch((error) => {
+          if (error instanceof TypeError) throw error; // no connection. Otherwise this build no longer has the file.
+        });
+        if (file) fresh.set(path, file);
+      }),
+    ]);
+    fresh.set("/", page);
+
+    const replacing = await isComplete(name);
+    const cache = await caches.open(name);
+    try {
+      for (const [path, file] of fresh) await cache.put(path, file);
+    } catch (error) {
+      // The disk is full. A whole older copy stays as it was; half a new one is of no use.
+      if (!replacing) await caches.delete(name);
+      throw error;
+    }
+    for (const request of await cache.keys()) {
+      if (!fresh.has(new URL(request.url).pathname)) await cache.delete(request);
+    }
+  }
+
+  /** Removes other builds, except one that a tab is still running: it may yet ask for its files. */
+  async function prune() {
+    const open = self.navigator.locks ? (await self.navigator.locks.query()).held.map((lock) => lock.name) : [];
+    const old = (await ourCaches()).filter((name) => name !== CACHE && !open.includes(name));
+    await Promise.all(old.map((name) => caches.delete(name)));
+  }
+
+  /** Stores what the page loaded before this worker was there to see it. */
+  async function keep(paths) {
+    const cache = await caches.open(CACHE);
+    for (const path of new Set(paths)) {
+      if (await cache.match(path)) continue;
+      if (!isPublic(path) && !(await listed(path))) continue;
+      await download(path, "default").then((file) => cache.put(path, file)).catch(() => {});
+    }
+  }
+
+  /** The browser may have emptied the cache; and the page has files we have not seen. */
+  async function greet(paths) {
+    if (!(await isComplete(CACHE))) await fill(BUILD, "default");
+    await keep(paths);
+    await prune();
+  }
+
+  /** A hashed file never changes, so any stored copy will do, from any build. */
+  async function cacheFirst(event, path) {
+    const kept = await lookup(() => caches.match(path, { ignoreVary: true }));
+    if (kept) return kept;
+    const live = await fetch(event.request);
+    if (live.status === 200) {
+      const copy = live.clone();
+      const store = async () => {
+        if (await listed(path)) await (await caches.open(CACHE)).put(path, copy);
+      };
+      event.waitUntil(store().catch(() => {}));
+    }
+    return live;
+  }
+
+  /** The stored copy steps in when the network fails, is slow, or answers with an error. */
+  function networkFirst(live, read) {
+    const kept = lookup(read);
+    const orLive = async () => (await kept) ?? live;
+    // The browser follows a redirect itself when it gets one back as it is
+    const good = (response) => response.ok || response.type === "opaqueredirect";
+    return Promise.race([
+      live.then((response) => (good(response) ? response : orLive()), orLive),
+      wait(PATIENCE).then(orLive),
+    ]);
+  }
+
+  /** The page of the build the site serves, if a slow load had us store it, or else our own. */
+  async function storedPage() {
+    const note = await caches.match(SITE_BUILD, { cacheName: CACHE });
+    return (note && (await pageOf(PREFIX + (await note.text())))) || pageOf(CACHE);
+  }
+
+  function openPage(event) {
+    const live = fetch("/", { cache: "no-cache", redirect: "manual" });
+    const answer = networkFirst(live, storedPage);
+    event.waitUntil(followSite(live, answer).catch(() => {}));
+    return answer;
+  }
+
+  /**
+   * A stored page must not outlive its release because the network is always slow. What the
+   * site really serves is looked at even when it came too late to be shown.
+   */
+  async function followSite(live, answer) {
+    const response = await live;
+    if (response.status !== 200) return;
+    const build = response.headers.get(BUILD_HEADER);
+    const late = (await answer) !== response;
+    if (!build) {
+      // This release has no worker: it was rolled back to before there was one
+      await self.registration.unregister();
+      if (late) await wait(PAGE_LOADS);
+      await Promise.all((await ourCaches()).map((name) => caches.delete(name)));
+    } else if (build === BUILD) {
+      await (await caches.open(CACHE)).delete(SITE_BUILD);
+    } else if (late) {
+      // Normally the page itself gets the new worker. One that crashes cannot, so the next load gets the new page.
+      await wait(PAGE_LOADS);
+      if (!(await isComplete(PREFIX + build))) await fill(build, "default");
+      await (await caches.open(CACHE)).put(SITE_BUILD, new Response(build));
+    }
+  }
+
+  function publicFile(event, path) {
+    const live = fetch(event.request);
+    const store = async (response) => {
+      if (response.status === 200) await (await caches.open(CACHE)).put(path, response);
+    };
+    event.waitUntil(live.then((response) => store(response.clone())).catch(() => {}));
+    return networkFirst(live, async () => (await caches.open(CACHE)).match(path, { ignoreVary: true }));
+  }
+
+  self.addEventListener("install", (event) => event.waitUntil(fill(BUILD, "default")));
+  self.addEventListener("activate", (event) =>
+    event.waitUntil(prune().catch(() => {}).then(() => self.clients.claim())),
+  );
+
+  self.addEventListener("fetch", (event) => {
+    const { request } = event;
+    const { origin, pathname } = new URL(request.url);
+    // Everything not named below goes to the network untouched: /api/, other hosts, Firebase
+    if (request.method !== "GET" || origin !== self.location.origin || request.headers.has("range")) return;
+    if (request.mode === "navigate") {
+      if (pathname === "/") event.respondWith(openPage(event));
+    } else if (isHashed(pathname)) event.respondWith(cacheFirst(event, pathname));
+    else if (isPublic(pathname)) event.respondWith(publicFile(event, pathname));
+  });
+
+  self.addEventListener("message", (event) => {
+    const { type, files = [] } = event.data ?? {};
+    if (type === "SKIP_WAITING") self.skipWaiting();
+    if (type === "HELLO") event.waitUntil(greet(files).catch(() => {}));
+    if (type === "REFILL") {
+      const answer = (ok) => event.ports[0]?.postMessage(ok);
+      event.waitUntil(fill(BUILD, "reload").then(prune).then(() => answer(true), () => answer(false)));
+    }
+  });
+})();

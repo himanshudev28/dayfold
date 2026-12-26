@@ -306,7 +306,9 @@ function DrawerShell({
               aria-modal="true"
               aria-label={label}
               className={`relative flex h-full w-full flex-col overflow-y-auto bg-white shadow-2xl outline-none ${
-                inset ? "sm:m-3 sm:h-[calc(100%-24px)] sm:rounded-[28px]" : "p-6"
+                inset
+                  ? "pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] sm:m-3 sm:h-[calc(100%-24px)] sm:rounded-[28px]"
+                  : "pt-[calc(24px+env(safe-area-inset-top))] pr-[calc(24px+env(safe-area-inset-right))] pb-[calc(24px+env(safe-area-inset-bottom))] pl-6"
               }`}
               style={{ maxWidth: width }}
               initial={reduced ? false : { x: 60, opacity: 0 }}

@@ -3,7 +3,7 @@ import { addDays, daysInMonth, fromKey, weekdayIndex } from "./dates";
 import { formatMoney } from "./money";
 import type { PlannerState } from "./types";
 
-export type NudgeKind = "water" | "plant" | "block" | "bill" | "habit" | "focus" | "birthday";
+export type NudgeKind = "water" | "plant" | "block" | "bill" | "habit" | "focus" | "birthday" | "task";
 
 export interface Nudge {
   /** Stable for the same subject, so it is not shown twice in a row. */
@@ -94,6 +94,16 @@ export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: n
     });
   }
 
+  const open = state.tasks.filter((t) => !t.done);
+  if (nowMin >= 10 * 60 && open.length) {
+    out.push({
+      id: "task",
+      kind: "task",
+      title: `${plural(open.length, "to-do")} left today`,
+      body: open.map((t) => t.title).join(", "),
+    });
+  }
+
   const today = weekdayIndex(todayKey);
   const unfinished = state.habits.filter((h) => !h.days[today] && !h.doneToday);
   if (nowMin >= 18 * 60 && unfinished.length) {
@@ -119,16 +129,28 @@ export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: n
   return out;
 }
 
-/** The next one after `lastId`, taking turns; never `lastId` again straight away. */
-export function pickNudge(state: PlannerState, todayKey: string, nowMin: number, lastId: string | null): Nudge | null {
+/** The next allowed one after `lastId`, taking turns; never `lastId` again straight away. */
+export function pickNudge(
+  state: PlannerState,
+  todayKey: string,
+  nowMin: number,
+  lastId: string | null,
+  allowed: (kind: NudgeKind) => boolean = () => true,
+): Nudge | null {
   const all = nudgeCandidates(state, todayKey, nowMin);
-  const last = all.findIndex((n) => n.id === lastId);
-  const next = all[(last + 1) % Math.max(1, all.length)];
-  return next && next.id !== lastId ? next : null;
+  // Find the last one before filtering: its place in the turn still counts once its kind is off
+  const from = all.findIndex((n) => n.id === lastId) + 1;
+  const inTurn = [...all.slice(from), ...all.slice(0, from)];
+  return inTurn.find((n) => n.id !== lastId && allowed(n.kind)) ?? null;
 }
 
 export const FIRST_AFTER_MS = 20_000;
 export const GAP_MS = 3 * 60_000;
+const REPEAT_MS = 60 * 60_000;
+
+/** The one not to repeat. After an hour with nothing else to say, it may come again. */
+export const notAgain = (now: number, lastShownAt: number | null, lastId: string | null) =>
+  lastShownAt !== null && now - lastShownAt >= REPEAT_MS ? null : lastId;
 
 /** Whether enough time has passed. `lastShownAt` is null until the first one. */
 export function nudgeDue(now: number, startedAt: number, lastShownAt: number | null): boolean {

@@ -184,6 +184,7 @@ const VALID_VIEWS: ViewId[] = [
   "family",
   "library",
   "journal",
+  "settings",
 ];
 
 const CATEGORY_TONE: Record<

@@ -14,6 +14,8 @@ import {
   ResetDialog,
   SaveNotice,
 } from "@/components/shell/Modals";
+import { PwaLayer } from "@/components/shell/Pwa";
+import { PushSync } from "@/lib/push/client";
 import { ConfettiLayer } from "@/components/shared/ConfettiBurst";
 import { BlockDetailDrawer } from "@/components/shared/Drawers";
 import { ScrollRevealObserver } from "@/components/shared/ScrollReveal";
@@ -28,6 +30,7 @@ const MoneyView = dynamic(() => VIEW_LOADERS.money().then((m) => m.MoneyView));
 const FamilyView = dynamic(() => VIEW_LOADERS.family().then((m) => m.FamilyView));
 const LibraryView = dynamic(() => VIEW_LOADERS.library().then((m) => m.LibraryView));
 const JournalView = dynamic(() => VIEW_LOADERS.journal().then((m) => m.JournalView));
+const SettingsView = dynamic(() => VIEW_LOADERS.settings().then((m) => m.SettingsView));
 
 function WorkspaceShell() {
   const { state, activeView, selectedBlockId, setSelectedBlockId } = usePlanner();
@@ -50,6 +53,9 @@ function WorkspaceShell() {
 
   useEffect(() => {
     document.body.setAttribute("data-theme", state.theme);
+    // The bar around the page follows the app's theme, not the phone's. Same colours as --dl-bg
+    const bar = state.theme === "dark" ? "#0b0f1e" : "#f2f4fa";
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute("content", bar));
   }, [state.theme]);
 
   useEffect(() => {
@@ -61,13 +67,13 @@ function WorkspaceShell() {
   return (
     <div
       data-theme={state.theme}
-      className="dl relative flex h-dvh w-full overflow-hidden bg-[var(--dl-bg)] text-[var(--dl-ink)]"
+      className="dl relative flex h-dvh w-full overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] bg-[var(--dl-bg)] text-[var(--dl-ink)]"
     >
       <AppRail />
 
       <main
         ref={mainRef}
-        className="dl-scroll relative min-w-0 flex-1 overflow-y-auto px-4 pt-4 pb-24 md:px-6 md:pt-4 md:pb-10"
+        className="dl-scroll relative min-w-0 flex-1 overflow-y-auto px-4 pt-4 pb-[calc(96px+env(safe-area-inset-bottom))] md:px-6 md:pt-4 md:pb-10"
       >
         <Suspense fallback={null}>
           <div key={shownView} className="dl-stagger">
@@ -79,6 +85,7 @@ function WorkspaceShell() {
             {shownView === "family" && <FamilyView />}
             {shownView === "library" && <LibraryView />}
             {shownView === "journal" && <JournalView />}
+            {shownView === "settings" && <SettingsView />}
           </div>
         </Suspense>
       </main>
@@ -91,6 +98,8 @@ function WorkspaceShell() {
       <LiveToast />
       <ResetDialog />
       <SaveNotice />
+      <PwaLayer />
+      <PushSync />
       <ConfettiLayer />
       <BlockDetailDrawer
         block={selectedBlock}

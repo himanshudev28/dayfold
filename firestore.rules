@@ -1,6 +1,7 @@
 rules_version = '2';
 
-// Each signed-in person can read and write their own planner, and nothing else.
+// Each signed-in person can read and write their own planner and their own
+// devices for phone alerts, and nothing else.
 // Sign-in is open to anyone with a Google account. Rules can limit what each
 // document holds, but not how many documents or requests an account makes.
 service cloud.firestore {
@@ -69,6 +70,35 @@ service cloud.firestore {
         allow read: if owner();
         allow create, update: if owner() && content();
       }
+    }
+
+    // One phone or browser that gets alerts. The sender in src/lib/push/server.ts
+    // reads the due ones with a service key, which these rules do not touch.
+    match /pushDevices/{device} {
+      // Five places for each person, so that nobody can fill the sender's queue
+      function mine() {
+        let uid = request.auth.uid;
+        return device in [uid + '_0', uid + '_1', uid + '_2', uid + '_3', uid + '_4'];
+      }
+      // The texts inside `items` are not checked here: rules have no loops, and forty
+      // items cost more than the 1000 steps a request may take. The sender drops bad ones.
+      function content(data) {
+        return data.uid == request.auth.uid
+          && data.keys().hasOnly(['uid', 'endpoint', 'p256dh', 'auth', 'kinds', 'zone', 'items', 'nextAt', 'updatedAt'])
+          && data.endpoint is string && data.endpoint.size() <= 2048
+          && data.endpoint.matches('https://(fcm[.]googleapis[.]com|web[.]push[.]apple[.]com|updates[.]push[.]services[.]mozilla[.]com|[a-z0-9-]+[.]notify[.]windows[.]com)/.+')
+          && data.p256dh is string && data.p256dh.matches('[A-Za-z0-9_-]{87}=?')
+          && data.auth is string && data.auth.matches('[A-Za-z0-9_-]{22}(==)?')
+          && data.kinds is list && data.kinds.size() <= 8
+          && data.kinds.hasOnly(['block', 'task', 'bill', 'birthday', 'water', 'habit', 'focus', 'plant'])
+          && data.zone is string && data.zone.matches('[A-Za-z0-9_+/-]{1,64}')
+          && (data.nextAt == null || data.nextAt is int)
+          && data.updatedAt is int
+          && data.items is list && data.items.size() <= 40;
+      }
+      allow get, delete: if mine();
+      allow list: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow create, update: if mine() && content(request.resource.data);
     }
   }
 }

@@ -15,6 +15,8 @@ export default defineConfig({
     headless: true,
     viewport: { width: 1440, height: 900 },
     actionTimeout: 6_000,
+    // Tests watch and stub the network, which a worker would hide from them. pwa.spec.ts allows it.
+    serviceWorkers: "block",
     screenshot: "only-on-failure",
   },
 });
