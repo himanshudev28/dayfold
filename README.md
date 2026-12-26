@@ -1,41 +1,118 @@
-# Day Planner Clone (`smartduke.studio/demo/day-planner`)
+# Dayfold — Your Day on One Calm Screen
 
-A faithful Next.js App Router + TypeScript + Tailwind CSS v4 recreation of **Day Planner — your day on one calm screen** with all 8 hash-routed views, dark/light themes, local persistence, modals, and animated inline SVG illustrations.
+An interactive, multi-view daily planner web app built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Framer Motion** — featuring live time-synced scheduling, 60fps drag-and-drop, illustrated animated SVGs, dark/light themes, and full local persistence.
 
-## Implemented Views & Features
+[![Live Demo](https://img.shields.io/badge/Live_Demo-dayfold--nine.vercel.app-3451e8?style=for-the-badge&logo=vercel)](https://dayfold-nine.vercel.app)
+[![GitHub](https://img.shields.io/badge/Repo-himanshudev28%2Fdayfold-0e1530?style=for-the-badge&logo=github)](https://github.com/himanshudev28/dayfold)
+[![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
-1. **Today (`#today`)** — Animated Dawn/Day/Dusk/Night SVG hero landscape with live clock, weather toggle, 24-hour Day Dial, 3 glassmorphic stat tiles, 5 pastel action cards, scrollable timeline with busy-hours chart, task list with Top Three stars & subtasks, working Pomodoro Focus Timer (`25m` / `50m`), Needs Attention actions, Habits streak tracker, Mood selector, and This Week focus chart.
-2. **Calendar (`#calendar`)** — Month/Week toggle, colored category filters, unscheduled task tray (click to schedule), December 2026 grid, Today schedule & checklist, Add Event/Task form, Coming Up feed, and monthly stats.
-3. **Plans (`#plans`)** — Interactive Mountain Goals SVG with animated climber & waving flags, goal detail panel with milestone checkboxes & `+ New goal`, At a glance rings, Milestones this year chart, Trips & events postcards, This week, and Weekly review tabs.
-4. **Health (`#health`)** — Interactive SVG Water Bottle (`+1` glass / `Undo`), Gym workout sets with interactive `THIS WEEK` muscle diagram, Steps lighthouse path & weekly bar chart, Sleep arc & starry night sky chart, interactive Today's Plate SVG, and weekly meals + shared grocery list.
-5. **Money (`#money`)** — Interactive December spending donut chart, Today's spend meter & receipt logger, Bills & subscriptions horizontal timeline with `Mark as paid`, 3 interactive SVG savings jars with deposit buttons, and 6-month spending line/area chart.
-6. **Family (`#family`)** — 4 family member cards with local portraits, Whose Turn chore rotation (`Pass →`), animated birthday cakes & gift list, Shared lists (`Chores` / `Groceries`), Keep in Touch floating bubbles, interactive potted plants (`Water` / `Two days pass`), Who Helped Most bar chart, and spinning Chore Wheel.
-7. **Library (`#library`)** — Reading now 3D cover & page slider (`+10 pages` / `I finished it`), Reading goal ring & 14-day bars, interactive 3D flip Spanish flashcard, filterable illustrated bookshelf, Next up reading pile, and 12-week heatmap.
-8. **Journal (`#journal`)** — Three good things lined notebook paper card, 30-day Mood sparkline, searchable/taggable Entries with composer modal, `2026 in pixels` mood heatmap, and animated SVG Focus garden (`Plant a seed`).
-9. **Global Shell & Modals** — Desktop icon rail + mobile bottom navigation, collapsible `Day notes` right sidebar / drawer, Quick Add modal (`N`) with natural language parsing, Command Palette (`⌘K`), Close the Day modal, dark/light theme switcher, ambient live toasts, XP/level ring, and `localStorage` persistence.
+---
 
-## Documentation
+## Preview
 
-- [`WEBSITE_ANALYSIS.md`](WEBSITE_ANALYSIS.md) — Discovered routes, layout hierarchy, fonts, exact CSS custom properties, assets, and keyframes.
-- [`VISUAL_COMPARISON.md`](VISUAL_COMPARISON.md) — Automated Playwright + `pixelmatch` similarity scores, refinement passes, and honest remaining differences.
-- [`CLONE_PROGRESS.md`](CLONE_PROGRESS.md) — Phase-by-phase checklist.
+### Light Mode
+![Dayfold Today View — Light Mode](docs/screenshots/today.jpg)
 
-## Installation & Running
+### Dark Mode (Live Free-Time Dial)
+![Dayfold Today View — Dark Mode](docs/screenshots/today-dark.jpg)
+
+---
+
+## Screenshots Across All 8 Views
+
+### Today — Drag-and-Drop Timeline & Mood / Habits
+| Timeline Drag-and-Drop (`60fps` preview) | Needs Attention, Habits & Mood Tint |
+| :---: | :---: |
+| ![Your Day Timeline Drag](docs/screenshots/timeline-drag.jpg) | ![Needs Attention Habits and Mood](docs/screenshots/needs-mood.jpg) |
+
+### Calendar & Plans
+| Calendar (42-cell grid, drag events between days) | Plans — Goals Mountain (`41 steps`) |
+| :---: | :---: |
+| ![Calendar Month View](docs/screenshots/calendar.jpg) | ![Plans Mountain Goals](docs/screenshots/plans.jpg) |
+
+| Plans — This Week (draggable chips) | Plans — Inline Weekly Review |
+| :---: | :---: |
+| ![Plans This Week](docs/screenshots/plans-week.jpg) | ![Plans Weekly Review](docs/screenshots/plans-review.jpg) |
+
+### Health, Money, Family, Library & Journal
+| Health (Water, Gym & Muscle Map, Steps, Sleep, Plate) | Money (Donut, Spend Chips, Bills, Savings Jars) |
+| :---: | :---: |
+| ![Health View](docs/screenshots/health.jpg) | ![Money View](docs/screenshots/money.jpg) |
+
+| Family & Home (Chores, Cakes, Bubbles, Plants, Wheel) | Library (3D Cover, Reading Goal, Spanish Flip Card) |
+| :---: | :---: |
+| ![Family View](docs/screenshots/family.jpg) | ![Library View](docs/screenshots/library.jpg) |
+
+| Journal (Lined Notebook, Mood Sparkline, Year in Pixels, Focus Garden) |
+| :---: |
+| ![Journal View](docs/screenshots/journal.jpg) |
+
+---
+
+## Key Features
+
+- **Today (`#today`)** — Animated Dawn / Day / Dusk / Night paper-cut landscape hero with live clock, weather toggle (`clear` / `cloudy` / `rain`), interactive 24-hour Day Dial (live `NOW` / `FREE TIME` countdowns), 3 clickable stat tiles, 5 pastel KPI cards, **60fps drag-and-drop timeline** with ghost slot & floating snapped time badge, live `Busy hours` chart, Pomodoro Focus Timer (`25m` / `50m`), interactive `Needs attention` card (`+3` overflow), `Habits` streak tracker, mood-tinted `How are you today?` card, and `This week` focus bars.
+- **Calendar (`#calendar`)** — Month (`42` cells, Nov 30 → Jan 10) and hourly Week views, live category filters, unscheduled task tray, drag-and-drop between days, hover `+` quick-add, double-click to add, distinct Today vs. selected-day highlight, dynamic day agenda, and Event/Task creator with category & time dropdowns.
+- **Plans (`#plans`)** — Interactive Mountain Goals SVG with waving flags & hiker, floating Goal detail drawer with vertical milestone timeline & sparkline, `At a glance` rings, `Milestones this year` area/bar chart with hover tooltip, flippable `Trips & events` postcards, draggable `This week` chip board, and inline `Weekly review` tab.
+- **Health (`#health`)** — Animated Water bottle (reminder bubble dismisses smoothly on tap, waves/slosh, `Undo`), Gym workout tracker with rest countdown & interactive muscle figure, curve-locked Steps road & 7-day bars, draggable Sleep arc & starry night constellation chart with hover tooltips, interactive `Today's plate`, and meal-linked grocery list.
+- **Money (`#money`)** — Interactive spending donut with slice hover & sibling dimming, segmented daily budget bar with 6 color-coded spend chips & locale-safe decimal parsing, 2-column Bills & subscriptions with single-line urgency badge & tilted `PAID` stamp, Savings jars with coin/confetti burst, and 6-month trend showing both spent and budget remaining/over.
+- **Family (`#family`)** — Member cards with hover outlines, `Whose turn` chore rotation, birthday cakes that light up on hover, shared `Chores`/`Groceries` lists, organic `Keep in touch` floating bubbles, thirsty potted plants with water droplets, `Who helped most` chart, and spinning Chore wheel.
+- **Library (`#library`)** — Tilted 3D `Reading now` cover with progress-linked bookmark ribbon & floating Book drawer, `Reading goal` ring + 24 mini book spines + 14-day bars, 3D flip Spanish flashcard, filterable bookshelf, reorderable reading pile, and 12-week heatmap.
+- **Journal (`#journal`)** — Lined notebook `Three good things` card, 30-day Mood sparkline with top-layer hover tooltip, searchable/taggable entries with inline composer, `2026 in pixels` heatmap, and animated SVG `Focus garden`.
+- **Shared Shell & Persistence** — Single source of truth for live time (`src/lib/schedule.ts`) syncing Hero, `Day notes` sidebar, and Timeline; desktop rail + mobile bottom bar + spring drawer; Quick Add (`N`), Command Palette (`⌘K`), `Close the day` modal, Dark/Light themes, ambient live toasts, XP ring, and `localStorage` persistence with full demo reset.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :---: | :--- |
+| `N` | Open Quick Add modal |
+| `⌘K` / `Ctrl+K` | Open Command Palette |
+| `Esc` | Close active modal or drawer |
+
+---
+
+## Getting Started
 
 ```bash
+git clone https://github.com/himanshudev28/dayfold.git
+cd dayfold
 npm install
-npm run dev      # http://localhost:3000
-npm run lint     # ESLint check
-npx tsc --noEmit # TypeScript check
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000).
+
+### Verification Scripts
+
+```bash
+npx tsc --noEmit # TypeScript typecheck
+npm run lint     # ESLint
 npm run build    # Production build
 npm run start    # Serve production build
 ```
 
+---
+
 ## Tech Stack
 
-- Next.js 15 (App Router)
-- React 19 & TypeScript
-- Tailwind CSS v4
-- `lucide-react` icons
-- `framer-motion` & `gsap` (available dependencies)
-- `Geist` & `Instrument Serif` via `next/font/google`
+- **Next.js 15** (App Router) · **React 19** · **TypeScript**
+- **Tailwind CSS v4**
+- **Framer Motion** & **GSAP**
+- **Lucide React** icons
+- **Geist** & **Instrument Serif** via `next/font/google`
+
+---
+
+## Documentation
+
+- [`WEBSITE_ANALYSIS.md`](WEBSITE_ANALYSIS.md) — Discovered routes, layout hierarchy, fonts, CSS tokens, assets, and keyframes.
+- [`CLAUDE_SCREENSHOT_AUDIT.md`](CLAUDE_SCREENSHOT_AUDIT.md) — Side-by-side audit notes and fixes across all views.
+- [`VISUAL_COMPARISON.md`](VISUAL_COMPARISON.md) — Automated Playwright + `pixelmatch` comparisons.
+- [`CLONE_PROGRESS.md`](CLONE_PROGRESS.md) — Phase-by-phase build & verification checklist.
+
+---
+
+*Inspired by [smartduke.studio/demo/day-planner](https://smartduke.studio/demo/day-planner). Built for demonstration and learning.*

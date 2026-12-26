@@ -39,6 +39,6 @@ yarn-error.log*
 next-env.d.ts
 
 # local scratch & heavy screenshot dumps
-scratch/
-screenshots/
-.impeccable/
+/scratch/
+/screenshots/
+/.impeccable/
