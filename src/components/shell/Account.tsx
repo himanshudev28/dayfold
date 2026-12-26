@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Download, LogOut, Moon, NotebookPen, Search, Sun, Upload, UserRound, X } from "lucide-react";
 import { AuthError, CloudUser, greetingName, prepareSignIn } from "@/lib/cloud/auth";
 import { cloudConfigured } from "@/lib/cloud/client";
-import { formatDayMonth, toKey } from "@/lib/dates";
+import { formatTimeOfDay, formatDayMonth, toKey } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
 import { useDialog } from "./useDialog";
 
@@ -203,10 +203,7 @@ function Panel({ onClose }: { onClose: () => void }) {
   };
 
   const synced = lastSyncedAt
-    ? `${formatDayMonth(toKey(new Date(lastSyncedAt)))}, ${new Date(lastSyncedAt).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })}`
+    ? `${formatDayMonth(toKey(new Date(lastSyncedAt)))}, ${formatTimeOfDay(new Date(lastSyncedAt))}`
     : "Not yet";
 
   return (

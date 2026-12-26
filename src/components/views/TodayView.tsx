@@ -1013,7 +1013,7 @@ export function TodayView() {
               <span className="text-[12px] text-[var(--dl-ink-2)]">/ 8k</span>
             </div>
             <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              {Math.max(0, state.stepsGoal - state.steps).toLocaleString()} to your 8,000 goal
+              {Math.max(0, state.stepsGoal - state.steps).toLocaleString("en-US")} to your 8,000 goal
             </div>
             <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
               <div

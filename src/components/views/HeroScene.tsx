@@ -184,7 +184,10 @@ function HeroClock() {
 
 /** A line under the greeting that takes turns every nine seconds. */
 function CalmLine({ lines, hovering }: { lines: string[]; hovering: boolean }) {
-  const index = Math.floor(useNow(9000).getTime() / 9000) % lines.length;
+  const now = useNow(9000);
+  // By the local time of day, so the built page and the browser pick the same line
+  const seconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  const index = Math.floor(seconds / 9) % lines.length;
   return (
     <p className="mt-3 min-h-[44px] sm:min-h-[22px] text-[14.5px] text-white/92">
       <span key={hovering ? "hover" : index} className="anim-in block">

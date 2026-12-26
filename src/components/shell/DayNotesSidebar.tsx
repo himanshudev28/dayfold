@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
-import { addDays, weekdayIndex } from "@/lib/dates";
+import { addDays, formatTimeOfDay, weekdayIndex } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { TONE_HEX } from "@/lib/seed";
@@ -38,15 +38,14 @@ export function DayNotesSidebar() {
     .sort((a, b) => (a.time ?? "99").localeCompare(b.time ?? "99"))
     .slice(0, 4);
 
-  const clock = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   // What is really true about where the latest edits are
   const syncLine = notice
     ? "Changes are not being saved"
     : !account
-    ? `Synced locally · ${clock(now)}`
+    ? `Synced locally · ${formatTimeOfDay(now)}`
     : syncStatus === "saved"
     ? lastSyncedAt
-      ? `Synced · ${clock(new Date(lastSyncedAt))}`
+      ? `Synced · ${formatTimeOfDay(new Date(lastSyncedAt))}`
       : "Synced"
     : syncStatus === "saving" || syncStatus === "starting"
     ? "Saving online…"

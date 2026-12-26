@@ -70,6 +70,12 @@ const fmt = (key: DateKey, options: Intl.DateTimeFormatOptions) =>
   fromKey(key).toLocaleDateString("en-GB", options);
 
 /** "26 Dec" */
+/** "09:54 am". Written by hand: the built-in one differs by region, and the server has its own. */
+export function formatTimeOfDay(d: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getHours() % 12 || 12)}:${two(d.getMinutes())} ${d.getHours() < 12 ? "am" : "pm"}`;
+}
+
 export const formatDayMonth = (key: DateKey) => fmt(key, { day: "numeric", month: "short" });
 /** "Saturday" */
 export const formatWeekday = (key: DateKey) => fmt(key, { weekday: "long" });

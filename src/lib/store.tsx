@@ -570,7 +570,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       setState((s) => ({ ...s, steps: Math.max(0, s.steps + delta) }));
       showToast({
         title: "Steps synced",
-        subtitle: `+${delta.toLocaleString()} steps from your walk`,
+        subtitle: `+${delta.toLocaleString("en-US")} steps from your walk`,
         tone: "green",
         icon: "steps",
       });
