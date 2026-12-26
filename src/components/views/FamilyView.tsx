@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
+import { addDays, formatDayMonth } from "@/lib/dates";
 import type { FamilyMember, PlantItem, ToneKey, TurnChore } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, toneGradient, ViewRoot } from "@/components/shared/Drawers";
@@ -50,7 +51,6 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function Avatar({ member, size, ring }: { member: FamilyMember; size: number; ring?: boolean }) {
   return (
-    // eslint-disable-next-line @next/next/no-img-element
     <img
       src={member.avatar}
       alt={member.name}
@@ -78,6 +78,7 @@ export function FamilyView() {
     advancePlantsDays,
     advanceContactsDays,
     callContact,
+    todayKey,
   } = usePlanner();
   const { family } = state;
 
@@ -223,7 +224,8 @@ export function FamilyView() {
                 <CakeArt tone={cakeTone(b)} lit={litCake === b.id} />
                 <div className="min-w-0 flex-1">
                   <p className="dl-display text-[21px] leading-none">{b.name}</p>
-                  <p className="mt-1 text-[12.5px] text-[var(--dl-ink-2)]">{b.dateLabel}</p>
+                  <p className="mt-1 text-[12.5px] text-[var(--dl-ink-2)]">{formatDayMonth(addDays(todayKey, b.daysLeft))} · turns {b.turns}
+                  </p>
                 </div>
                 <div className="text-right">
                   <p className="dl-display text-[30px] leading-none" style={{ color: `var(--dl-tone-${cakeTone(b)})` }}>
@@ -235,43 +237,47 @@ export function FamilyView() {
             ))}
           </div>
           <div className="mt-auto pt-5">
-            <div className="rounded-2xl p-4" style={{ background: "var(--dl-soft-pink)" }}>
-              <p
-                className="flex items-center justify-between text-[12px] font-semibold"
-                style={{ color: "var(--dl-tone-pink)" }}
-              >
-                <span>Gift ideas for {nextBirthday.name}</span>
-                <span className="tabular-nums">
-                  {nextBirthday.gifts.filter((g) => g.done).length}/{nextBirthday.gifts.length} · {nextBirthday.daysLeft}d
-                </span>
-              </p>
-              <div className="mt-2 space-y-1">
-                {nextBirthday.gifts.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={g.done}
-                    onClick={(e) => {
-                      if (!g.done) triggerBurst(e, "Sorted", 720);
-                      toggleBirthdayGift(nextBirthday.id, g.id);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1 text-left text-[13px]"
-                  >
-                    <span
-                      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border-[1.5px] transition-colors"
-                      style={{
-                        borderColor: g.done ? "var(--dl-tone-pink)" : "var(--dl-line-2)",
-                        background: g.done ? "var(--dl-tone-pink)" : "var(--dl-surface)",
+            {nextBirthday ? (
+              <div className="rounded-2xl p-4" style={{ background: "var(--dl-soft-pink)" }}>
+                <p
+                  className="flex items-center justify-between text-[12px] font-semibold"
+                  style={{ color: "var(--dl-tone-pink)" }}
+                >
+                  <span>Gift ideas for {nextBirthday.name}</span>
+                  <span className="tabular-nums">
+                    {nextBirthday.gifts.filter((g) => g.done).length}/{nextBirthday.gifts.length} · {nextBirthday.daysLeft}d
+                  </span>
+                </p>
+                <div className="mt-2 space-y-1">
+                  {nextBirthday.gifts.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={g.done}
+                      onClick={(e) => {
+                        if (!g.done) triggerBurst(e, "Sorted", 720);
+                        toggleBirthdayGift(nextBirthday.id, g.id);
                       }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1 text-left text-[13px]"
                     >
-                      {g.done && <Check className="h-3 w-3 text-[var(--dl-on-tone)]" strokeWidth={3} />}
-                    </span>
-                    <span className={g.done ? "text-[var(--dl-ink-3)] line-through" : ""}>{g.text}</span>
-                  </button>
-                ))}
+                      <span
+                        className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border-[1.5px] transition-colors"
+                        style={{
+                          borderColor: g.done ? "var(--dl-tone-pink)" : "var(--dl-line-2)",
+                          background: g.done ? "var(--dl-tone-pink)" : "var(--dl-surface)",
+                        }}
+                      >
+                        {g.done && <Check className="h-3 w-3 text-[var(--dl-on-tone)]" strokeWidth={3} />}
+                      </span>
+                      <span className={g.done ? "text-[var(--dl-ink-3)] line-through" : ""}>{g.text}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : (
+              <p className="text-[13px] text-[var(--dl-ink-3)]">No birthdays added yet.</p>
+            )}
           </div>
         </div>
       </div>

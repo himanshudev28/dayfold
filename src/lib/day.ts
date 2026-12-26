@@ -1,0 +1,311 @@
+/** Pure day logic: no React, no storage. */
+import { addDays, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
+import type { TaskItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
+
+export const EMPTY_GRATITUDE = ["", "", ""];
+const EMPTY_PLATE = { vegetables: 0, protein: 0, grains: 0, fruit: 0 };
+export const SPEND_CATEGORY_IDS: ExpenseItem["category"][] = [
+  "Food",
+  "Transport",
+  "Fun",
+  "Home",
+  "Health",
+  "Shopping",
+];
+
+export function blankRecord(date: string): DayRecord {
+  return {
+    date,
+    tasks: [],
+    blocks: [],
+    habitsDone: [],
+    notes: [],
+    focusSessions: 0,
+    focusMinutes: 0,
+    flowers: 0,
+    mood: null,
+    waterGlasses: 0,
+    steps: 0,
+    sleepBedMin: null,
+    sleepWakeMin: null,
+    plate: { ...EMPTY_PLATE },
+    exerciseSets: {},
+    expenses: [],
+    gratitude: [...EMPTY_GRATITUDE],
+  };
+}
+
+/**
+ * A streak is kept as the run the user last made, so that moving the clock
+ * forward and back again cannot wipe it.
+ */
+export function runOf(run: Run | undefined, streak: number, doneToday: boolean, today: string): Run | undefined {
+  if (run) return run;
+  return streak > 0 ? { n: streak, on: doneToday ? today : addDays(today, -1) } : undefined;
+}
+
+/** A run counts while its last day is today, yesterday, or later (clock set back). */
+export const runLength = (run: Run | undefined, today: string) =>
+  run && run.on >= addDays(today, -1) ? run.n : 0;
+
+const hasText = (lines: string[]) => lines.some((g) => g.trim());
+
+export const habitRun = (h: HabitItem, today: string) => runOf(h.run, h.streak, h.doneToday, today);
+export const gratitudeRun = (s: PlannerState) =>
+  runOf(s.gratitudeRun, s.gratitudeStreak, hasText(s.gratitude), s.currentDate);
+
+export function saveGratitudeFor(state: PlannerState, lines: string[]): PlannerState {
+  // Counts once a day: on the first save with something in it
+  if (!hasText(lines) || hasText(state.gratitude)) return { ...state, gratitude: lines };
+  const n = state.gratitudeStreak + 1;
+  return { ...state, gratitude: lines, gratitudeStreak: n, gratitudeRun: { n, on: state.currentDate } };
+}
+
+/** The record for `state.currentDate`, built from the top-level "today" fields. */
+export function buildDayRecord(state: PlannerState): DayRecord {
+  const i = weekdayIndex(state.currentDate);
+  const sleptToday = state.sleepSetOn === state.currentDate;
+  return {
+    ...(state.waterLastTime ? { waterLastTime: state.waterLastTime } : {}),
+    date: state.currentDate,
+    tasks: state.tasks.filter((t) => t.done),
+    blocks: state.blocks,
+    habitsDone: state.habits.filter((h) => h.days[i] || h.doneToday).map((h) => h.id),
+    notes: state.notes,
+    focusSessions: state.focusSessionsDone,
+    focusMinutes: state.focusMinutesToday,
+    flowers: state.gardenFlowers[i] ?? 0,
+    mood: state.todayMood,
+    waterGlasses: state.waterGlasses,
+    steps: state.steps,
+    sleepBedMin: sleptToday ? state.sleepBedMin : null,
+    sleepWakeMin: sleptToday ? state.sleepWakeMin : null,
+    plate: state.plate,
+    exerciseSets: Object.fromEntries(state.exercises.map((e) => [e.id, e.sets])),
+    expenses: state.expenses,
+    gratitude: state.gratitude,
+  };
+}
+
+export function recordFor(state: PlannerState, key: string): DayRecord | null {
+  if (key === state.currentDate) return buildDayRecord(state);
+  return state.days[key] ?? null;
+}
+
+/** Mon..Sun of the current week; days still to come are null. */
+export function weekRecords(state: PlannerState): (DayRecord | null)[] {
+  return weekKeys(state.currentDate).map((k) => (k > state.currentDate ? null : recordFor(state, k)));
+}
+
+export function monthSpend(state: PlannerState, month: string) {
+  const byCategory = Object.fromEntries(
+    SPEND_CATEGORY_IDS.map((c) => [c, state.monthBaseline[month]?.[c] ?? 0]),
+  ) as Record<ExpenseItem["category"], number>;
+  const add = (items: ExpenseItem[]) => {
+    for (const e of items) byCategory[e.category] = (byCategory[e.category] ?? 0) + e.amount;
+  };
+  for (const [key, record] of Object.entries(state.days)) {
+    if (key !== state.currentDate && monthKey(key) === month) add(record.expenses);
+  }
+  if (monthKey(state.currentDate) === month) add(state.expenses);
+  // Whole cents, so sums like 0.1 + 0.2 never reach the screen
+  for (const c of SPEND_CATEGORY_IDS) byCategory[c] = Math.round(byCategory[c] * 100) / 100;
+  const total = Math.round(SPEND_CATEGORY_IDS.reduce((s, c) => s + byCategory[c], 0) * 100) / 100;
+  return { total, byCategory };
+}
+
+/** `month` and `day` in `year`; 29 Feb becomes 1 Mar in a common year. */
+const inYear = (year: number, date: string) => {
+  const [, m, d] = date.split("-").map(Number);
+  return addDays(`${year}-${String(m).padStart(2, "0")}-01`, d - 1);
+};
+
+export const birthdayLabel = (date: string, turns: number) => `${formatDayMonth(date)} · turns ${turns}`;
+
+/** Works in both directions: a clock that is put back undoes the year it added. */
+function rollBirthday(b: BirthdayItem, from: string, to: string): BirthdayItem {
+  const old = addDays(from, b.daysLeft);
+  let date = old;
+  let turns = b.turns;
+  while (date < to) {
+    date = inYear(Number(date.slice(0, 4)) + 1, date);
+    turns += 1;
+  }
+  for (;;) {
+    const earlier = inYear(Number(date.slice(0, 4)) - 1, date);
+    if (earlier < to) break;
+    date = earlier;
+    turns -= 1;
+  }
+  if (turns === b.turns) return { ...b, daysLeft: diffDays(to, date) };
+  const year = Number(date.slice(0, 4));
+  return {
+    ...b,
+    turns,
+    daysLeft: diffDays(to, date),
+    dateLabel: birthdayLabel(date, turns),
+    gifts: b.gifts.map((g) => {
+      const doneFor = g.done ? Number(old.slice(0, 4)) : g.doneFor;
+      return { ...g, done: doneFor === year, ...(doneFor ? { doneFor } : {}) };
+    }),
+  };
+}
+
+/** Open tasks for `today`, and those dated after it, soonest first. */
+export function splitByDate(tasks: TaskItem[], today: string) {
+  const isLater = (t: TaskItem) => t.date !== undefined && t.date > today;
+  return {
+    due: tasks.filter((t) => !isLater(t)),
+    later: tasks.filter(isLater).sort((a, b) => a.date!.localeCompare(b.date!)),
+  };
+}
+
+/**
+ * Moves the "today" fields to `newKey`, archiving the old day first.
+ * Returns the same object when there is nothing to do.
+ */
+export function rollTo(state: PlannerState, newKey: string): PlannerState {
+  const oldKey = state.currentDate;
+  if (newKey === oldKey) return state;
+  const gap = diffDays(oldKey, newKey);
+  // One day back is usually travel across timezones: keep the current day
+  if (gap === -1) return state;
+
+  const days = { ...state.days, [oldKey]: buildDayRecord(state) };
+  const open = days[newKey] ?? blankRecord(newKey);
+  delete days[newKey];
+
+  const week = weekKeys(newKey);
+  const at = (key: string) => (key === newKey ? open : key < newKey ? days[key] : undefined);
+  const { due: carried, later: laterTasks } = splitByDate(
+    [...state.tasks.filter((t) => !t.done), ...state.laterTasks],
+    newKey
+  );
+  const carriedIds = new Set(carried.map((t) => t.id));
+
+  const habits: HabitItem[] = state.habits.map((h) => {
+    const run = habitRun(h, oldKey);
+    return {
+      ...h,
+      days: week.map((k) => at(k)?.habitsDone.includes(h.id) ?? false),
+      doneToday: open.habitsDone.includes(h.id),
+      streak: runLength(run, newKey),
+      ...(run ? { run } : {}),
+    };
+  });
+
+  const gratitude = gratitudeRun(state);
+  const next: PlannerState = {
+    ...state,
+    currentDate: newKey,
+    days,
+    tasks: [...carried, ...open.tasks.filter((t) => !carriedIds.has(t.id))],
+    laterTasks,
+    blocks: open.blocks,
+    notes: open.notes,
+    expenses: open.expenses,
+    habits,
+    gardenFlowers: week.map((k) => at(k)?.flowers ?? 0),
+    focusSessionsDone: open.focusSessions,
+    focusMinutesToday: open.focusMinutes,
+    todayMood: open.mood,
+    waterGlasses: open.waterGlasses,
+    waterLastTime: open.waterLastTime ?? "",
+    steps: open.steps,
+    sleepBedMin: open.sleepBedMin ?? state.sleepBedMin,
+    sleepWakeMin: open.sleepWakeMin ?? state.sleepWakeMin,
+    plate: { ...open.plate },
+    exercises: state.exercises.map((e) => ({
+      ...e,
+      sets: e.sets.map((_, i) => open.exerciseSets[e.id]?.[i] ?? false),
+    })),
+    gratitude: open.gratitude,
+    gratitudeStreak: runLength(gratitude, newKey),
+    ...(gratitude ? { gratitudeRun: gratitude } : {}),
+    // Countdowns move both ways, so a wrong clock that is corrected changes no real date
+    contacts: state.contacts.map((c) => ({ ...c, daysSince: c.daysSince + gap })),
+    plants: state.plants.map((p) => ({ ...p, daysUntilWater: p.daysUntilWater - gap })),
+    trips: state.trips.map((t) => ({ ...t, daysAway: t.daysAway - gap })),
+    birthdays: state.birthdays.map((b) => rollBirthday(b, oldKey, newKey)),
+  };
+  if (open.sleepBedMin !== null) next.sleepSetOn = newKey;
+
+  if (monthKey(oldKey) !== monthKey(newKey)) {
+    next.bills = state.bills.map((b) => {
+      const paidMonth = b.paid ? monthKey(oldKey) : (b.paidMonth ?? "");
+      return { ...b, paidMonth, paid: paidMonth === monthKey(newKey) };
+    });
+  }
+  return next;
+}
+
+/** Ticks a habit on weekday `dayIdx` (0 = Mon) of the current week. Future days are ignored. */
+export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number): PlannerState {
+  const today = state.currentDate;
+  const todayIdx = weekdayIndex(today);
+  const habit = state.habits.find((h) => h.id === habitId);
+  if (!habit || dayIdx < 0 || dayIdx > todayIdx) return state;
+  const on = !habit.days[dayIdx];
+  const date = weekKeys(today)[dayIdx];
+  const habits = state.habits.map((h) => {
+    if (h.id !== habitId) return h;
+    const days = [...h.days];
+    days[dayIdx] = on;
+    const run = habitRun(h, today);
+    // Ticking yesterday after a missed rollover picks the old run up again
+    const revives = on && run && !runLength(run, today) && date === addDays(run.on, 1) && date >= addDays(today, -1);
+    const streak = revives ? run.n + 1 : Math.max(0, h.streak + (on ? 1 : -1));
+    const latest = days[todayIdx] ? today : addDays(today, -1);
+    return {
+      ...h,
+      days,
+      doneToday: dayIdx === todayIdx ? on : h.doneToday,
+      streak,
+      run: { n: streak, on: latest },
+    };
+  });
+  if (dayIdx === todayIdx) return { ...state, habits };
+  // A past day's tick also goes into that day's record, or the next rollover would lose it
+  const record = state.days[date] ?? blankRecord(date);
+  const others = record.habitsDone.filter((id) => id !== habitId);
+  return {
+    ...state,
+    habits,
+    days: { ...state.days, [date]: { ...record, habitsDone: on ? [...others, habitId] : others } },
+  };
+}
+
+export function gainXp(state: PlannerState, amount: number): PlannerState {
+  const total = state.xp + amount;
+  return { ...state, xp: total % 100, level: state.level + Math.floor(total / 100) };
+}
+
+/** Credits `minutes` of focus to the current day. */
+export function creditFocus(state: PlannerState, minutes: number): PlannerState {
+  const i = weekdayIndex(state.currentDate);
+  return gainXp(
+    {
+      ...state,
+      focusSessionsDone: Math.min(state.focusSessionsTotal, state.focusSessionsDone + 1),
+      focusMinutesToday: state.focusMinutesToday + minutes,
+      gardenFlowers: state.gardenFlowers.map((c, idx) => (idx === i ? c + 1 : c)),
+    },
+    18,
+  );
+}
+
+/**
+ * Brings the state up to the moment `now`: a finished focus timer is credited
+ * (once, to the day it ended on) and the day is rolled over.
+ */
+export function settle(state: PlannerState, now: Date, toKeyOf: (d: Date) => string): PlannerState {
+  let next = state;
+  const { endsAt, mode } = state.focusTimer;
+  if (endsAt !== null && endsAt <= now.getTime()) {
+    const endKey = toKeyOf(new Date(endsAt));
+    if (endKey > next.currentDate) next = rollTo(next, endKey);
+    next = creditFocus(next, mode);
+    next = { ...next, focusTimer: { ...next.focusTimer, endsAt: null, secondsLeft: mode * 60 } };
+  }
+  return rollTo(next, toKeyOf(now));
+}

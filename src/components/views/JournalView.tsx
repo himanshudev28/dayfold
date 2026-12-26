@@ -1,5 +1,6 @@
 "use client";
 
+import { scrollBehavior } from "@/components/shared/announce";
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -14,6 +15,8 @@ import {
   Sprout,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
+import { addDays, daysInMonth, diffDays, formatDayMonth, fromKey, toKey, weekdayIndex } from "@/lib/dates";
+import { useFollowToday } from "./useFollowToday";
 import type { JournalEntry } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, StatTile, ViewRoot } from "@/components/shared/Drawers";
@@ -32,7 +35,7 @@ const moodOf = (level: number) => (level ? MOODS[level - 1] : undefined);
 const moodNamed = (name: Mood) => MOODS.find((m) => m.name === name) ?? MOODS[2];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** One digit a day for 2026: 0 not logged, 1 rough to 5 great. */
+/** Demo moods, used only for days of 2026 that have no record. One digit a day: 0 not logged, 1 rough to 5 great. */
 const YEAR = [
   "2455122120513424432323443221433",
   "3320444522245333223334255442",
@@ -48,14 +51,10 @@ const YEAR = [
   "3433554422443343400000000000000",
 ];
 
-/* The demo's "today" is Saturday 26 December 2026 */
-const TODAY = { month: 11, day: 26 };
-const FIRST_OFFSET = -359;
-const dateAt = (offset: number) => new Date(2026, TODAY.month, TODAY.day + offset);
+const DEMO_YEAR = "2026";
 const longDate = (d: Date) =>
   d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", "");
-const offsetOf = (month: number, day: number) =>
-  Math.round((Date.UTC(2026, month, day) - Date.UTC(2026, TODAY.month, TODAY.day)) / 86_400_000);
+const pad = (n: number) => String(n).padStart(2, "0");
 
 /* Mood chart geometry */
 const DAYS = 30;
@@ -74,21 +73,34 @@ const smooth = (pts: { x: number; y: number }[]) =>
 const PROMPTS = ["Something that made you smile…", "Someone you're glad for…", "A small win…"];
 
 export function JournalView() {
-  const { state, saveGratitude, addJournalEntry, plantGardenSeed } = usePlanner();
-  /** Day shown in "Three good things": 0 is today, -1 yesterday. */
-  const [offset, setOffset] = useState(0);
+  const { state, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
+  /** Day shown in "Three good things". */
+  const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
+  const year = todayKey.slice(0, 4);
+  // Back to 1 January, and always at least the 30 days the mood chart shows
+  const firstOffset = Math.min(1 - DAYS, diffDays(todayKey, `${year}-01-01`));
+  const offset = Math.min(0, diffDays(todayKey, shownKey));
 
-  const levelAt = (month: number, day: number) =>
-    month === TODAY.month && day === TODAY.day
-      ? state.todayMood === null
-        ? 0
-        : state.todayMood + 1
-      : Number(YEAR[month][day - 1] ?? 0);
+  /** 0 not logged, 1 rough to 5 great. Records win over the demo pixels. */
+  const levelAt = (key: string) => {
+    if (key > todayKey) return 0;
+    const record = key === todayKey ? null : state.days[key];
+    if (key === todayKey || record) {
+      const mood = record ? record.mood : state.todayMood;
+      return mood === null ? 0 : mood + 1;
+    }
+    if (key.slice(0, 4) !== DEMO_YEAR) return 0;
+    const [, month, day] = key.split("-").map(Number);
+    return Number(YEAR[month - 1][day - 1] ?? 0);
+  };
+
+  const show = (next: number) =>
+    setShownKey(addDays(todayKey, Math.max(firstOffset, Math.min(0, next))));
 
   const openDay = (next: number) => {
-    setOffset(Math.max(FIRST_OFFSET, Math.min(0, next)));
-    goodThingsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    show(next);
+    goodThingsRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   };
 
   return (
@@ -109,32 +121,44 @@ export function JournalView() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <div ref={goodThingsRef} className="min-w-0 scroll-mt-4">
           <GoodThings
+            todayKey={todayKey}
             offset={offset}
-            level={levelAt(dateAt(offset).getMonth(), dateAt(offset).getDate())}
-            saved={state.gratitude}
-            onDay={(o) => setOffset(Math.max(FIRST_OFFSET, Math.min(0, o)))}
+            // A half-typed list belongs to the day it was started on
+            key={todayKey}
+            firstOffset={firstOffset}
+            level={levelAt(addDays(todayKey, offset))}
+            saved={offset === 0 ? state.gratitude : state.days[addDays(todayKey, offset)]?.gratitude ?? []}
+            onDay={show}
             onSave={saveGratitude}
           />
         </div>
-        <MoodChart levelAt={levelAt} onOpen={openDay} />
+        <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
       <Entries entries={state.journalEntries} onAdd={addJournalEntry} />
-      <YearInPixels levelAt={levelAt} onOpen={openDay} />
-      <FocusGarden flowers={state.gardenFlowers} onPlant={plantGardenSeed} />
+      <YearInPixels key={year} todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
+      <FocusGarden
+        flowers={state.gardenFlowers}
+        todayIdx={weekdayIndex(todayKey)}
+        onPlant={plantGardenSeed}
+      />
     </ViewRoot>
   );
 }
 
 /* ---------- Three good things ---------- */
 function GoodThings({
+  todayKey,
   offset,
+  firstOffset,
   level,
   saved,
   onDay,
   onSave,
 }: {
   offset: number;
+  todayKey: string;
+  firstOffset: number;
   level: number;
   saved: string[];
   onDay: (offset: number) => void;
@@ -167,7 +191,7 @@ function GoodThings({
             <button
               type="button"
               aria-label="Previous day"
-              disabled={offset <= FIRST_OFFSET}
+              disabled={offset <= firstOffset}
               onClick={() => go(offset - 1)}
               className="dl-btn dl-btn-ghost h-8 w-8 px-0"
             >
@@ -212,16 +236,25 @@ function GoodThings({
           >
             <span className="dl-paper-margin" />
             <div className="flex items-center justify-between gap-2 pl-8">
-              <p className="dl-display text-[22px] leading-tight">{today ? "Today" : longDate(dateAt(offset))}</p>
+              <p className="dl-display text-[22px] leading-tight">{today ? "Today" : longDate(fromKey(addDays(todayKey, offset)))}</p>
               {mood && (
                 <span className="dl-chip" style={{ background: mood.soft, color: mood.color }}>
                   {mood.name}
                 </span>
               )}
             </div>
-            {today && <p className="pl-8 text-[12px] text-[var(--dl-ink-3)]">{longDate(dateAt(0))}</p>}
+            {today && <p className="pl-8 text-[12px] text-[var(--dl-ink-3)]">{longDate(fromKey(todayKey))}</p>}
 
-            {!today ? (
+            {!today && kept.length > 0 ? (
+              <div className="dl-paper mt-2 min-h-[128px] pl-8">
+                {kept.map((text, i) => (
+                  <p key={i} className="flex h-10 items-center gap-2 text-[15px]">
+                    <span className="dl-display w-4 text-[18px] text-[var(--dl-coral)]">{i + 1}</span>
+                    <span className="min-w-0 truncate">{text}</span>
+                  </p>
+                ))}
+              </div>
+            ) : !today ? (
               <div className="dl-paper mt-2 flex h-[128px] items-center pl-8 text-[14px] text-[var(--dl-ink-3)]">
                 Nothing written this day. That&apos;s allowed.
               </div>
@@ -329,16 +362,18 @@ function DayTip({ date, level, left, top }: { date: Date; level: number; left: n
 }
 
 function MoodChart({
+  todayKey,
   levelAt,
   onOpen,
 }: {
-  levelAt: (month: number, day: number) => number;
+  todayKey: string;
+  levelAt: (key: string) => number;
   onOpen: (offset: number) => void;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const days = Array.from({ length: DAYS }).map((_, i) => {
-    const date = dateAt(i - (DAYS - 1));
-    return { i, date, level: levelAt(date.getMonth(), date.getDate()) };
+    const key = addDays(todayKey, i - (DAYS - 1));
+    return { i, date: fromKey(key), level: levelAt(key) };
   });
   const logged = days.filter((d) => d.level > 0);
   const average = logged.reduce((s, d) => s + d.level, 0) / Math.max(1, logged.length);
@@ -654,7 +689,7 @@ function Entries({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
                     <p className="dl-display text-[19px] leading-tight">{entry.title}</p>
-                    <span className="shrink-0 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">{entry.date}</span>
+                    <span className="shrink-0 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">{entry.dateKey ? formatDayMonth(entry.dateKey) : entry.date}</span>
                   </div>
                   {entry.body && (
                     <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-[var(--dl-ink-2)]">{entry.body}</p>
@@ -686,17 +721,26 @@ function Entries({
 
 /* ---------- 2026 in pixels ---------- */
 function YearInPixels({
+  todayKey,
   levelAt,
   onOpen,
 }: {
-  levelAt: (month: number, day: number) => number;
+  todayKey: string;
+  levelAt: (key: string) => number;
   onOpen: (offset: number) => void;
 }) {
   const [shown, setShown] = useState(false);
   const [tip, setTip] = useState<{ month: number; day: number; left: number; top: number } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   /** The one square Tab lands on; the arrow keys move it (left/right a day, up/down a month). */
-  const [stop, setStop] = useState({ month: 11, day: 26 });
+  const [picked, setStop] = useState<{ month: number; day: number } | null>(null);
+  const year = Number(todayKey.slice(0, 4));
+  const stop = picked ?? { month: fromKey(todayKey).getMonth(), day: fromKey(todayKey).getDate() };
+  const keyOf = (month: number, day: number) => toKey(new Date(year, month, day));
+  const offsetOf = (month: number, day: number) => diffDays(todayKey, keyOf(month, day));
+  const rows = MONTHS.map((_, month) =>
+    Array.from({ length: daysInMonth(`${year}-${pad(month + 1)}-01`) }, (_, i) => i + 1)
+  );
   const moveStop = (e: React.KeyboardEvent) => {
     const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key];
     if (!step) return;
@@ -707,9 +751,9 @@ function YearInPixels({
   };
 
   const counts = MOODS.map(() => 0);
-  YEAR.forEach((row, month) =>
-    [...row].forEach((_, i) => {
-      const level = levelAt(month, i + 1);
+  rows.forEach((row, month) =>
+    row.forEach((day) => {
+      const level = levelAt(keyOf(month, day));
       if (level) counts[level - 1] += 1;
     })
   );
@@ -731,7 +775,7 @@ function YearInPixels({
       <CardHead
         icon={Grid3x3}
         tone="violet"
-        title="2026 in pixels"
+        title={`${year} in pixels`}
         sub={
           <>
             <CountUp value={counts.reduce((s, n) => s + n, 0)} /> days logged · one square a day, coloured by mood
@@ -747,15 +791,14 @@ function YearInPixels({
         onKeyDown={moveStop}
       >
         <div className="grid gap-y-[3px]" style={{ gridTemplateColumns: "minmax(0,28px) minmax(0,1fr)" }}>
-          {YEAR.map((row, month) => (
+          {rows.map((row, month) => (
             <div key={month} className="contents">
               <span className="self-center text-[10.5px] font-semibold text-[var(--dl-ink-3)]">{MONTHS[month]}</span>
               <div className="grid gap-[3px]" style={{ gridTemplateColumns: "repeat(31, minmax(0,1fr))" }}>
-                {[...row].map((_, i) => {
-                  const day = i + 1;
+                {row.map((day, i) => {
                   const offset = offsetOf(month, day);
                   const future = offset > 0;
-                  const mood = moodOf(levelAt(month, day));
+                  const mood = moodOf(levelAt(keyOf(month, day)));
                   const delay = `${(month + i) * 14}ms`;
                   return (
                     <button
@@ -764,7 +807,7 @@ function YearInPixels({
                       disabled={future}
                       data-day={`${month}-${day}`}
                       tabIndex={stop.month === month && stop.day === day ? 0 : -1}
-                      aria-label={`${longDate(new Date(2026, month, day))}${mood ? `, ${mood.name}` : ""}`}
+                      aria-label={`${longDate(new Date(year, month, day))}${mood ? `, ${mood.name}` : ""}`}
                       onMouseEnter={(e) => showTip(e.currentTarget, month, day)}
                       onFocus={(e) => {
                         setStop({ month, day });
@@ -799,8 +842,8 @@ function YearInPixels({
         </div>
         {tip && offsetOf(tip.month, tip.day) <= 0 && (
           <DayTip
-            date={new Date(2026, tip.month, tip.day)}
-            level={levelAt(tip.month, tip.day)}
+            date={new Date(year, tip.month, tip.day)}
+            level={levelAt(keyOf(tip.month, tip.day))}
             left={tip.left}
             top={tip.top}
           />
@@ -822,10 +865,17 @@ function YearInPixels({
 /* ---------- Focus garden ---------- */
 const PETALS = ["#ff8fa6", "#9a7dff", "#ffd25e", "#5ec8ff", "#ff9ccf", "#2fd39a", "#ff8a65"];
 const GARDEN_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const GARDEN_TODAY = 5;
 const SPREAD = [0, 13, -7.8, 26, -26, 7, -17, 20, -33, 33];
 
-function FocusGarden({ flowers, onPlant }: { flowers: number[]; onPlant: () => void }) {
+function FocusGarden({
+  flowers,
+  todayIdx,
+  onPlant,
+}: {
+  flowers: number[];
+  todayIdx: number;
+  onPlant: () => void;
+}) {
   const total = flowers.reduce((s, n) => s + n, 0);
   // Flowers there on arrival come up in a wave; ones planted since pop up at once
   const [atStart] = useState(flowers);
@@ -913,7 +963,7 @@ function FocusGarden({ flowers, onPlant }: { flowers: number[]; onPlant: () => v
               fontSize="11"
               fontWeight="600"
               textAnchor="middle"
-              fill={i === GARDEN_TODAY ? "#fff" : "#f3e4da"}
+              fill={i === todayIdx ? "#fff" : "#f3e4da"}
             >
               {d}
             </text>
@@ -928,7 +978,7 @@ function FocusGarden({ flowers, onPlant }: { flowers: number[]; onPlant: () => v
               title={`${d}: ${flowers[i]}`}
               className="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-[11.5px] font-bold tabular-nums"
               style={
-                i === GARDEN_TODAY
+                i === todayIdx
                   ? { background: "var(--dl-mint)", color: "var(--dl-on-tone)" }
                   : flowers[i]
                     ? { background: "var(--dl-mint-soft)", color: "var(--dl-mint)" }

@@ -1,4 +1,9 @@
-import { PlannerState, ToneKey } from "./types";
+import { addDays, diffDays, formatDayMonth, fromKey, monthKey, weekKeys, weekdayIndex } from "./dates";
+import { blankRecord, SPEND_CATEGORY_IDS } from "./day";
+import type { DayRecord, ExpenseItem, PlannerState, ToneKey } from "./types";
+
+/** The demo was written as if today were this day. */
+export const SEED_ANCHOR = "2026-12-26";
 
 export const TONE_HEX: Record<ToneKey, string> = {
   blue: "#3451e8",
@@ -92,9 +97,23 @@ export const SPEND_CATEGORIES = [
   { name: "Health", amount: 89, color: "#0e9f6e" },
 ] as const;
 
-export const INITIAL_STATE: PlannerState = {
+type DemoFields = Omit<
+  PlannerState,
+  | "schemaVersion"
+  | "currentDate"
+  | "days"
+  | "laterTasks"
+  | "monthBaseline"
+  | "weekPlan"
+  | "packed"
+  | "plannedMeals"
+  | "weeklyReviews"
+  | "goalExtras"
+  | "focusTimer"
+>;
+
+const DEMO: DemoFields = {
   theme: "light",
-  scene: "day",
   weather: "clear",
   xp: 38,
   level: 15,
@@ -445,10 +464,10 @@ export const INITIAL_STATE: PlannerState = {
       tagline: "Two quiet weeks in October",
       tone: "blue",
       milestones: [
-        { id: "m11", text: "First $1,000", done: true },
-        { id: "m12", text: "Reach $2,000", done: true },
+        { id: "m11", text: "First ₹1,000", done: true },
+        { id: "m12", text: "Reach ₹2,000", done: true },
         { id: "m13", text: "Book flights", done: true },
-        { id: "m14", text: "Final $1,200", done: false },
+        { id: "m14", text: "Final ₹1,200", done: false },
       ],
     },
     {
@@ -513,18 +532,18 @@ export const INITIAL_STATE: PlannerState = {
     },
   ],
   calendarEvents: [
-    { id: "ce1", date: "2026-12-01", title: "Rent · $1250", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce2", date: "2026-12-03", title: "Gym · $39", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce3", date: "2026-12-09", title: "Cloud storage · $3", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce4", date: "2026-12-14", title: "Internet · $45", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce1", date: "2026-12-01", title: "Rent · ₹1250", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce2", date: "2026-12-03", title: "Gym · ₹39", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce3", date: "2026-12-09", title: "Cloud storage · ₹3", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce4", date: "2026-12-14", title: "Internet · ₹45", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce5", date: "2026-12-20", time: "08:30", title: "Car service", category: "Me", tone: "sun", kind: "event" },
-    { id: "ce6", date: "2026-12-21", title: "Phone · $28", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce6", date: "2026-12-21", title: "Phone · ₹28", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce7", date: "2026-12-22", time: "09:30", title: "Team stand-up", category: "Work", tone: "blue", kind: "event", weekly: true },
     { id: "ce8", date: "2026-12-23", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
-    { id: "ce9", date: "2026-12-24", title: "Spotify · $11", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce9", date: "2026-12-24", title: "Spotify · ₹11", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce10", date: "2026-12-24", time: "16:00", title: "Coffee with Leo", category: "Me", tone: "violet", kind: "event" },
     { id: "ce13", date: "2026-12-27", title: "Send Goa packing list", category: "Trips", tone: "coral", kind: "task" },
-    { id: "ce14", date: "2026-12-27", title: "Electricity · $64", category: "Money", tone: "sun", kind: "bill", billId: "bl1" },
+    { id: "ce14", date: "2026-12-27", title: "Electricity · ₹64", category: "Money", tone: "sun", kind: "bill", billId: "bl1" },
     { id: "ce22", date: "2026-12-27", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
     { id: "ce15", date: "2026-12-28", time: "10:00", title: "Pottery class", category: "Me", tone: "violet", kind: "event" },
     { id: "ce16", date: "2026-12-29", title: "Ana's birthday · 34", category: "Family", tone: "pink", kind: "birthday" },
@@ -534,16 +553,16 @@ export const INITIAL_STATE: PlannerState = {
     { id: "ce20", date: "2026-12-30", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
     { id: "ce21", date: "2026-12-31", time: "12:30", title: "Team holiday lunch", category: "Work", tone: "blue", kind: "event" },
     { id: "ce23", date: "2027-01-01", title: "Renew passport", category: "Me", tone: "violet", kind: "task" },
-    { id: "ce24", date: "2027-01-01", title: "Rent · $1250", category: "Money", tone: "sun", kind: "bill", billId: "bl2" },
+    { id: "ce24", date: "2027-01-01", title: "Rent · ₹1250", category: "Money", tone: "sun", kind: "bill", billId: "bl2" },
     { id: "ce25", date: "2027-01-02", title: "Christmas at Rosa's", category: "Family", tone: "pink", kind: "event" },
-    { id: "ce26", date: "2027-01-03", title: "Gym · $39", category: "Money", tone: "sun", kind: "bill", billId: "bl3" },
+    { id: "ce26", date: "2027-01-03", title: "Gym · ₹39", category: "Money", tone: "sun", kind: "bill", billId: "bl3" },
     { id: "ce27", date: "2027-01-03", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
     { id: "ce28", date: "2027-01-04", time: "07:00", title: "Long run with Sam", category: "Health", tone: "green", kind: "event" },
     { id: "ce29", date: "2027-01-05", time: "09:30", title: "Team stand-up", category: "Work", tone: "blue", kind: "event", weekly: true },
     { id: "ce30", date: "2027-01-06", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
     { id: "ce31", date: "2027-01-06", time: "19:00", title: "Book club", category: "Me", tone: "violet", kind: "event" },
     { id: "ce32", date: "2027-01-08", time: "19:30", title: "New Year's dinner", category: "Family", tone: "pink", kind: "event" },
-    { id: "ce33", date: "2027-01-09", title: "Cloud storage · $3", category: "Money", tone: "sun", kind: "bill", billId: "bl4" },
+    { id: "ce33", date: "2027-01-09", title: "Cloud storage · ₹3", category: "Money", tone: "sun", kind: "bill", billId: "bl4" },
     { id: "ce34", date: "2027-01-10", title: "Goa trip", category: "Trips", tone: "coral", kind: "trip" },
     { id: "ce35", date: "2027-01-10", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
   ],
@@ -695,3 +714,238 @@ export const INITIAL_STATE: PlannerState = {
   ],
   gardenFlowers: [3, 4, 2, 5, 3, 2, 0],
 };
+
+
+/* ---------- Demo history and date shifting ---------- */
+
+/* Monday to Friday of the anchor week, then the Sunday before it */
+const HISTORY_FOCUS_HOURS = [3.8, 4.1, 2.9, 3.4, 3.6];
+const HISTORY_STEPS = [6240, 8410, 5120, 9830, 4280];
+const HISTORY_SLEEP_HOURS = [7.3, 8.1, 5.8, 7.6, 6.9];
+
+const DEMO_WEEK_PLAN: [string, string][][] = [
+  [["Gym: legs", "#0e9f6e"], ["Pitch deck draft", "#3451e8"]],
+  [["Call Mum", "#e0559b"], ["Chapter 3", "#7c5cff"]],
+  [["Design review", "#3451e8"]],
+  [["Long run 16k", "#0e9f6e"], ["Pay rent", "#d48a00"]],
+  [["Lunch with Ana", "#e5486a"], ["Deep work", "#3451e8"], ["Yoga", "#e0559b"]],
+  [["Farmers market", "#d48a00"]],
+  [["Plan next week", "#5b6796"]],
+];
+
+const DEMO_GOAL_TARGETS: Record<string, string> = {
+  goal1: "2027-03-14",
+  goal2: "2027-06-30",
+  goal3: "2027-10-12",
+  goal4: "2027-05-31",
+};
+
+const BILL_DATES: Record<string, string> = {
+  bl1: "2026-12-27",
+  bl2: "2027-01-01",
+  bl3: "2027-01-03",
+  bl4: "2027-01-09",
+  bl5: "2027-01-14",
+  bl6: "2027-01-21",
+  bl7: "2027-01-24",
+};
+
+const TRIP_NIGHTS: Record<string, number> = { tr1: 7, tr2: 2, tr3: 14 };
+
+const ordinal = (n: number) => {
+  const tail = n % 100 > 10 && n % 100 < 14 ? 0 : n % 10;
+  return `${n}${["th", "st", "nd", "rd"][tail] ?? "th"}`;
+};
+
+const tripDates = (start: string, nights: number) => {
+  const end = addDays(start, nights);
+  const from = monthKey(start) === monthKey(end) ? `${fromKey(start).getDate()}–` : `${formatDayMonth(start)} – `;
+  return `${from}${formatDayMonth(end)} ${end.slice(0, 4)}`;
+};
+
+/** Demo history for the five weekdays before the anchor, moved to end the day before `todayKey`. */
+export function demoHistory(
+  todayKey: string,
+  habits: PlannerState["habits"],
+  gardenFlowers: number[],
+): Record<string, DayRecord> {
+  const shift = diffDays(SEED_ANCHOR, todayKey);
+  const days: Record<string, DayRecord> = {};
+  HISTORY_FOCUS_HOURS.forEach((hours, i) => {
+    const date = addDays(SEED_ANCHOR, i - 5 + shift);
+    const minutes = Math.round(hours * 60);
+    const wake = 6 * 60 + 45;
+    days[date] = {
+      ...blankRecord(date),
+      habitsDone: habits.filter((h) => h.days[i]).map((h) => h.id),
+      focusSessions: Math.min(DEMO.focusSessionsTotal, Math.round(minutes / 50)),
+      focusMinutes: minutes,
+      flowers: gardenFlowers[i] ?? 0,
+      steps: HISTORY_STEPS[i],
+      sleepBedMin: (wake - Math.round(HISTORY_SLEEP_HOURS[i] * 60) + 1440) % 1440,
+      sleepWakeMin: wake,
+    };
+  });
+  // The Sunday before had only a night's sleep on the chart
+  const sunday = addDays(SEED_ANCHOR, -6 + shift);
+  days[sunday] = { ...blankRecord(sunday), sleepBedMin: 21, sleepWakeMin: 6 * 60 + 45 };
+  return days;
+}
+
+/** Monthly totals for the demo: the anchor month by category, the five before it as totals. */
+function demoBaseline(todayKey: string): PlannerState["monthBaseline"] {
+  const current: Partial<Record<ExpenseItem["category"], number>> = {};
+  for (const c of SPEND_CATEGORIES) {
+    // Today's demo expenses are added on top, so they are taken out here
+    const today = DEMO.expenses.filter((e) => e.category === c.name).reduce((s, e) => s + e.amount, 0);
+    current[c.name] = c.amount - today;
+  }
+  const baseline: PlannerState["monthBaseline"] = { [monthKey(todayKey)]: current };
+  const whole = SPEND_CATEGORIES.reduce((s, c) => s + c.amount, 0);
+  let cursor = todayKey;
+  for (let i = MONTHLY_SPEND.length - 2; i >= 0; i -= 1) {
+    cursor = addDays(`${monthKey(cursor)}-01`, -1);
+    const total = MONTHLY_SPEND[i].amount;
+    const split = Object.fromEntries(
+      SPEND_CATEGORY_IDS.map((id) => {
+        const share = SPEND_CATEGORIES.find((c) => c.name === id)?.amount ?? 0;
+        return [id, Math.round((total * share) / whole)];
+      }),
+    ) as Record<ExpenseItem["category"], number>;
+    split.Home += total - Object.values(split).reduce((s, n) => s + n, 0);
+    baseline[monthKey(cursor)] = split;
+  }
+  return baseline;
+}
+
+/** The demo, with every date moved so that its "today" is `todayKey`. */
+export function createInitialState(todayKey: string): PlannerState {
+  const demo = structuredClone(DEMO);
+  const shift = diffDays(SEED_ANCHOR, todayKey);
+  const move = (key: string) => addDays(key, shift);
+  const monthShift =
+    (Number(todayKey.slice(0, 4)) - 2026) * 12 + Number(todayKey.slice(5, 7)) - 12;
+  const moveMonth = (text: string) =>
+    text.replace(/(Mar|Jun) 2027/, (_, name: string) => {
+      const d = new Date(2027, (name === "Mar" ? 2 : 5) + monthShift, 1);
+      return d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+    });
+
+  const days = demoHistory(todayKey, demo.habits, demo.gardenFlowers);
+  const week = weekKeys(todayKey);
+  const todayIdx = weekdayIndex(todayKey);
+
+  return {
+    ...demo,
+    schemaVersion: 3,
+    laterTasks: [],
+    currentDate: todayKey,
+    days,
+    monthBaseline: demoBaseline(todayKey),
+    // The history is by date, so the weekly ticks are rebuilt for today's weekday
+    habits: demo.habits.map((h) => ({
+      ...h,
+      days: week.map((k) => days[k]?.habitsDone.includes(h.id) ?? false),
+    })),
+    gardenFlowers: week.map((k, i) =>
+      i === todayIdx ? demo.gardenFlowers[weekdayIndex(SEED_ANCHOR)] : (days[k]?.flowers ?? 0),
+    ),
+    notes: demo.notes.map((n) =>
+      n.id === "n2" ? { ...n, text: n.text.replace("29th", ordinal(fromKey(move("2026-12-29")).getDate())) } : n,
+    ),
+    calendarEvents: demo.calendarEvents.map((e) => ({ ...e, date: move(e.date) })),
+    bills: demo.bills.map((b) => ({
+      ...b,
+      dueDay: fromKey(move(BILL_DATES[b.id])).getDate(),
+      since: todayKey,
+    })),
+    sleepSetOn: todayKey,
+    trips: demo.trips.map((t) => ({
+      ...t,
+      dates: tripDates(addDays(todayKey, t.daysAway), TRIP_NIGHTS[t.id]),
+    })),
+    savingsJars: demo.savingsJars.map((j) => ({ ...j, subtitle: moveMonth(j.subtitle) })),
+    birthdays: demo.birthdays.map((b) => ({
+      ...b,
+      dateLabel: `${formatDayMonth(addDays(todayKey, b.daysLeft))} · turns ${b.turns}`,
+    })),
+    journalEntries: demo.journalEntries.map((e) => {
+      const dateKey = move(`2026-12-${e.date.split(" ")[0].padStart(2, "0")}`);
+      return { ...e, dateKey, date: formatDayMonth(dateKey) };
+    }),
+    weekPlan: Object.fromEntries(
+      DEMO_WEEK_PLAN.map((chips, i) => {
+        const first = DEMO_WEEK_PLAN.slice(0, i).reduce((s, x) => s + x.length, 0);
+        return [
+          move(addDays("2026-12-21", i)),
+          chips.map(([t, c], j) => ({ id: `w${first + j + 1}`, t, c })),
+        ];
+      }),
+    ),
+    packed: { p1: true, p4: true, p6: true, p9: true },
+    plannedMeals: ["mon", "tue", "wed", "thu", "fri"],
+    weeklyReviews: {},
+    goalExtras: Object.fromEntries(
+      Object.entries(DEMO_GOAL_TARGETS).map(([id, target]) => [id, { target: move(target) }]),
+    ),
+    focusTimer: { mode: 25, taskId: null, endsAt: null, secondsLeft: 25 * 60 },
+  };
+}
+
+export const INITIAL_STATE: PlannerState = createInitialState(SEED_ANCHOR);
+
+/**
+ * A planner with nothing in it, for "Start fresh". Habit and exercise
+ * definitions and goals stay, and the owner is the only family member.
+ */
+export function createEmptyState(todayKey: string): PlannerState {
+  const demo = structuredClone(DEMO);
+  const { sleepSetOn, ...base } = createInitialState(todayKey);
+  void sleepSetOn;
+  return {
+    ...base,
+    days: {},
+    monthBaseline: {},
+    weekPlan: {},
+    packed: {},
+    plannedMeals: [],
+    goalExtras: {},
+    xp: 0,
+    level: 1,
+    blocks: [],
+    tasks: [],
+    laterTasks: [],
+    habits: demo.habits.map((h) => ({ ...h, streak: 0, days: Array(7).fill(false), doneToday: false, isNew: false })),
+    notes: [],
+    focusSessionsDone: 0,
+    focusMinutesToday: 0,
+    waterGlasses: 0,
+    waterLastTime: "",
+    steps: 0,
+    plate: { vegetables: 0, protein: 0, grains: 0, fruit: 0 },
+    groceries: [],
+    exercises: demo.exercises.map((e) => ({ ...e, sets: e.sets.map(() => false) })),
+    goals: [],
+    selectedGoalId: "",
+    trips: [],
+    calendarEvents: [],
+    unscheduled: [],
+    expenses: [],
+    bills: [],
+    savingsJars: [],
+    family: [{ ...demo.family[0], helpedCount: 0 }],
+    turnChores: [],
+    birthdays: [],
+    sharedLists: [],
+    contacts: [],
+    plants: [],
+    books: [],
+    bookQueueIds: [],
+    spanishStreak: 0,
+    spanishXp: 0,
+    flashcardIndex: 0,
+    gratitudeStreak: 0,
+    journalEntries: [],
+    gardenFlowers: Array(7).fill(0),
+  };
+}

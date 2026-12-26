@@ -1,9 +1,14 @@
 "use client";
 
+import { scrollBehavior } from "@/components/shared/announce";
 import React, { useRef, useState } from "react";
 import { Cloud, CloudRain, Moon, MoonStar, Sun, Sunrise, Sunset } from "lucide-react";
 import { formatTimeHHMMSS, usePlanner } from "@/lib/store";
+import { useNow } from "@/lib/useNow";
+import { greetingName } from "@/lib/cloud/auth";
+import { formatDayMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
+import { sceneAt } from "@/lib/scene";
 import { formatClock, formatDuration, getDayStatus } from "@/lib/schedule";
 import { SceneMode, ScheduleBlock } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -165,27 +170,58 @@ const TREES = [
   { x: 1233.5, y: 448.8, s: 0.87, shape: "round", c: "#7c5cff", d: "-3.5s" },
 ];
 
+
+/* These two tick by themselves, so the rest of the scene does not have to */
+function HeroClock() {
+  const time = formatTimeHHMMSS(useNow(1000));
+  return (
+    <span suppressHydrationWarning>
+      {time.slice(0, 5)}
+      <span className="opacity-60">{time.slice(5)}</span>
+    </span>
+  );
+}
+
+/** A line under the greeting that takes turns every nine seconds. */
+function CalmLine({ lines, hovering }: { lines: string[]; hovering: boolean }) {
+  const index = Math.floor(useNow(9000).getTime() / 9000) % lines.length;
+  return (
+    <p className="mt-3 min-h-[44px] sm:min-h-[22px] text-[14.5px] text-white/92">
+      <span key={hovering ? "hover" : index} className="anim-in block">
+        {hovering ? "Click the arc to open & edit this block." : lines[index]}
+      </span>
+    </p>
+  );
+}
+
 export function HeroScene() {
   const {
     state,
-    now,
-    setScene,
     cycleWeather,
     setCloseDayOpen,
     setSelectedBlockId,
+    todayKey,
+    account,
   } = usePlanner();
+  const now = useNow(60 * 1000);
   const sectionRef = useRef<HTMLElement>(null);
   const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
-  const cfg = SCENE_CONFIG[state.scene];
+  const liveNowMin = now.getHours() * 60 + now.getMinutes();
+  // The scene follows the clock. Picking another one is a preview, until the
+  // clock moves on to the next scene or the live one is picked again.
+  const liveScene = sceneAt(liveNowMin);
+  const [preview, setPreview] = useState<{ scene: SceneMode; during: SceneMode } | null>(null);
+  const scene = preview?.during === liveScene ? preview.scene : liveScene;
+  const cfg = SCENE_CONFIG[scene];
 
-  const habitsDone = state.habits.filter((h) => h.days[5] || h.doneToday).length;
+  const todayIdx = weekdayIndex(todayKey);
+  const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
 
   const dialCx = 150;
   const dialCy = 150;
   const dialR = 112;
-  const liveNowMin = now.getHours() * 60 + now.getMinutes();
-  const isLiveDay = state.scene === "day";
-  const effectiveHour = isLiveDay ? liveNowMin / 60 : cfg.dialHour;
+  const isLive = scene === liveScene;
+  const effectiveHour = isLive ? liveNowMin / 60 : cfg.dialHour;
   const nowMin = Math.round(effectiveHour * 60);
   const nowDot = arcPoint(dialCx, dialCy, dialR, effectiveHour);
   const nowLineEnd = arcPoint(dialCx, dialCy, 94.5, effectiveHour);
@@ -193,12 +229,12 @@ export function HeroScene() {
   const live = getDayStatus(state.blocks, liveNowMin);
   const blocksLeft = live.ahead.length;
 
-  // Dawn / dusk / night are staged scenes, so they always pin a block; the live
-  // day scene is allowed to have no active block (free time).
+  // A previewed scene is staged, so it always pins a block; the live one is
+  // allowed to have no active block (free time).
   const dial = getDayStatus(state.blocks, nowMin);
   const activeBlock =
     dial.current ||
-    (isLiveDay ? undefined : state.blocks.find((b) => b.id === cfg.activeBlockId));
+    (isLive ? undefined : state.blocks.find((b) => b.id === cfg.activeBlockId));
   const hoveredBlock = state.blocks.find((b) => b.id === hoveredBlockId);
   const readoutBlock = hoveredBlock || activeBlock;
   const readout = readoutBlock
@@ -206,7 +242,7 @@ export function HeroScene() {
     : freeTimeReadout(dial.next, nowMin);
   const nextUpId = activeBlock ? undefined : dial.next?.id;
 
-  const greeting = isLiveDay ? liveGreeting(now.getHours()) : cfg.greeting;
+  const greeting = isLive ? liveGreeting(now.getHours()) : cfg.greeting;
 
   const habitsLeft = state.habits.length - habitsDone;
   const calmLines = [
@@ -218,7 +254,6 @@ export function HeroScene() {
       ? `${habitsLeft} ${habitsLeft === 1 ? "habit" : "habits"} left to tick. Small ones count.`
       : "Every habit ticked. Lovely work.",
   ];
-  const calmIdx = Math.floor(now.getTime() / 9000) % calmLines.length;
 
   const WeatherIcon =
     state.weather === "rain" ? CloudRain : state.weather === "cloudy" ? Cloud : Sun;
@@ -248,7 +283,7 @@ export function HeroScene() {
 
   const scrollToSection = (id: string) => {
     const target = document.getElementById(id);
-    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (target) target.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
   };
 
   return (
@@ -335,7 +370,7 @@ export function HeroScene() {
             }}
           >
             <circle r="150" fill="url(#dlSunGlow)" opacity="0.6" />
-            {state.scene !== "night" && (
+            {scene !== "night" && (
               <g className="anim-rays" opacity="0.9">
                 {Array.from({ length: 14 }).map((_, i) => (
                   <path
@@ -351,7 +386,7 @@ export function HeroScene() {
             <circle r="62" fill={cfg.sunLayers[0]} filter="url(#dlLift)" />
             <circle r="48" fill={cfg.sunLayers[1]} filter="url(#dlLift)" />
             <circle r="34" fill={cfg.sunLayers[2]} filter="url(#dlLift)" />
-            {state.scene === "night" && (
+            {scene === "night" && (
               <circle cx="14" cy="-10" r="30" fill="#101a42" />
             )}
           </g>
@@ -363,7 +398,7 @@ export function HeroScene() {
             transform: "translate(calc(var(--mx, 0) * -7px), calc(var(--my, 0) * -3px))",
             transition: "transform 0.6s cubic-bezier(0.22,1,0.36,1)",
           }}
-          opacity={state.scene === "night" ? 0.14 : 0.92}
+          opacity={scene === "night" ? 0.14 : 0.92}
         >
           <g className="anim-drift-a">
             <g transform="translate(260, 90) scale(1.2)" filter="url(#dlLift)">
@@ -400,7 +435,7 @@ export function HeroScene() {
             <path d="M0 -30 C 8 -30, 9 -6, 2 10 L -2 10 C -9 -6, -8 -30, 0 -30 Z" fill="#ffffff" opacity="0.55" />
             <rect x="-5" y="16" width="10" height="8" rx="2" fill="#8a5a3c" />
           </g>
-          {state.scene !== "night" && (
+          {scene !== "night" && (
             <g className="anim-birds" stroke="#33427a" strokeWidth="2.4" fill="none" strokeLinecap="round" opacity="0.72">
               <path d="M580 115 q 6 -7 12 0 q 6 -7 12 0" />
               <path d="M602 124 q 6 -7 12 0 q 6 -7 12 0" />
@@ -529,7 +564,9 @@ export function HeroScene() {
       <div className="relative z-10 flex items-center justify-between gap-2 px-6 pt-6 md:px-8 md:pt-7">
         <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap text-[10.5px] font-semibold uppercase tracking-[0.08em] sm:tracking-[0.16em] text-white/95">
           <span className="dl-dot" />
-          <span>LIVE · SAT 26 DEC</span>
+          <span>
+            LIVE · {formatWeekday(todayKey).slice(0, 3)} {formatDayMonth(todayKey)}
+          </span>
         </div>
 
         <button
@@ -543,10 +580,7 @@ export function HeroScene() {
               state.weather === "clear" ? "text-[#ffe680]" : "text-white"
             }`}
           />
-          <span suppressHydrationWarning>
-            {formatTimeHHMMSS(now).slice(0, 5)}
-            <span className="opacity-60">{formatTimeHHMMSS(now).slice(5)}</span>
-          </span>
+          <HeroClock />
           <span className="whitespace-nowrap opacity-85 text-[11.5px]">· {weatherText}</span>
         </button>
       </div>
@@ -557,13 +591,9 @@ export function HeroScene() {
           <h1 className="dl-font-display text-[54px] sm:text-[68px] leading-[0.98] tracking-[-0.015em] text-white drop-shadow-[0_2px_14px_rgba(14,21,48,0.16)]">
             <span suppressHydrationWarning>{greeting}</span>
             <br />
-            <span className="italic">Himanshu.</span>
+            <span className="italic">{greetingName(account)}.</span>
           </h1>
-          <p className="mt-3 min-h-[44px] sm:min-h-[22px] text-[14.5px] text-white/92">
-            <span key={hoveredBlock ? "hover" : calmIdx} className="anim-in block">
-              {hoveredBlock ? "Click the arc to open & edit this block." : calmLines[calmIdx]}
-            </span>
-          </p>
+          <CalmLine lines={calmLines} hovering={Boolean(hoveredBlock)} />
 
           {/* 3 Clickable Glassmorphic Stat Tiles */}
           <div className="mt-5 grid grid-cols-3 gap-3 max-w-[492px]">
@@ -586,7 +616,7 @@ export function HeroScene() {
                 label: "HABITS",
                 num: habitsDone,
                 total: state.habits.length,
-                pct: (habitsDone / state.habits.length) * 100,
+                pct: (habitsDone / Math.max(1, state.habits.length)) * 100,
                 targetId: "today-habits",
               },
             ].map((tile) => (
@@ -628,20 +658,22 @@ export function HeroScene() {
               {(
                 [
                   { id: "dawn", label: "Dawn", icon: Sunrise },
-                  { id: "day", label: "Day (now)", icon: Sun },
+                  { id: "day", label: "Day", icon: Sun },
                   { id: "dusk", label: "Dusk", icon: Sunset },
                   { id: "night", label: "Night", icon: Moon },
                 ] as const
               ).map((sc) => {
                 const Icon = sc.icon;
-                const active = state.scene === sc.id;
+                const active = scene === sc.id;
+                const label = sc.id === liveScene ? `${sc.label} (now)` : sc.label;
                 return (
                   <button
                     key={sc.id}
                     type="button"
-                    aria-label={sc.label}
-                    title={sc.label}
-                    onClick={() => setScene(sc.id)}
+                    aria-label={label}
+                    aria-pressed={active}
+                    title={label}
+                    onClick={() => setPreview({ scene: sc.id, during: liveScene })}
                     className={`flex h-7 w-8 items-center justify-center rounded-full transition-all cursor-pointer ${
                       active
                         ? "bg-white text-[#0e1530] shadow-xs"
@@ -833,7 +865,7 @@ export function HeroScene() {
             <span className="dl-font-display mt-1 text-[34px] leading-none text-[#0e1530] tabular-nums whitespace-nowrap">
               {readout.main}
             </span>
-            <span className="mt-1 text-[10.5px] text-[#8a91ab]">{readout.sub}</span>
+            <span className="mt-1 text-[10.5px] text-[#696f82]">{readout.sub}</span>
             {readout.progress !== undefined && readout.block && (
               <span className="mt-2 h-1 w-14 overflow-hidden rounded-full bg-[#e6e9f3]">
                 <span

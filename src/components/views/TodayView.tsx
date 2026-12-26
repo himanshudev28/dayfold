@@ -8,6 +8,8 @@ import {
   BookOpen,
   Cake,
   Calendar,
+  CalendarRange,
+  Maximize2,
   Check,
   ChevronDown,
   Droplets,
@@ -39,11 +41,18 @@ import {
   formatDuration,
   getDayStatus,
 } from "@/lib/schedule";
-import { TONE_GRADIENT, TONE_HEX, WEEKLY_FOCUS_HOURS } from "@/lib/seed";
+import { useLocalFile } from "@/components/books/useLocalFile";
+import { TONE_HEX } from "@/lib/seed";
+import { WEEKDAY_SHORT, addDays, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
+import { recordFor, weekRecords } from "@/lib/day";
+import { billDue } from "./billDue";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
+import { useNow } from "@/lib/useNow";
+import { formatMoney } from "@/lib/money";
 import { ScheduleBlock, ToneKey, ViewId } from "@/lib/types";
 import { HeroScene } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import { announce } from "@/components/shared/announce";
 
 const MOOD_TIPS = [
   "Rough days happen. Pick one tiny thing and rest.",
@@ -59,6 +68,30 @@ const TRACK_HOURS = 18;
 const TRACK_MIN = TRACK_HOURS * 60;
 const SNAP_MIN = 15;
 const DRAG_THRESHOLD_PX = 5;
+// Touch: a swipe scrolls, a short still press picks the block up
+const HOLD_MS = 250;
+const HOLD_TOLERANCE_PX = 8;
+
+// Timeline geometry, in pixels
+const HOUR_PX = 110;
+const LANE_TOP = 30;
+const BLOCK_H = 66;
+const LANE_GAP = 8;
+// Narrow blocks still need to be readable and tappable
+const MIN_BLOCK_PX = 74;
+const MIN_BLOCK_MIN = 45;
+
+// The timeline's own, richer version of each tone
+const DAY_GRADIENT: Record<ToneKey, string> = {
+  blue: "linear-gradient(150deg, #4f6bff 0%, #2f45d6 100%)",
+  violet: "linear-gradient(150deg, #9a7dff 0%, #6a4ae8 100%)",
+  coral: "linear-gradient(150deg, #ff8fa6 0%, #e5486a 100%)",
+  green: "linear-gradient(150deg, #2fd39a 0%, #0e9f6e 100%)",
+  sky: "linear-gradient(150deg, #5ec8ff 0%, #1d8fe1 100%)",
+  sun: "linear-gradient(150deg, #ffd25e 0%, #f5a700 100%)",
+  pink: "linear-gradient(150deg, #ff9ccf 0%, #e0559b 100%)",
+  ink: "linear-gradient(150deg, #3a4370 0%, #0e1530 100%)",
+};
 
 interface DragPreview {
   id: string;
@@ -66,6 +99,7 @@ interface DragPreview {
   origStart: number;
   previewStart: number;
   moved: boolean;
+  lifted: boolean; // picked up by press and hold
 }
 
 /**
@@ -92,37 +126,104 @@ function DayTimeline({
   const trackRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ preview: DragPreview; el: HTMLElement } | null>(null);
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
+  // A finger that is down but has not yet picked anything up
+  const holdRef = useRef<{ id: string; x: number; y: number; timer: number } | null>(null);
 
-  // Open with the current time in view rather than always at 06:00
+  const cancelHold = () => {
+    if (!holdRef.current) return;
+    window.clearTimeout(holdRef.current.timer);
+    holdRef.current = null;
+  };
+
+  // Once a block is picked up the page must stop scrolling under the finger.
+  // React's touch listeners are passive, so this one is added by hand.
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const stopScroll = (e: TouchEvent) => {
+      if (dragRef.current?.preview.lifted && e.cancelable) e.preventDefault();
+    };
+    track.addEventListener("touchmove", stopScroll, { passive: false });
+    return () => {
+      track.removeEventListener("touchmove", stopScroll);
+      if (holdRef.current) window.clearTimeout(holdRef.current.timer);
+    };
+  }, []);
+
+  // Keep now in view, from the first paint and as the minutes pass, until the
+  // visitor takes the timeline over themselves
+  const handled = useRef(false);
+  const takeOver = () => {
+    handled.current = true;
+  };
   useEffect(() => {
     const scroller = scrollerRef.current;
     const track = trackRef.current;
-    if (!scroller || !track) return;
+    if (!scroller || !track || handled.current) return;
+    // The clock itself: during hydration `nowMin` is still the server's placeholder
     const d = new Date();
     const min = d.getHours() * 60 + d.getMinutes() - DAY_START_MIN;
     scroller.scrollLeft = (min / TRACK_MIN) * track.offsetWidth - scroller.clientWidth / 3;
-  }, []);
+  }, [nowMin]);
 
   const pct = (min: number) => `${(min / TRACK_MIN) * 100}%`;
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, b: ScheduleBlock) => {
+  const startDrag = (target: HTMLElement, pointerId: number, clientX: number, b: ScheduleBlock, lifted: boolean) => {
     const track = trackRef.current;
-    const el = e.currentTarget.parentElement;
-    if (e.button !== 0 || dragRef.current || !track || !el) return;
+    const el = target.parentElement;
+    if (dragRef.current || !track || !el) return;
     dragRef.current = {
       el,
       preview: {
         id: b.id,
-        startX: e.clientX - track.getBoundingClientRect().left,
+        startX: clientX - track.getBoundingClientRect().left,
         origStart: b.startMin,
         previewStart: b.startMin,
         moved: false,
+        lifted,
       },
     };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    target.setPointerCapture(pointerId);
+    if (lifted) setDragPreview(dragRef.current.preview);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, b: ScheduleBlock) => {
+    if (e.button !== 0 || dragRef.current) return;
+    if (e.pointerType === "mouse") {
+      startDrag(e.currentTarget, e.pointerId, e.clientX, b, false);
+      return;
+    }
+    cancelHold();
+    const { currentTarget: target, pointerId, clientX, clientY } = e;
+    holdRef.current = {
+      id: b.id,
+      x: clientX,
+      y: clientY,
+      timer: window.setTimeout(() => {
+        holdRef.current = null;
+        startDrag(target, pointerId, clientX, b, true);
+      }, HOLD_MS),
+    };
+  };
+
+  const onPointerUp = (b: ScheduleBlock) => {
+    // Lifted before the hold ran out: a tap
+    if (holdRef.current?.id === b.id) {
+      cancelHold();
+      onOpen(b.id);
+      return;
+    }
+    endDrag(true);
+  };
+
+  const onPointerCancel = () => {
+    cancelHold();
+    endDrag(false);
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>, b: ScheduleBlock) => {
+    const hold = holdRef.current;
+    if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > HOLD_TOLERANCE_PX) cancelHold();
     const drag = dragRef.current;
     const track = trackRef.current;
     if (!drag || drag.preview.id !== b.id || !track) return;
@@ -150,17 +251,22 @@ function DayTimeline({
     drag.el.style.transform = "";
     setDragPreview(null);
     if (!commit) return;
-    const { id, moved, previewStart, origStart } = drag.preview;
-    if (!moved) onOpen(id);
-    else if (previewStart !== origStart) onMove(id, previewStart);
+    const { id, moved, lifted, previewStart, origStart } = drag.preview;
+    // A block held and put back down where it was is not a tap
+    if (!moved) {
+      if (!lifted) onOpen(id);
+    } else if (previewStart !== origStart) move(id, previewStart);
   };
 
-  // Compute non-overlapping vertical lanes (accounts for visual min-width ~62m
+  const move = (id: string, startMin: number) => {
+    onMove(id, startMin);
+    const block = blocks.find((b) => b.id === id);
+    if (block) announce(`${block.title} moved to ${formatClock(startMin)}`);
+  };
+
+  // Compute non-overlapping vertical lanes (accounts for the minimum block width
   // and live drag preview so colliding blocks glide smoothly down as you drag).
-  const LANE_TOP_BASE = 34;
-  const LANE_HEIGHT = 68;
-  const LANE_GAP = 8;
-  const LANE_STRIDE = LANE_HEIGHT + LANE_GAP;
+  const LANE_STRIDE = BLOCK_H + LANE_GAP;
 
   const laneById: Record<string, number> = {};
   const laneEnds: number[] = [];
@@ -172,7 +278,7 @@ function DayTimeline({
   });
   for (const b of laneOrder) {
     const start = dragPreview?.id === b.id ? dragPreview.previewStart : b.startMin;
-    const end = start + Math.max(b.durationMin, 62);
+    const end = start + Math.max(b.durationMin, MIN_BLOCK_MIN);
     let lane = laneEnds.findIndex((le) => le <= start);
     if (lane === -1) {
       lane = laneEnds.length;
@@ -183,41 +289,52 @@ function DayTimeline({
     laneById[b.id] = lane;
   }
   const laneCount = Math.max(1, laneEnds.length);
-  const trackHeight = LANE_TOP_BASE + laneCount * LANE_HEIGHT + (laneCount - 1) * LANE_GAP + 16;
+  const trackHeight = LANE_TOP + laneCount * BLOCK_H + (laneCount - 1) * LANE_GAP + 8;
 
   return (
-    <div ref={scrollerRef} className="dl-hscroll mt-5 overflow-x-auto pb-2">
+    <div
+      ref={scrollerRef}
+      data-testid="day-scroller"
+      onWheel={takeOver}
+      onTouchStart={takeOver}
+      onPointerDown={takeOver}
+      onKeyDown={takeOver}
+      className="dl-scroll dl-hscroll dl-fade-x -mx-5 mt-5 overflow-x-auto px-5 pt-1 pb-2 md:-mx-6 md:px-6"
+    >
       <div
         ref={trackRef}
-        className="relative min-w-[1440px] pt-6 select-none"
+        className="relative select-none"
         style={{
+          width: `${TRACK_HOURS * HOUR_PX}px`,
           height: `${trackHeight}px`,
           transition: "height 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
         }}
       >
-        {/* Hour tick lines & labels */}
-        <div className="pointer-events-none absolute inset-0 flex justify-between text-[10.5px] text-[var(--dl-ink-3)] font-medium">
-          {Array.from({ length: TRACK_HOURS }).map((_, i) => (
-            <div key={i} className="relative flex flex-1 flex-col">
-              <span>{String(i + 6).padStart(2, "0")}:00</span>
-              <div className="mt-1 flex-1 border-l border-dashed border-[var(--dl-line)]/80" />
-            </div>
-          ))}
-        </div>
+        {/* Hour lines, each with its label centred on it */}
+        {Array.from({ length: TRACK_HOURS }).map((_, i) => (
+          <div key={i} className="pointer-events-none absolute top-0 bottom-0" style={{ left: i * HOUR_PX }}>
+            <span className="absolute -translate-x-1/2 text-[11px] font-medium text-[var(--dl-ink-3)]">
+              {String(i + 6).padStart(2, "0")}:00
+            </span>
+            {/* Every third hour is drawn a little stronger */}
+            <span className={`absolute top-6 bottom-0 w-px ${i % 3 === 0 ? "bg-[var(--dl-line-2)]" : "bg-[var(--dl-track)]"}`} />
+          </div>
+        ))}
 
         {blocks.map((b) => {
           const drag = dragPreview?.id === b.id ? dragPreview : null;
           const isNow = b.id === currentId;
           const lane = laneById[b.id] ?? 0;
-          const topPx = LANE_TOP_BASE + lane * LANE_STRIDE;
-          const width = `max(82px, ${pct(b.durationMin)})`;
+          const topPx = LANE_TOP + lane * LANE_STRIDE;
+          const width = `max(${MIN_BLOCK_PX}px, calc(${pct(b.durationMin)} - 4px))`;
+          const wide = b.durationMin >= 75;
           return (
             <React.Fragment key={b.id}>
               {drag && (
                 <div
                   aria-hidden="true"
                   data-testid="drop-slot"
-                  className="pointer-events-none absolute h-[74px] rounded-[18px] border-2 border-dashed border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
+                  className="pointer-events-none absolute h-[72px] rounded-[21px] border-2 border-dashed border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
                   style={{
                     top: `${topPx - 3}px`,
                     left: `calc(${pct(drag.previewStart - DAY_START_MIN)} - 3px)`,
@@ -227,7 +344,7 @@ function DayTimeline({
                 />
               )}
               <div
-                className={`absolute h-[68px] ${drag ? "z-30" : ""}`}
+                className={`absolute h-[66px] ${drag ? "z-30" : ""}`}
                 style={{
                   top: `${topPx}px`,
                   left: pct(b.startMin - DAY_START_MIN),
@@ -246,45 +363,80 @@ function DayTimeline({
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label={`${b.title}, ${formatClock(b.startMin)} to ${formatClock(b.startMin + b.durationMin)}`}
+                  aria-label={`${b.title}, ${formatClock(b.startMin)} to ${formatClock(b.startMin + b.durationMin)}. Left and right arrow keys move it`}
                   title={`${b.title} (${formatClock(b.startMin)}–${formatClock(b.startMin + b.durationMin)}) · Drag to move or tap to open`}
                   onPointerDown={(e) => onPointerDown(e, b)}
                   onPointerMove={(e) => onPointerMove(e, b)}
-                  onPointerUp={() => endDrag(true)}
-                  onPointerCancel={() => endDrag(false)}
+                  onPointerUp={() => onPointerUp(b)}
+                  onPointerCancel={onPointerCancel}
                   onLostPointerCapture={() => endDrag(false)}
+                  // A long press must lift the block, not open the system menu
+                  onContextMenu={(e) => holdRef.current || dragRef.current ? e.preventDefault() : undefined}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       onOpen(b.id);
                     }
+                    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                      e.preventDefault();
+                      const latest = Math.floor((DAY_END_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN;
+                      const step = e.key === "ArrowLeft" ? -SNAP_MIN : SNAP_MIN;
+                      // 22:00 is the latest start the planner stores
+                      const to = Math.max(DAY_START_MIN, Math.min(latest, 22 * 60, b.startMin + step));
+                      if (to !== b.startMin) move(b.id, to);
+                    }
                   }}
-                  className={`h-full w-full rounded-[16px] px-3 py-2 text-left text-white overflow-hidden touch-none ${
+                  // Finished or already over: fades back (see .dl-block in globals.css)
+                  data-past={b.done || b.startMin + b.durationMin <= nowMin || undefined}
+                  className={`dl-block group relative h-full w-full overflow-hidden rounded-[18px] text-left text-white select-none touch-manipulation [-webkit-touch-callout:none] ${
                     drag
-                      ? "transition-none cursor-grabbing shadow-xl opacity-95"
-                      : `cursor-grab shadow-md transition-[translate,box-shadow] hover:-translate-y-0.5 hover:shadow-lg ${
-                          b.done ? "opacity-55" : ""
+                      ? `transition-none cursor-grabbing opacity-95 shadow-[0_14px_28px_-18px_rgba(14,21,48,0.55)] ${
+                          drag.lifted ? "scale-105" : ""
                         }`
-                  } ${isNow ? "ring-2 ring-offset-2 ring-offset-[var(--dl-surface)] ring-[var(--dl-tone-violet)]" : ""}`}
-                  style={{ background: TONE_GRADIENT[b.tone] }}
+                      : "cursor-grab transition-[translate,box-shadow] duration-200 hover:-translate-y-0.5"
+                  }`}
+                  style={{
+                    // The block happening now is ringed in its own colour
+                    ...(isNow && !drag
+                      ? { boxShadow: `0 0 0 3px var(--dl-surface), 0 0 0 5px var(--dl-tone-${b.tone})` }
+                      : {}),
+                  }}
                 >
-                  <div className="text-[12px] font-semibold leading-tight line-clamp-2">
-                    {b.title}
+                  <span
+                    aria-hidden="true"
+                    className="dl-block-fill pointer-events-none absolute inset-0 overflow-hidden rounded-[18px]"
+                    style={{ background: DAY_GRADIENT[b.tone] }}
+                  >
+                    <span className="absolute -top-6 -right-6 h-16 w-16 rounded-full bg-white/15" />
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-white/25 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </span>
+                  <div className="dl-block-text relative px-3 py-2.5">
+                    <p className={`pr-5 font-semibold leading-tight ${wide ? "truncate text-[13px]" : "line-clamp-2 text-[12px]"}`}>
+                      {b.title}
+                    </p>
+                    {wide && (
+                      <p className="mt-1 truncate text-[11.5px] text-white/80">
+                        {formatClock(b.startMin)}–{formatClock(b.startMin + b.durationMin)} · {b.subtitle}
+                      </p>
+                    )}
                   </div>
-                  {b.durationMin >= 75 && (
-                    <div className="mt-0.5 text-[10px] text-white/85 truncate">
-                      {formatClock(b.startMin)}–{formatClock(b.startMin + b.durationMin)} · {b.subtitle}
-                    </div>
-                  )}
                   {isNow && (
-                    <div className="mt-1 flex items-center justify-between text-[9.5px] font-bold">
-                      <span className="opacity-90">
-                        {b.subtasksDone !== undefined ? `${b.subtasksDone}/${b.subtasksTotal}` : ""}
+                    <>
+                      {b.subtasksDone !== undefined && (
+                        <span className="absolute bottom-2 left-3 flex items-center gap-1 text-[10.5px] font-semibold text-white/85 tabular-nums">
+                          <ListChecks aria-hidden="true" className="h-3 w-3" />
+                          {b.subtasksDone}/{b.subtasksTotal}
+                        </span>
+                      )}
+                      <span className="absolute right-2.5 bottom-2 rounded-full bg-white/25 px-1.5 py-0.5 text-[9.5px] font-bold tracking-wider uppercase">
+                        Now
                       </span>
-                      <span className="rounded-full bg-white/25 px-1.5 py-0.5 uppercase tracking-wide">
-                        NOW
-                      </span>
-                    </div>
+                    </>
                   )}
                 </div>
               </div>
@@ -292,19 +444,21 @@ function DayTimeline({
           );
         })}
 
-        {/* Current time indicator line synced live */}
+        {/* Current time: the line marks the exact minute, the pill stays inside the track */}
         {nowMin >= DAY_START_MIN && (
-          <div
-            className="pointer-events-none absolute top-[18px] bottom-0 z-10 flex w-0 flex-col items-center"
-            style={{ left: pct(nowMin - DAY_START_MIN) }}
-          >
+          <div data-testid="now-line" className="pointer-events-none absolute inset-x-0 top-5 bottom-0 z-10">
             <span
               suppressHydrationWarning
-              className="rounded-full bg-[#e5486a] px-2 py-0.5 text-[9.5px] font-bold text-white shadow-sm -translate-y-1 tabular-nums"
+              className="absolute top-0 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--dl-coral)] px-1.5 py-0.5 text-[10.5px] font-bold text-[var(--dl-on-tone)] tabular-nums"
+              style={{ left: `clamp(22px, ${pct(nowMin - DAY_START_MIN)}, calc(100% - 22px))` }}
             >
               {nowLabel}
             </span>
-            <span className="w-[2px] flex-1 bg-[#e5486a]" />
+            <span
+              data-testid="now-bar"
+              className="absolute top-2 bottom-0 w-[2px] -translate-x-1/2 bg-[var(--dl-coral)]"
+              style={{ left: pct(nowMin - DAY_START_MIN) }}
+            />
           </div>
         )}
       </div>
@@ -327,16 +481,16 @@ function BusyHours({ blocks, nowMin }: { blocks: ScheduleBlock[]; nowMin: number
   const hoveredHour = hours.find((h) => h.hour === hovered);
 
   return (
-    <div className="mt-4 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)]/70 p-4">
-      <div className="flex items-center justify-between mb-3">
-        <span className="dl-eyebrow">BUSY HOURS</span>
-        <span className="text-[11px] text-[var(--dl-ink-3)] tabular-nums">
+    <div className="mt-4 rounded-2xl border border-[var(--dl-line)] p-3.5">
+      <div className="mb-2 flex items-center justify-between text-[11.5px]">
+        <span className="font-semibold tracking-[0.12em] uppercase text-[var(--dl-ink-3)]">Busy hours</span>
+        <span className="text-[var(--dl-ink-2)] tabular-nums">
           {hoveredHour
             ? `${formatClock(hoveredHour.hour * 60)} · ${hoveredHour.busy}m busy`
             : "Hover a bar"}
         </span>
       </div>
-      <div className="grid grid-cols-18 gap-1.5" onMouseLeave={() => setHovered(null)}>
+      <div className="flex h-[76px] items-end gap-[3px]" onMouseLeave={() => setHovered(null)}>
         {hours.map(({ hour, busy, tone }) => {
           const isCurrent = hour === currentHour;
           const isHovered = hour === hovered;
@@ -345,24 +499,28 @@ function BusyHours({ blocks, nowMin }: { blocks: ScheduleBlock[]; nowMin: number
               key={hour}
               data-hour={hour}
               onMouseEnter={() => setHovered(hour)}
-              className="cursor-pointer text-center"
+              className="flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end gap-1"
             >
-              <div
-                className={`flex h-[52px] items-end overflow-hidden rounded-lg bg-[var(--dl-track)] transition-shadow duration-150 ${
-                  isHovered
-                    ? "ring-2 ring-[var(--dl-primary)]"
-                    : isCurrent
-                    ? "ring-2 ring-[var(--dl-coral)]"
-                    : ""
-                }`}
-              >
+              <div className="relative w-full flex-1 overflow-hidden rounded-md bg-[var(--dl-track)]">
                 <div
-                  className="w-full rounded-t-md transition-[height] duration-300"
-                  style={{ height: `${(busy / 60) * 100}%`, background: TONE_GRADIENT[tone] }}
+                  className="absolute inset-x-0 bottom-0 rounded-md transition-[height,opacity] duration-300"
+                  style={{
+                    height: `${(busy / 60) * 100}%`,
+                    background: DAY_GRADIENT[tone],
+                    // Hours gone by fade furthest; the current one stands out
+                    opacity: hour < currentHour ? 0.45 : isCurrent ? 1 : 0.85,
+                  }}
                 />
+                {(isHovered || isCurrent) && (
+                  <span
+                    className={`absolute inset-0 rounded-md ring-2 ring-inset ${
+                      isHovered ? "ring-[var(--dl-primary)]" : "ring-[var(--dl-coral)]"
+                    }`}
+                  />
+                )}
               </div>
               <span
-                className={`mt-1.5 block text-[10px] leading-[15px] ${
+                className={`text-[9.5px] tabular-nums ${
                   isCurrent
                     ? "font-bold text-[var(--dl-coral)]"
                     : isHovered
@@ -400,6 +558,7 @@ function NeedsAttention() {
     callContact,
     setActiveView,
     showToast,
+    todayKey,
   } = usePlanner();
   const [expanded, setExpanded] = useState(false);
 
@@ -449,8 +608,8 @@ function NeedsAttention() {
     return [
       {
         id: bill.id,
-        title: `${bill.name} · $${bill.amount}`,
-        sub: bill.paid ? "Paid" : bill.dueLabel,
+        title: `${bill.name} · ${formatMoney(bill.amount)}`,
+        sub: bill.paid ? "Paid" : billDue(bill, todayKey).label,
         icon: ReceiptText,
         tone: "sun",
         view: "money",
@@ -501,7 +660,7 @@ function NeedsAttention() {
           {
             id: ana.id,
             title: `${ana.name}'s birthday · turns ${ana.turns}`,
-            sub: `In ${ana.daysLeft} days`,
+            sub: ana.daysLeft === 0 ? "Today" : `In ${ana.daysLeft} ${ana.daysLeft === 1 ? "day" : "days"}`,
             icon: Cake,
             tone: "pink" as const,
             view: "family" as const,
@@ -538,7 +697,12 @@ function NeedsAttention() {
           {
             id: trip.id,
             title: `${trip.title}: ${toPack} to pack`,
-            sub: `In ${trip.daysAway} days`,
+            sub:
+              trip.daysAway > 0
+                ? `In ${trip.daysAway} ${trip.daysAway === 1 ? "day" : "days"}`
+                : trip.daysAway === 0
+                ? "Today"
+                : "Under way or done",
             icon: Plane,
             tone: "sky" as const,
             view: "plans" as const,
@@ -637,10 +801,68 @@ function NeedsAttention() {
   );
 }
 
+
+/** The countdown. Only this ticks each second, and only while the timer runs. */
+function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: number | null; pausedSeconds: number }) {
+  const running = endsAt !== null;
+  const now = useNow(running ? 1000 : 60 * 1000);
+  const secondsLeft =
+    endsAt === null
+      ? pausedSeconds
+      : Math.min(mode * 60, Math.max(0, Math.ceil((endsAt - now.getTime()) / 1000)));
+  const timerProgress = 1 - secondsLeft / (mode * 60);
+  const totalTicks = 60;
+  return (
+    <div className="my-7 flex justify-center">
+      <div className="relative h-[228px] w-[228px] flex items-center justify-center">
+        <svg viewBox="0 0 240 240" className="h-full w-full">
+          <circle
+            cx="120"
+            cy="120"
+            r="94"
+            fill="none"
+            stroke="var(--dl-track)"
+            strokeWidth="4"
+          />
+          {Array.from({ length: totalTicks }).map((_, i) => {
+            const angle = (i / totalTicks) * 360 - 90;
+            const active = i / totalTicks <= timerProgress;
+            return (
+              <line
+                key={i}
+                x1="120"
+                y1="14"
+                x2="120"
+                y2={i % 5 === 0 ? "24" : "20"}
+                stroke={active ? "var(--dl-mint)" : "var(--dl-line-2)"}
+                strokeWidth={i % 5 === 0 ? "2" : "1.2"}
+                strokeLinecap="round"
+                transform={`rotate(${angle + 90} 120 120)`}
+              />
+            );
+          })}
+          <circle cx="120" cy="120" r="82" fill="var(--dl-surface-2)" />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span className="dl-eyebrow text-[10px]">
+            {running ? "FOCUSING" : "READY"}
+          </span>
+          <div className="dl-font-display text-[48px] leading-none text-[var(--dl-ink)] tabular-nums mt-1">
+            {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:
+            {String(secondsLeft % 60).padStart(2, "0")}
+          </div>
+          <span className="mt-1.5 text-[12px] text-[var(--dl-ink-3)]">
+            of {mode} min
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function TodayView() {
   const {
     state,
-    now,
     addWater,
     toggleTask,
     toggleStarTask,
@@ -649,7 +871,10 @@ export function TodayView() {
     toggleHabitDay,
     toggleHabitToday,
     setMood,
-    completeFocusSession,
+    startFocusTimer,
+    pauseFocusTimer,
+    resetFocusTimer,
+    todayKey,
     setActiveView,
     updateBookPage,
     moveBlock,
@@ -660,6 +885,7 @@ export function TodayView() {
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [lastHabitId, setLastHabitId] = useState<string | null>(null);
 
+  const now = useNow(60 * 1000);
   const liveNowMin = now.getHours() * 60 + now.getMinutes();
   const day = getDayStatus(state.blocks, liveNowMin);
   const plannedMin = state.blocks.reduce((sum, b) => sum + b.durationMin, 0);
@@ -667,53 +893,48 @@ export function TodayView() {
     DAY_END_MIN - DAY_START_MIN - coveredMinutes(state.blocks, DAY_START_MIN, DAY_END_MIN);
   const moodColor = state.todayMood !== null ? MOOD_COLORS[state.todayMood] : null;
 
-  // Today's bar is the live focus total; the rest of the week is demo history
-  const weekFocus = WEEKLY_FOCUS_HOURS.map((d) =>
-    d.active ? { ...d, hours: state.focusMinutesToday / 60 } : d
-  );
+  // One bar per day of this week, from the day records
+  const todayIdx = weekdayIndex(todayKey);
+  const records = weekRecords(state);
+  const weekFocus = weekKeys(todayKey).map((key, i) => ({
+    day: WEEKDAY_SHORT[i],
+    date: fromKey(key).getDate(),
+    hours: (records[i]?.focusMinutes ?? 0) / 60,
+    active: i === todayIdx,
+  }));
   const weekFocusTotal = weekFocus.reduce((sum, d) => sum + d.hours, 0);
-  const daysSoFar = weekFocus.findIndex((d) => d.active) + 1;
+  // Average over the days that have a record, not days that were never opened
+  const daysSoFar = Math.max(1, records.slice(0, todayIdx + 1).filter(Boolean).length);
 
-  // Focus timer state
-  const [mode, setMode] = useState<25 | 50>(25);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
-  const [running, setRunning] = useState(false);
-  const [focusTaskId, setFocusTaskId] = useState(state.tasks[0]?.id || "t1");
-
-  useEffect(() => {
-    if (!running) return;
-    const t = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          completeFocusSession();
-          return mode * 60;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [running, mode, completeFocusSession]);
-
-  const switchMode = (m: 25 | 50) => {
-    setMode(m);
-    setRunning(false);
-    setSecondsLeft(m * 60);
-  };
+  // Focus timer: the store owns it, this only derives what to show
+  const { mode, endsAt } = state.focusTimer;
+  const running = endsAt !== null;
+  const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
+  const wantedTaskId = pickedTaskId ?? state.focusTimer.taskId;
+  const focusTaskId =
+    state.tasks.find((t) => t.id === wantedTaskId)?.id ?? state.tasks[0]?.id ?? "";
 
   const totalSpentToday = state.expenses.reduce((s, e) => s + e.amount, 0);
   const leftToday = Math.max(0, state.dailyBudget - totalSpentToday);
-  const currentBook = state.books.find((b) => b.status === "reading") || state.books[0];
+  const currentBook = state.books.find((b) => b.status === "reading") ??
+    state.books[0] ?? { id: "", title: "No book yet", status: "want" as const, cover: undefined, fileHash: undefined, pages: 1, currentPage: 0 };
+  const localCover = useLocalFile(currentBook.fileHash)?.cover;
   const bookPct = Math.round((currentBook.currentPage / currentBook.pages) * 100);
   const doneTasksCount = state.tasks.filter((t) => t.done).length;
   const tasksPct = Math.round((doneTasksCount / Math.max(1, state.tasks.length)) * 100);
-  const habitsDoneCount = state.habits.filter((h) => h.days[5] || h.doneToday).length;
+  const habitsDoneCount = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
+
+  const nextBill = state.bills
+    .filter((b) => !b.paid)
+    .map((b) => ({ name: b.name, days: billDue(b, todayKey).days }))
+    .sort((a, b) => a.days - b.days)[0];
+  const nextTrip = state.trips
+    .filter((t) => t.daysAway >= 0)
+    .sort((a, b) => a.daysAway - b.daysAway)[0];
+  const nextBirthday = [...state.birthdays].sort((a, b) => a.daysLeft - b.daysLeft)[0];
 
   const topThree = state.tasks.filter((t) => t.starred);
   const laterToday = state.tasks.filter((t) => !t.starred);
-
-  const timerProgress = 1 - secondsLeft / (mode * 60);
-  const totalTicks = 60;
 
   return (
     <div className="space-y-5 max-w-[1040px] mx-auto anim-in">
@@ -815,21 +1036,27 @@ export function TodayView() {
           <div className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full bg-[#7c5cff]/15 transition-transform duration-300 group-hover:scale-125" />
           <div className="flex items-center justify-between gap-1.5 relative">
             <div className="flex items-center gap-2 min-w-0">
-              <img
-                src={currentBook.cover || "/covers/lantern-keeper.webp"}
-                alt=""
-                className="h-8 w-8 rounded-lg object-cover shadow-sm shrink-0"
-              />
+              {/* An added book, or none, has no stock picture to stand in for it */}
+              {localCover || currentBook.cover || (currentBook.id && !currentBook.fileHash) ? (
+                <img
+                  src={localCover || currentBook.cover || "/covers/lantern-keeper.webp"}
+                  alt=""
+                  className="h-8 w-8 rounded-lg object-cover shadow-sm shrink-0"
+                />
+              ) : (
+                <span aria-hidden="true" className="h-8 w-8 shrink-0 rounded-lg" style={{ background: "var(--dl-tone-violet)" }} />
+              )}
               <span className="text-[12.5px] font-semibold text-[#6a4de0] truncate">Reading</span>
             </div>
             <button
               type="button"
+              disabled={currentBook.status !== "reading"}
               onClick={(e) => {
                 e.stopPropagation();
                 updateBookPage(currentBook.id, currentBook.currentPage + 10);
                 triggerBurst(e, "+10 pages!", 700);
               }}
-              className="rounded-full bg-[var(--dl-raised)] px-2 py-0.5 text-[11px] font-bold text-[#6a4de0] shadow-xs hover:scale-105 cursor-pointer shrink-0"
+              className="rounded-full bg-[var(--dl-raised)] px-2 py-0.5 text-[11px] font-bold text-[#6a4de0] shadow-xs hover:scale-105 cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-default disabled:hover:scale-100"
             >
               +10
             </button>
@@ -872,11 +1099,17 @@ export function TodayView() {
           </div>
           <div className="mt-3 relative w-full">
             <div className="flex items-baseline gap-1.5 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">${Math.round(leftToday)}</span>
-              <span className="text-[12px] text-[var(--dl-ink-2)]">of ${state.dailyBudget}</span>
+              <span className="dl-font-display text-[30px] leading-none">{formatMoney(leftToday, { round: true })}</span>
+              <span className="text-[12px] text-[var(--dl-ink-2)]">of {formatMoney(state.dailyBudget)}</span>
             </div>
             <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              Electricity due in 1d
+              {!nextBill
+                ? "No bills waiting"
+                : nextBill.days < 0
+                ? `${nextBill.name} is overdue`
+                : nextBill.days === 0
+                ? `${nextBill.name} due today`
+                : `${nextBill.name} due in ${nextBill.days}d`}
             </div>
             <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
               <div
@@ -906,14 +1139,26 @@ export function TodayView() {
           </div>
           <div className="mt-3 relative w-full">
             <div className="flex items-baseline gap-1.5 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">15d</span>
-              <span className="text-[12px] text-[var(--dl-ink-2)]">to Goa</span>
+              <span className="dl-font-display text-[30px] leading-none">
+                {nextTrip ? `${nextTrip.daysAway}d` : "–"}
+              </span>
+              <span className="text-[12px] text-[var(--dl-ink-2)]">
+                {nextTrip ? `to ${nextTrip.title.replace(/ trip$/i, "")}` : "no trip planned"}
+              </span>
             </div>
             <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              🎂 Ana in 3d
+              {nextBirthday
+                ? `🎂 ${nextBirthday.name} ${nextBirthday.daysLeft === 0 ? "today" : `in ${nextBirthday.daysLeft}d`}`
+                : "No birthdays added"}
             </div>
             <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-              <div className="h-full w-[47%] rounded-full bg-[#e5486a]" />
+              <div
+                className="h-full rounded-full bg-[#e5486a]"
+                style={{
+                  // fills over the four weeks before the trip
+                  width: `${nextTrip ? Math.min(100, Math.max(0, ((28 - nextTrip.daysAway) / 28) * 100)) : 0}%`,
+                }}
+              />
             </div>
           </div>
         </button>
@@ -923,12 +1168,12 @@ export function TodayView() {
       <section id="today-timeline" className="dl-card p-5 md:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]">
-              <Calendar className="h-[18px] w-[18px]" />
+            <span className="dl-wiggle flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]">
+              <CalendarRange className="h-[18px] w-[18px]" />
             </span>
             <div>
-              <h2 className="dl-label">Your day</h2>
-              <p className="text-[12px] text-[var(--dl-ink-2)]">
+              <h2 className="dl-font-display text-[22px] leading-[1.1] tracking-[-0.015em] text-[var(--dl-ink)]">Your day</h2>
+              <p className="mt-0.5 text-[13px] text-[var(--dl-ink-2)]">
                 {state.blocks.length} {state.blocks.length === 1 ? "block" : "blocks"} ·{" "}
                 {formatDuration(plannedMin)} planned ·{" "}
                 {day.current ? (
@@ -948,9 +1193,10 @@ export function TodayView() {
               </p>
             </div>
           </div>
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--dl-surface-2)] border border-[var(--dl-line)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--dl-ink-2)]">
-            <GripHorizontal className="h-3.5 w-3.5 text-[var(--dl-ink-3)]" />
-            Drag to move · tap to open
+          <div className="dl-chip dl-chip-grey">
+            <GripHorizontal className="h-3 w-3" />
+            <span className="pointer-coarse:hidden">Drag to move · tap to open</span>
+            <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
           </div>
         </div>
 
@@ -966,7 +1212,7 @@ export function TodayView() {
         <BusyHours blocks={state.blocks} nowMin={liveNowMin} />
 
         {/* Bottom 4 summary cards */}
-        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
           {[
             { label: "Planned", value: formatDuration(plannedMin), tone: "blue" },
             { label: "Free time", value: formatDuration(freeMin), tone: "green" },
@@ -979,13 +1225,13 @@ export function TodayView() {
           ].map((s) => (
             <div
               key={s.label}
-              className="rounded-2xl px-4 py-3"
+              className="rounded-2xl p-3"
               style={{ background: `var(--dl-soft-${s.tone})` }}
             >
-              <div className="text-[11px] font-semibold" style={{ color: `var(--dl-tone-${s.tone})` }}>
+              <div className="text-[11.5px] font-semibold" style={{ color: `var(--dl-tone-${s.tone})` }}>
                 {s.label}
               </div>
-              <div className="dl-font-display text-[24px] leading-tight text-[var(--dl-ink)] mt-0.5">
+              <div className="dl-font-display text-[24px] leading-none text-[var(--dl-ink)] mt-0.5">
                 {s.value}
               </div>
             </div>
@@ -1155,6 +1401,7 @@ export function TodayView() {
               <div key={task.id} className="flex items-start gap-3 py-3 dl-row">
                 <button
                   type="button"
+                  aria-label={`Toggle ${task.title}`}
                   data-on={task.done}
                   onClick={() => toggleTask(task.id)}
                   className="dl-check mt-0.5"
@@ -1212,7 +1459,7 @@ export function TodayView() {
                 <button
                   key={m}
                   type="button"
-                  onClick={() => switchMode(m as 25 | 50)}
+                  onClick={() => resetFocusTimer(m as 25 | 50)}
                   className={`rounded-full py-2 text-[12.5px] font-semibold transition-all cursor-pointer ${
                     mode === m
                       ? "bg-[var(--dl-raised)] text-[var(--dl-ink)] shadow-sm"
@@ -1224,51 +1471,7 @@ export function TodayView() {
               ))}
             </div>
 
-            {/* Circular Tick Dial */}
-            <div className="my-7 flex justify-center">
-              <div className="relative h-[228px] w-[228px] flex items-center justify-center">
-                <svg viewBox="0 0 240 240" className="h-full w-full">
-                  <circle
-                    cx="120"
-                    cy="120"
-                    r="94"
-                    fill="none"
-                    stroke="var(--dl-track)"
-                    strokeWidth="4"
-                  />
-                  {Array.from({ length: totalTicks }).map((_, i) => {
-                    const angle = (i / totalTicks) * 360 - 90;
-                    const active = i / totalTicks <= timerProgress;
-                    return (
-                      <line
-                        key={i}
-                        x1="120"
-                        y1="14"
-                        x2="120"
-                        y2={i % 5 === 0 ? "24" : "20"}
-                        stroke={active ? "var(--dl-mint)" : "var(--dl-line-2)"}
-                        strokeWidth={i % 5 === 0 ? "2" : "1.2"}
-                        strokeLinecap="round"
-                        transform={`rotate(${angle + 90} 120 120)`}
-                      />
-                    );
-                  })}
-                  <circle cx="120" cy="120" r="82" fill="var(--dl-surface-2)" />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="dl-eyebrow text-[10px]">
-                    {running ? "FOCUSING" : "READY"}
-                  </span>
-                  <div className="dl-font-display text-[48px] leading-none text-[var(--dl-ink)] tabular-nums mt-1">
-                    {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:
-                    {String(secondsLeft % 60).padStart(2, "0")}
-                  </div>
-                  <span className="mt-1.5 text-[12px] text-[var(--dl-ink-3)]">
-                    of {mode} min
-                  </span>
-                </div>
-              </div>
-            </div>
+            <FocusDial mode={mode} endsAt={endsAt} pausedSeconds={state.focusTimer.secondsLeft} />
           </div>
 
           <div className="space-y-4">
@@ -1277,7 +1480,7 @@ export function TodayView() {
               <select
                 aria-label="Task to focus on"
                 value={focusTaskId}
-                onChange={(e) => setFocusTaskId(e.target.value)}
+                onChange={(e) => setPickedTaskId(e.target.value)}
                 className="dl-input cursor-pointer"
               >
                 {state.tasks.map((t) => (
@@ -1305,7 +1508,9 @@ export function TodayView() {
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setRunning((r) => !r)}
+                onClick={() =>
+                  running ? pauseFocusTimer() : startFocusTimer(focusTaskId || null)
+                }
                 className="flex flex-1 h-11 items-center justify-center gap-2 rounded-full text-[13.5px] font-semibold text-white shadow-md transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
                 style={{ background: "var(--dl-mint)" }}
               >
@@ -1315,10 +1520,7 @@ export function TodayView() {
               <button
                 type="button"
                 aria-label="Reset timer"
-                onClick={() => {
-                  setRunning(false);
-                  setSecondsLeft(mode * 60);
-                }}
+                onClick={() => resetFocusTimer()}
                 className="dl-btn-ghost flex h-11 w-11 items-center justify-center rounded-full cursor-pointer"
               >
                 <RotateCcw className="h-4 w-4" />
@@ -1367,7 +1569,7 @@ export function TodayView() {
                   : Plus;
               const hex = TONE_HEX[h.tone];
               const dayLetters = ["M", "T", "W", "T", "F", "S", "S"];
-              const isDoneToday = Boolean(h.days[5] || h.doneToday);
+              const isDoneToday = Boolean(h.days[todayIdx] || h.doneToday);
               const isLastClicked = lastHabitId === h.id;
               return (
                 <motion.div
@@ -1425,7 +1627,7 @@ export function TodayView() {
                           type="button"
                           onClick={() => toggleHabitDay(h.id, idx)}
                           className={`flex h-5 flex-1 items-center justify-center rounded-full text-[9.5px] font-bold transition-all cursor-pointer ${
-                            idx === 5 && !on
+                            idx === todayIdx && !on
                               ? "border-[1.5px] text-[var(--dl-ink)]"
                               : on
                               ? "text-white"
@@ -1434,7 +1636,7 @@ export function TodayView() {
                           style={
                             on
                               ? { background: hex }
-                              : idx === 5
+                              : idx === todayIdx
                               ? { borderColor: hex, color: hex }
                               : undefined
                           }
@@ -1547,20 +1749,21 @@ export function TodayView() {
           <div className="mt-6">
             <div className="dl-eyebrow mb-2.5">LAST SEVEN DAYS</div>
             <div className="grid grid-cols-7 gap-2">
-              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Today"].map((d, i) => {
+              {Array.from({ length: 7 }, (_, i) => {
+                const key = addDays(todayKey, i - 6);
                 const isToday = i === 6;
-                const todayPct =
-                  state.todayMood !== null ? 24 + state.todayMood * 18 : 0;
+                const d = isToday ? "Today" : WEEKDAY_SHORT[weekdayIndex(key)];
+                const mood = isToday ? state.todayMood : recordFor(state, key)?.mood ?? null;
                 return (
-                  <div key={d} className="flex flex-col items-center gap-1.5">
+                  <div key={key} className="flex flex-col items-center gap-1.5">
                     <div className="w-full h-14 rounded-xl bg-[var(--dl-surface-2)] flex items-end overflow-hidden">
-                      {isToday && moodColor && (
+                      {mood !== null && (
                         <motion.div
                           initial={{ height: 0 }}
-                          animate={{ height: `${todayPct}%` }}
+                          animate={{ height: `${24 + mood * 18}%` }}
                           transition={{ type: "spring", stiffness: 280, damping: 26 }}
                           className="w-full rounded-xl transition-colors duration-500"
-                          style={{ backgroundColor: moodColor }}
+                          style={{ backgroundColor: MOOD_COLORS[mood] }}
                         />
                       )}
                     </div>

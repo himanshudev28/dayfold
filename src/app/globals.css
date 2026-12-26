@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+/* Instrument Serif has no ₹. This stands in while it loads, sized to match so
+   nothing shifts, but only for Latin text, so ₹ falls through to Geist. */
+@font-face {
+  font-family: "DL Display Fallback";
+  src: local("Times New Roman");
+  ascent-override: 117.94%;
+  descent-override: 36.93%;
+  line-gap-override: 0%;
+  size-adjust: 83.94%;
+  unicode-range: U+0-FF, U+2000-206F;
+}
+
 :root {
   color-scheme: light;
 }
@@ -18,7 +30,7 @@ body {
   --dl-surface-2: #f7f8fc;
   --dl-ink: #0e1530;
   --dl-ink-2: #4a5272;
-  --dl-ink-3: #8a91ab;
+  --dl-ink-3: #696f82;
   --dl-line: #e4e7f1;
   --dl-rail: #0e1530;
   --dl-rail-2: #1c2547;
@@ -162,13 +174,13 @@ body {
 }
 
 .dl-display {
-  font-family: var(--font-dl-display), Georgia, serif;
+  font-family: var(--font-dl-display), "DL Display Fallback", var(--font-dl), Georgia, serif;
   letter-spacing: -0.015em;
   font-weight: 400;
 }
 
 .dl-font-display {
-  font-family: var(--font-dl-display), Georgia, serif;
+  font-family: var(--font-dl-display), "DL Display Fallback", var(--font-dl), Georgia, serif;
 }
 
 .dl-card {
@@ -185,7 +197,7 @@ body {
 }
 
 .dl-label {
-  font-family: var(--font-dl-display), Georgia, serif;
+  font-family: var(--font-dl-display), "DL Display Fallback", var(--font-dl), Georgia, serif;
   letter-spacing: -0.01em;
   color: var(--dl-ink);
   font-size: 23px;
@@ -776,8 +788,49 @@ a:hover > .dl-hop-icon {
   }
 }
 
+/* Reduced motion: every CSS animation lands on its last frame at once */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Soft edges on a sideways scroller */
+.dl-fade-x {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+
 /* 3D card flip for Spanish flashcard */
 .perspective-1000 { perspective: 1000px; }
 .transform-style-3d { transform-style: preserve-3d; }
 .backface-hidden { backface-visibility: hidden; }
 .rotate-y-180 { transform: rotateY(180deg); }
+
+/* A timeline block that is over: its colour fades until the hour lines show
+   through. White text would vanish on the pale colour in light mode, so there
+   it turns dark at full strength; on dark it fades with the block. */
+.dl-block-fill,
+.dl-block-text,
+.dl-block-text p {
+  transition: opacity 200ms, color 200ms;
+}
+.dl-block[data-past] .dl-block-fill {
+  opacity: 0.55;
+}
+.dl-block[data-past] .dl-block-text p {
+  color: var(--dl-ink);
+}
+.dl[data-theme="dark"] .dl-block[data-past] .dl-block-text {
+  opacity: 0.55;
+}
+.dl[data-theme="dark"] .dl-block[data-past] .dl-block-text p {
+  color: #fff;
+}
+.dl[data-theme="dark"] .dl-block[data-past] .dl-block-text p + p {
+  color: rgb(255 255 255 / 0.8);
+}

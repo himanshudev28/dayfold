@@ -13,6 +13,8 @@ const instrumentSerif = Instrument_Serif({
   variable: "--font-dl-display",
   weight: ["400"],
   style: ["normal", "italic"],
+  // Replaced by "DL Display Fallback" in globals.css, which leaves ₹ to Geist.
+  adjustFontFallback: false,
 });
 
 export const metadata: Metadata = {

@@ -1,0 +1,169 @@
+/**
+ * A signed-in user's copy on this device: the planner together with what has
+ * been agreed with the server, as ONE stored value. Written apart, a full disk
+ * or a crash between the writes left the two disagreeing, and the next sync
+ * took the difference for edits made here.
+ */
+import { isDateKey } from "../dates";
+import { loadState, saveState, STORAGE_KEY, type Store } from "../persist";
+import type { PlannerState } from "../types";
+import type { Doc, Docs } from "./merge";
+
+/** Newest server time seen from each query. They answer separately. */
+export interface Cursor {
+  days: number | null;
+  data: number | null;
+}
+/** A document as sent, kept until the server is known to have it or not. */
+export interface Note {
+  seq: number;
+  sent: Doc;
+}
+export interface Meta {
+  /** The documents as the server last agreed to them. */
+  base: Docs;
+  cursor: Cursor;
+  inFlight: Record<string, Note[]>;
+  /** Random, one per browser and user. */
+  device: string;
+}
+
+export const userKey = (uid: string) => `${STORAGE_KEY}:${uid}`;
+/** The uid a storage key belongs to; null for the guest planner. */
+export const ownerOf = (key: string) => (key === STORAGE_KEY ? null : key.slice(STORAGE_KEY.length + 1));
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const json = (raw: string | null): unknown => {
+  try {
+    return JSON.parse(raw ?? "null");
+  } catch {
+    return null;
+  }
+};
+
+/* What this tab holds for each copy; it goes to storage with the planner */
+const held = new WeakMap<Store, Map<string, Meta>>();
+const cacheOf = (store: Store) => {
+  let cache = held.get(store);
+  if (!cache) held.set(store, (cache = new Map()));
+  return cache;
+};
+const newDevice = () => Math.random().toString(36).slice(2, 12);
+const emptyMeta = (): Meta => ({
+  base: {},
+  cursor: { days: null, data: null },
+  inFlight: {},
+  device: newDevice(),
+});
+
+interface Record_ extends Meta {
+  state: Record<string, unknown>;
+}
+
+function readRecord(store: Store, uid: string): Record_ | null {
+  const key = userKey(uid);
+  const raw = store.getItem(key);
+  if (raw === null) return null;
+  const value = json(raw);
+  if (isObj(value) && isObj(value.state) && isObj(value.base)) return value as unknown as Record_;
+  if (isObj(value) && isDateKey(value.currentDate)) {
+    // Test builds kept the planner, the base and one cursor apart
+    const base = json(store.getItem(`${key}:base`));
+    if (!isObj(base)) return null;
+    const at = json(store.getItem(`${key}:cursor`));
+    const cursor = typeof at === "number" ? at : null;
+    return { ...emptyMeta(), state: value, base: base as Docs, cursor: { days: cursor, data: cursor } };
+  }
+  try {
+    store.setItem(`${key}:corrupt`, raw);
+  } catch {
+    // nothing more can be done
+  }
+  return null;
+}
+
+/** True when there is a copy that can be synced without asking the server first. */
+export const hasBase = (store: Store, uid: string) => readRecord(store, uid) !== null;
+
+/** What has been agreed for this copy, as this tab holds it. */
+export function metaOf(store: Store, uid: string): Meta {
+  const cache = cacheOf(store);
+  let meta = cache.get(uid);
+  if (!meta) {
+    const found = readRecord(store, uid);
+    if (found) {
+      const { base, cursor, inFlight, device } = found;
+      meta = { base, cursor, inFlight, device };
+    } else meta = emptyMeta();
+    cache.set(uid, meta);
+  }
+  return meta;
+}
+
+/**
+ * This user's copy, or null. Also takes over what is stored as agreed, so call
+ * it only when its planner is the one about to go on screen.
+ */
+export function readUserCopy(store: Store, uid: string, todayKey: string): PlannerState | null {
+  const found = readRecord(store, uid);
+  if (!found) return null;
+  const key = userKey(uid);
+  const state = JSON.stringify(found.state);
+  const loaded = loadState(
+    { getItem: (k) => (k === key ? state : store.getItem(k)), setItem: (k, v) => store.setItem(k, v) },
+    todayKey,
+    key,
+  );
+  if (loaded.problem !== null && loaded.problem !== "repaired") return null;
+  const { base, cursor, inFlight, device } = found;
+  cacheOf(store).set(uid, { base, cursor, inFlight, device });
+  return loaded.state;
+}
+
+function put(store: Store, uid: string, state: PlannerState, meta: Meta) {
+  const key = userKey(uid);
+  if (!saveState(store, { state, ...meta } as never, key)) return false;
+  const drop = (store as Partial<Storage>).removeItem?.bind(store);
+  drop?.(`${key}:base`);
+  drop?.(`${key}:cursor`);
+  return true;
+}
+
+/**
+ * Saves the planner with what has been agreed. False when storage refuses, and
+ * when the copy is gone: signed out, perhaps in another tab, it stays gone.
+ */
+export function saveUserState(store: Store, uid: string, state: PlannerState): boolean {
+  try {
+    if (store.getItem(userKey(uid)) === null) return false;
+    return put(store, uid, state, metaOf(store, uid));
+  } catch {
+    return false;
+  }
+}
+
+/** Starts, or replaces, the copy of a user. */
+export function saveUserCopy(
+  store: Store,
+  uid: string,
+  state: PlannerState,
+  base: Docs,
+  cursor: Cursor | null,
+): boolean {
+  const meta: Meta = { ...emptyMeta(), base, cursor: cursor ?? { days: null, data: null } };
+  if (!put(store, uid, state, meta)) return false;
+  cacheOf(store).set(uid, meta);
+  return true;
+}
+
+export function removeUserData(store: Store & Pick<Storage, "removeItem" | "length" | "key">, uid: string) {
+  const mine = userKey(uid);
+  const keys: string[] = [];
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (key === mine || key?.startsWith(`${mine}:`) || key?.startsWith(`${mine}_`)) keys.push(key);
+  }
+  keys.forEach((key) => store.removeItem(key));
+  cacheOf(store).delete(uid);
+}

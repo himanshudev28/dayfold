@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import dynamic from "next/dynamic";
 import { AnimatePresence, Reorder, motion, useDragControls } from "framer-motion";
 import {
   BookMarked,
@@ -12,11 +13,14 @@ import {
   Languages,
   Layers,
   Play,
+  Plus,
   RotateCcw,
   Target,
+  Trash2,
 } from "lucide-react";
 import { SPANISH_CARDS } from "@/lib/seed";
 import { usePlanner } from "@/lib/store";
+import { addDays, diffDays, fromKey, weekdayIndex } from "@/lib/dates";
 import type { BookItem, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import {
@@ -31,11 +35,15 @@ import {
   toneGradient,
   ViewRoot,
 } from "@/components/shared/Drawers";
+import { BookFile } from "@/components/books/BookFile";
+import { DeleteBookDialog } from "@/components/books/DeleteBookDialog";
 
-/* The demo's "today" is Saturday 26 December 2026 */
-const TODAY = new Date(2026, 11, 26);
-const dayFrom = (offset: number) =>
-  new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate() + offset);
+// Nothing about PDFs is downloaded until one of these is opened
+const AddBookDialog = dynamic(() => import("@/components/books/AddBookDialog"));
+const Reader = dynamic(() => import("@/components/books/Reader"));
+
+/** The date `offset` days from today. */
+const dayAt = (todayKey: string, offset: number) => fromKey(addDays(todayKey, offset));
 const shortDay = (d: Date) => `${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "short" }).slice(0, 3)}`;
 const weekday = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short" });
 
@@ -43,12 +51,11 @@ const GOAL = 24;
 /** Books finished this year that are no longer on the shelf. */
 const READ_BEFORE = 14;
 const PACE = 28;
-const DAYS_LEFT = 6;
 const TICK_TONES: ToneKey[] = ["blue", "coral", "green", "violet", "sun", "sky"];
 const PAGES_14 = [22, 35, 18, 0, 41, 30, 26, 12, 38, 44, 20, 0, 33, 14];
 const PAGES_MAX = Math.max(...PAGES_14);
 
-/** Pages read each day from 4 October to today. */
+/** Demo reading log (the planner does not record pages per day): the 84 days up to today. */
 const PAGES_84 = [
   38, 51, 24, 4, 0, 19, 0, 5, 38, 39, 22, 35, 48, 0, 0, 14, 21, 2, 8, 41, 44, 24, 0, 43, 19, 0, 10, 23, 8, 11, 44, 0,
   24, 25, 38, 17, 0, 8, 27, 15, 0, 45, 50, 23, 18, 32, 15, 0, 7, 0, 22, 18, 45, 51, 21, 11, 26, 15, 0, 8, 36, 29, 21,
@@ -62,10 +69,9 @@ type ShelfFilter = (typeof SHELF_FILTERS)[number];
 
 const WEEK = ["M", "T", "W", "T", "F", "S", "S"];
 const WEEK_DONE = 4;
-const WEEK_TODAY = 5;
 
-/** Cover, title and Start button of a book in the pile. */
-function PileBook({ book: b, onStart }: { book: BookItem; onStart: () => void }) {
+/** Cover, title and buttons of a book in the pile. */
+function PileBook({ book: b, onStart, onDelete }: { book: BookItem; onStart: () => void; onDelete: () => void }) {
   return (
     <>
       <div
@@ -93,6 +99,15 @@ function PileBook({ book: b, onStart }: { book: BookItem; onStart: () => void })
         <Play className="h-3 w-3" />
         <span className="hidden sm:inline">Start</span>
       </button>
+      <button
+        type="button"
+        aria-label={`Delete ${b.title}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={onDelete}
+        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-[var(--dl-coral)] pointer-coarse:opacity-100"
+      >
+        <Trash2 className="h-4 w-4" />
+      </button>
     </>
   );
 }
@@ -103,10 +118,12 @@ function QueuedBook({
   place,
   onStart,
   onStep,
+  onDelete,
 }: {
   book: BookItem;
   place: number;
   onStart: () => void;
+  onDelete: () => void;
   onStep: (step: -1 | 1) => void;
 }) {
   const controls = useDragControls();
@@ -140,22 +157,41 @@ function QueuedBook({
       >
         <GripVertical className="h-4 w-4" />
       </span>
-      <PileBook book={b} onStart={onStart} />
+      <PileBook book={b} onStart={onStart} onDelete={onDelete} />
     </Reorder.Item>
   );
 }
 
 export function LibraryView() {
-  const { state, updateBookPage, finishCurrentBook, startQueuedBook, reorderBookQueue } = usePlanner();
+  const { state, updateBookPage, finishCurrentBook, startQueuedBook, reorderBookQueue, todayKey } =
+    usePlanner();
+  const dayFrom = (offset: number) => dayAt(todayKey, offset);
+  const year = todayKey.slice(0, 4);
+  const daysLeft = diffDays(todayKey, `${year}-12-31`) + 1;
   const [filter, setFilter] = useState<ShelfFilter>("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [readId, setReadId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [adding, setAdding] = useState<{ file?: File } | null>(null);
+  const [over, setOver] = useState(false);
   const [bar, setBar] = useState<number | null>(null);
   const [square, setSquare] = useState<number | null>(null);
 
   const reading = state.books.find((b) => b.status === "reading");
-  const book = reading ?? state.books[0];
+  const book: BookItem = reading ??
+    state.books[0] ?? {
+      id: "",
+      title: "No book yet",
+      author: "",
+      initials: "",
+      pages: 1,
+      currentPage: 0,
+      status: "want",
+      spineColor: "#3451e8",
+      height: 140,
+    };
   const pagesLeft = book.pages - book.currentPage;
-  const progress = (book.currentPage / book.pages) * 100;
+  const progress = (book.currentPage / Math.max(1, book.pages)) * 100;
   const chapter = Math.max(1, Math.round((book.currentPage / book.pages) * 24));
   const doneBy = dayFrom(Math.ceil(pagesLeft / PACE));
 
@@ -173,6 +209,7 @@ export function LibraryView() {
   const pile = [...queue, ...setAside];
   const pilePages = pile.reduce((s, b) => s + b.pages, 0);
   const openBook = state.books.find((b) => b.id === openId) ?? null;
+  const doomed = state.books.find((b) => b.id === deleteId);
 
   return (
     <ViewRoot>
@@ -208,6 +245,16 @@ export function LibraryView() {
             title="Reading now"
             sub={reading ? `Chapter ${chapter} · ${pagesLeft} pages left` : "Nothing on the go. Start one from the pile."}
           />
+          {!book.id ? (
+            <div className="my-auto flex flex-col items-center gap-3 py-8 text-center">
+              <p className="dl-display text-[24px] leading-tight">No book yet</p>
+              <p className="text-[13px] text-[var(--dl-ink-2)]">Add one of your own to start reading.</p>
+              <button type="button" onClick={() => setAdding({})} className="dl-btn dl-btn-primary">
+                <Plus className="h-4 w-4" />
+                Add book
+              </button>
+            </div>
+          ) : (
           <div className="my-auto grid grid-cols-[minmax(0,130px)_minmax(0,1fr)] items-center gap-5 sm:grid-cols-[minmax(0,170px)_minmax(0,1fr)] sm:gap-7">
             <motion.button
               key={book.id}
@@ -308,13 +355,23 @@ export function LibraryView() {
                 >
                   <Check className="h-4 w-4" />I finished it
                 </button>
+                <BookFile key={book.id} book={book} onRead={() => setReadId(book.id)} />
+                <button
+                  type="button"
+                  aria-label={`Delete ${book.title}`}
+                  onClick={() => setDeleteId(book.id)}
+                  className="dl-btn dl-btn-ghost"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
             </div>
           </div>
+          )}
         </div>
 
         <div className={CARD}>
-          <CardHead icon={Target} tone="green" title="Reading goal" sub={`${GOAL} books in 2026`} />
+          <CardHead icon={Target} tone="green" title="Reading goal" sub={`${GOAL} books in ${year}`} />
           <div className="flex items-center gap-5">
             <GoalRing count={readCount} />
             <div className="min-w-0">
@@ -322,7 +379,7 @@ export function LibraryView() {
                 {toGo ? `${toGo} behind. Easy catch-up.` : "Goal reached. Bravo!"}
               </p>
               <p className="mt-1 text-[13px] text-[var(--dl-ink-2)]">
-                {toGo} to go · {DAYS_LEFT} days left this year
+                {toGo} to go · {daysLeft} {daysLeft === 1 ? "day" : "days"} left this year
               </p>
               <div className="mt-2 flex gap-[3px]" aria-hidden="true">
                 {Array.from({ length: GOAL }).map((_, i) => (
@@ -392,15 +449,37 @@ export function LibraryView() {
       <SpanishCard />
 
       {/* Shelf */}
-      <div className="dl-card flex h-full min-w-0 flex-col overflow-hidden">
+      <div
+        data-testid="shelf"
+        className={`dl-card flex h-full min-w-0 flex-col overflow-hidden ${over ? "outline-2 outline-dashed outline-[var(--dl-primary)]" : ""}`}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+        }}
+        onDrop={(e) => {
+          setOver(false);
+          const file = e.dataTransfer.files[0];
+          if (!file) return;
+          e.preventDefault();
+          setAdding({ file });
+        }}
+      >
         <div className="flex flex-col gap-3 p-5 pb-0 sm:p-6 sm:pb-0 md:flex-row md:items-start">
           <CardHead
             className="mb-5 min-w-0 flex-1"
             icon={BookMarked}
             tone="violet"
             title="Your shelf"
-            sub={`${state.books.length} books · hover to pull one out, tap to open it`}
+            sub={`${state.books.length} ${state.books.length === 1 ? "book" : "books"} · hover to pull one out, tap to open it`}
           />
+          <button type="button" onClick={() => setAdding({})} className="dl-btn dl-btn-primary dl-btn-sm shrink-0 self-start">
+            <Plus className="h-3.5 w-3.5" />
+            Add book
+          </button>
           <div className="flex shrink-0 flex-wrap gap-1 self-start rounded-full bg-[var(--dl-surface-2)] p-1">
             {SHELF_FILTERS.map((f) => {
               const on = filter === f;
@@ -486,6 +565,7 @@ export function LibraryView() {
                 book={b}
                 place={i + 1}
                 onStart={() => startQueuedBook(b.id)}
+                onDelete={() => setDeleteId(b.id)}
                 onStep={(step) => {
                   if (i + step >= 0 && i + step < queue.length) reorderBookQueue(i, i + step);
                 }}
@@ -502,7 +582,7 @@ export function LibraryView() {
                   <span className="w-4 shrink-0 text-center text-[12px] font-semibold text-[var(--dl-ink-3)] tabular-nums">
                     {queue.length + i + 1}
                   </span>
-                  <PileBook book={b} onStart={() => startQueuedBook(b.id)} />
+                  <PileBook book={b} onStart={() => startQueuedBook(b.id)} onDelete={() => setDeleteId(b.id)} />
                 </li>
               ))}
             </ul>
@@ -581,7 +661,21 @@ export function LibraryView() {
         </div>
       </div>
 
-      <BookDetailDrawer book={openBook} onClose={() => setOpenId(null)} />
+      <BookDetailDrawer
+        book={openBook}
+        onClose={() => setOpenId(null)}
+        onRead={(id) => {
+          setOpenId(null);
+          setReadId(id);
+        }}
+        onDelete={(id) => {
+          setOpenId(null);
+          setDeleteId(id);
+        }}
+      />
+      {adding && <AddBookDialog dropped={adding.file} onClose={() => setAdding(null)} />}
+      {doomed && <DeleteBookDialog book={doomed} onClose={() => setDeleteId(null)} />}
+      {readId && <Reader bookId={readId} onClose={() => setReadId(null)} />}
     </ViewRoot>
   );
 }
@@ -630,7 +724,8 @@ function GoalRing({ count }: { count: number }) {
 }
 
 function SpanishCard() {
-  const { state, answerFlashcard } = usePlanner();
+  const { state, answerFlashcard, todayKey } = usePlanner();
+  const todayIdx = weekdayIndex(todayKey);
   const [flipped, setFlipped] = useState(false);
   const [practised, setPractised] = useState(false);
   const card = SPANISH_CARDS[state.flashcardIndex];
@@ -731,7 +826,7 @@ function SpanishCard() {
             <p className="mb-2 text-[11px] font-semibold tracking-[0.14em] text-[var(--dl-ink-3)] uppercase">This week</p>
             <div className="flex items-center justify-between">
               {WEEK.map((d, i) => {
-                const done = i < WEEK_DONE || (i === WEEK_TODAY && practised);
+                const done = i < Math.min(WEEK_DONE, todayIdx) || (i === todayIdx && practised);
                 return (
                   <motion.span
                     key={i}
@@ -742,7 +837,7 @@ function SpanishCard() {
                     style={{
                       background: done ? toneGradient("coral") : "var(--dl-surface-2)",
                       color: done ? "#fff" : "var(--dl-ink-3)",
-                      outline: i === WEEK_TODAY ? "2px solid var(--dl-coral)" : undefined,
+                      outline: i === todayIdx ? "2px solid var(--dl-coral)" : undefined,
                       outlineOffset: 2,
                     }}
                   >
