@@ -51,7 +51,11 @@ const cloud = vi.hoisted(() => ({
   tell: null as null | ((user: unknown) => void),
   remoteFor: null as unknown as (uid: string) => unknown,
 }));
-vi.mock("../src/lib/cloud/auth", () => ({
+vi.mock("../src/lib/cloud/auth", async (original) => ({
+  firstName: (await original<typeof import("../src/lib/cloud/auth")>()).firstName,
+  NAME_KEY: "dayfold_name",
+  rememberedName: () => window.localStorage.getItem("dayfold_name") ?? "",
+  saveUserName: async (name: string) => (cloud.user = { ...cloud.user!, name }),
   wasSignedIn: () => window.localStorage.getItem("dayfold_signed_in") === "1",
   watchUser: async (tell: (user: unknown) => void) => {
     cloud.tell = tell;
@@ -297,5 +301,30 @@ describe("import", () => {
     const ownerOf = (sync as { ownerOf?: (key: string) => string | null }).ownerOf;
     expect(ownerOf?.(STORAGE_KEY)).toBeNull();
     expect(ownerOf?.(sync.userKey("alice"))).toBe("alice");
+  });
+});
+
+describe("the name in the greeting", () => {
+  it("is empty for a guest and the first name once signed in", async () => {
+    await load();
+    expect(api.greetName).toBe("");
+    cloud.next = { ...ALICE, name: "  Alice van Dam " };
+    await api.signIn();
+    await settleAll();
+    expect(api.greetName).toBe("Alice");
+  });
+
+  it("stays empty when the account has none, until they give one", async () => {
+    await load();
+    cloud.next = { ...ALICE, name: "" };
+    await api.signIn();
+    await settleAll();
+    expect(api.greetName).toBe("");
+    await api.saveName("Ali");
+    await settleAll();
+    expect(api.greetName).toBe("Ali");
+    await api.signOut(true);
+    await settleAll();
+    expect(api.greetName).toBe("");
   });
 });

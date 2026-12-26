@@ -4,7 +4,17 @@ import { toKey } from "../dates";
 import { settle } from "../day";
 import { loadState, STORAGE_KEY } from "../persist";
 import type { PlannerState } from "../types";
-import { signInWithGoogle, signOutUser, wasSignedIn, watchUser, type CloudUser } from "./auth";
+import {
+  firstName,
+  NAME_KEY,
+  rememberedName,
+  saveUserName,
+  signInWithGoogle,
+  signOutUser,
+  wasSignedIn,
+  watchUser,
+  type CloudUser,
+} from "./auth";
 import { getCloud } from "./client";
 import { countChanges, diffDocs } from "./merge";
 import { createRemote } from "./remote";
@@ -58,6 +68,8 @@ interface Options {
 export function useCloudSync(options: Options) {
   const { hydrated, state, stateRef, setState, keyRef, canSave, writer, onSwap, notify } = options;
   const [account, setAccount] = useState<CloudUser | null>(null);
+  /** From the last visit, until Firebase says who is signed in. */
+  const [remembered, setRemembered] = useState("");
   const [report, setReportState] = useState<SyncReport>(OFF);
   const [firstSignIn, setFirstSignIn] = useState<{ hasGuestChanges: boolean } | null>(null);
 
@@ -118,6 +130,7 @@ export function useCloudSync(options: Options) {
     awaitingChoice.current = false;
     if (retry.current) clearTimeout(retry.current);
     setAccount(null);
+    setRemembered("");
     setFirstSignIn(null);
     setReport(OFF);
     if (keyRef.current === STORAGE_KEY) return;
@@ -224,6 +237,7 @@ export function useCloudSync(options: Options) {
   // Guests never load Firebase: only someone who was signed in is looked up
   useEffect(() => {
     if (!hydrated || !wasSignedIn()) return;
+    setRemembered(rememberedName());
     setReport({ ...OFF, syncStatus: "starting" });
     void watch();
   }, [hydrated, setReport, watch]);
@@ -238,6 +252,12 @@ export function useCloudSync(options: Options) {
     const onStorage = (e: StorageEvent) => {
       // Signed out in another tab: its copy is gone, so leave it
       if (e.key === keyRef.current && e.newValue === null && ownerOf(keyRef.current)) toGuest();
+      // Renamed in another tab. Only while that tab has the same person signed in
+      const mine = accountRef.current;
+      if (e.key === NAME_KEY && e.newValue && mine && window.localStorage.getItem(LAST_UID_KEY) === mine.uid) {
+        accountRef.current = { ...mine, name: e.newValue };
+        setAccount(accountRef.current);
+      }
     };
     const events = ["online", "offline", "pagehide"] as const;
     events.forEach((name) => window.addEventListener(name, wake));
@@ -259,6 +279,13 @@ export function useCloudSync(options: Options) {
     await watch();
     onUser(user);
   }, [onUser, watch]);
+
+  const saveName = useCallback(async (name: string) => {
+    const user = await saveUserName(name);
+    if (accountRef.current?.uid !== user.uid) return; // signed out meanwhile
+    accountRef.current = user;
+    setAccount(user);
+  }, []);
 
   const chooseFirstSignIn = useCallback(
     async (choice: "bring" | "fresh") => {
@@ -333,6 +360,9 @@ export function useCloudSync(options: Options) {
 
   return {
     account,
+    /** First name to greet with, "" for a guest. */
+    greetName: firstName(account ? account.name : remembered),
+    saveName,
     ...report,
     firstSignIn,
     chooseFirstSignIn,

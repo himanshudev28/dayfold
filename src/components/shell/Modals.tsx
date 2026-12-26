@@ -28,7 +28,6 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
-import { greetingName } from "@/lib/cloud/auth";
 import { weekdayIndex } from "@/lib/dates";
 import { nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
 import { parseQuickAdd as readQuickAdd } from "@/lib/quickAdd";
@@ -484,7 +483,7 @@ export function CommandPalette() {
 }
 
 export function CloseDayModal() {
-  const { closeDayOpen, setCloseDayOpen, state, addJournalEntry, setActiveView, todayKey, account } =
+  const { closeDayOpen, setCloseDayOpen, state, addJournalEntry, setActiveView, todayKey, greetName } =
     usePlanner();
   const [reflection, setReflection] = useState("");
   const [stage, setStage] = useState<"winding" | "summary">("winding");
@@ -561,7 +560,7 @@ export function CloseDayModal() {
                   CLOSING THE DAY
                 </div>
                 <h2 className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm">
-                  {stage === "winding" ? "Winding down…" : `Good night, ${greetingName(account)}.`}
+                  {stage === "winding" ? "Winding down…" : greetName ? `Good night, ${greetName}.` : "Good night."}
                 </h2>
               </div>
               <button

@@ -50,6 +50,12 @@ describe("loading", () => {
     expect(r.state.currentDate).toBe("2027-05-05");
   });
 
+  it("has no real person's name in the demo, also in planners saved earlier", () => {
+    expect(JSON.stringify(createInitialState(TODAY))).not.toContain("Himanshu");
+    const [owner, ...others] = createInitialState(TODAY).family;
+    const saved = v3({ family: [{ ...owner, name: "Himanshu" }, ...others] });
+    expect(loadState(memory({ [STORAGE_KEY]: saved }), TODAY).state.family).toEqual([owner, ...others]);
+  });
   it("round-trips v3 unchanged", () => {
     const state = rollTo(createInitialState(TODAY), "2026-12-29");
     const store = memory();

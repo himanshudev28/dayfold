@@ -21,6 +21,7 @@ import {
 import { usePlanner } from "@/lib/store";
 import { ViewId } from "@/lib/types";
 import { preloadView } from "@/components/views/loaders";
+import { accountName } from "@/lib/cloud/auth";
 import { AccountGlyph, AccountPanel, FirstSignInDialog, MoreSheet, useAccountLabel } from "./Account";
 
 export const NAV_ITEMS: {
@@ -121,7 +122,7 @@ export function AppRail() {
             type="button"
             aria-label={accountLabel}
             aria-haspopup="dialog"
-            title={account ? account.name : "Sign in"}
+            title={account ? accountName(account) : "Sign in"}
             onClick={() => setAccountOpen(true)}
             className="flex h-11 w-11 items-center justify-center rounded-2xl text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-ink)] cursor-pointer"
           >

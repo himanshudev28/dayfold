@@ -598,7 +598,7 @@ const DEMO: DemoFields = {
     { id: "j3", name: "Rainy-day fund", subtitle: "3 mo to go · Mar 2027", saved: 4890, target: 6000, monthly: 400, tone: "green", presets: [25, 100, 400] },
   ],
   family: [
-    { id: "maya", name: "Himanshu", role: "Owner", avatar: "/family/arjun.webp", tone: "coral", helpedCount: 7 },
+    { id: "maya", name: "You", role: "Owner", avatar: "/family/arjun.webp", tone: "coral", helpedCount: 7 },
     { id: "arjun", name: "Arjun", role: "Dad", avatar: "/family/arjun.webp", tone: "blue", helpedCount: 5 },
     { id: "kiki", name: "Kiki", role: "8 years", avatar: "/family/kiki.webp", tone: "sun", helpedCount: 4 },
     { id: "rosa", name: "Rosa", role: "Grandma", avatar: "/family/rosa.webp", tone: "violet", helpedCount: 6 },

@@ -49,6 +49,8 @@ const onWheel = (deg: number, r: number) => {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+const turnOf = (name: string) => (name === "You" ? "Your turn" : `${name}'s turn`);
+
 function Avatar({ member, size, ring }: { member: FamilyMember; size: number; ring?: boolean }) {
   return (
     <img
@@ -184,7 +186,7 @@ export function FamilyView() {
                     type="button"
                     aria-label={`${c.name} done. Pass to ${memberById(c.nextId).name}`}
                     onClick={(e) => {
-                      triggerBurst(e, `${memberById(c.nextId).name}'s turn`, 700);
+                      triggerBurst(e, turnOf(memberById(c.nextId).name), 700);
                       passTurnChore(c.id);
                     }}
                     className="dl-btn dl-btn-ghost dl-btn-sm shrink-0"
@@ -500,7 +502,7 @@ export function FamilyView() {
                 <span className="font-semibold" style={{ color: `var(--dl-tone-${leader.tone})` }}>
                   {leader.name}
                 </span>{" "}
-                is leading this week
+                {leader.name === "You" ? "are" : "is"} leading this week
               </>
             }
             right={

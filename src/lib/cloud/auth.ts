@@ -4,6 +4,7 @@ import { cloudConfigured, getCloud } from "./client";
 
 export interface CloudUser {
   uid: string;
+  /** Empty when Google has none and they have not told us yet. */
   name: string;
   email: string;
   photo: string | null;
@@ -49,11 +50,19 @@ function toAuthError(error: unknown): AuthError {
 }
 
 const HINT_KEY = "dayfold_signed_in";
+/** So a reload greets them at once, before Firebase has loaded. */
+export const NAME_KEY = "dayfold_name";
+export const MAX_NAME = 40;
 
-function setHint(on: boolean) {
+function setHint(user: CloudUser | null) {
   try {
-    if (on) window.localStorage.setItem(HINT_KEY, "1");
-    else window.localStorage.removeItem(HINT_KEY);
+    if (user) {
+      window.localStorage.setItem(HINT_KEY, "1");
+      window.localStorage.setItem(NAME_KEY, user.name);
+    } else {
+      window.localStorage.removeItem(HINT_KEY);
+      window.localStorage.removeItem(NAME_KEY);
+    }
   } catch {
     // Without storage the hint is only lost, sign-in still works
   }
@@ -67,10 +76,19 @@ export function wasSignedIn(): boolean {
   }
 }
 
+/** The name of whoever was signed in here, or "" for a guest. */
+export function rememberedName(): string {
+  try {
+    return (wasSignedIn() && window.localStorage.getItem(NAME_KEY)) || "";
+  } catch {
+    return "";
+  }
+}
+
 function toCloudUser(user: User): CloudUser {
   return {
     uid: user.uid,
-    name: user.displayName?.trim() || user.email?.split("@")[0] || "You",
+    name: user.displayName?.trim() ?? "",
     email: user.email ?? "",
     photo: user.photoURL,
   };
@@ -80,8 +98,9 @@ export async function watchUser(cb: (u: CloudUser | null) => void): Promise<() =
   const { auth } = await getCloud();
   const { onAuthStateChanged } = await import("firebase/auth");
   return onAuthStateChanged(auth, (user) => {
-    setHint(Boolean(user));
-    cb(user ? toCloudUser(user) : null);
+    const found = user ? toCloudUser(user) : null;
+    setHint(found);
+    cb(found);
   });
 }
 
@@ -103,8 +122,9 @@ export async function signInWithGoogle(): Promise<CloudUser> {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
     const result = await signInWithPopup(auth, provider);
-    setHint(true);
-    return toCloudUser(result.user);
+    const user = toCloudUser(result.user);
+    setHint(user);
+    return user;
   } catch (error) {
     throw toAuthError(error);
   }
@@ -114,10 +134,26 @@ export async function signOutUser(): Promise<void> {
   const { auth } = await getCloud();
   const { signOut } = await import("firebase/auth");
   await signOut(auth);
-  setHint(false);
+  setHint(null);
 }
 
-/** The name the greetings use. */
-export function greetingName(user: CloudUser | null | undefined): string {
-  return user?.name.trim().split(/\s+/)[0] || "Himanshu";
+/** Keeps the name with the account, so every device greets them the same way. */
+export async function saveUserName(name: string): Promise<CloudUser> {
+  const { auth } = await getCloud();
+  const { updateProfile } = await import("firebase/auth");
+  if (!auth.currentUser) throw new AuthError("failed");
+  await updateProfile(auth.currentUser, { displayName: name.trim().replace(/\s+/g, " ").slice(0, MAX_NAME) });
+  const user = toCloudUser(auth.currentUser);
+  setHint(user);
+  return user;
+}
+
+/** The first name, for greetings; "" when there is none to use. */
+export function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0];
+}
+
+/** What to call the account where something has to be shown. */
+export function accountName(user: CloudUser): string {
+  return user.name || user.email || "Your account";
 }

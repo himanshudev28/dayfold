@@ -5,7 +5,6 @@ import React, { useRef, useState } from "react";
 import { Cloud, CloudRain, Moon, MoonStar, Sun, Sunrise, Sunset } from "lucide-react";
 import { formatTimeHHMMSS, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
-import { greetingName } from "@/lib/cloud/auth";
 import { formatDayMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
 import { sceneAt } from "@/lib/scene";
@@ -204,7 +203,7 @@ export function HeroScene() {
     setCloseDayOpen,
     setSelectedBlockId,
     todayKey,
-    account,
+    greetName,
   } = usePlanner();
   const now = useNow(60 * 1000);
   const sectionRef = useRef<HTMLElement>(null);
@@ -592,9 +591,20 @@ export function HeroScene() {
       <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6 px-6 pb-7 pt-2 md:px-8">
         <div className="max-w-[540px] min-w-0">
           <h1 className="dl-font-display text-[54px] sm:text-[68px] leading-[0.98] tracking-[-0.015em] text-white drop-shadow-[0_2px_14px_rgba(14,21,48,0.16)]">
-            <span suppressHydrationWarning>{greeting}</span>
-            <br />
-            <span className="italic">{greetingName(account)}.</span>
+            {greetName ? (
+              <>
+                <span>{greeting}</span>{" "}
+                <br />
+                <span className="italic break-words">{greetName}.</span>
+              </>
+            ) : (
+              // A visitor gets the wish on its own, over the same two lines
+              <>
+                <span>{greeting.split(" ")[0]}</span>{" "}
+                <br />
+                <span className="italic">{greeting.split(" ")[1].replace(",", ".")}</span>
+              </>
+            )}
           </h1>
           <CalmLine lines={calmLines} hovering={Boolean(hoveredBlock)} />
 

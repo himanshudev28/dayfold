@@ -159,6 +159,9 @@ interface PlannerContextValue {
   scheduleUnscheduled: (title: string, date: string) => void;
   parseQuickAdd: (text: string, mode?: string) => void;
   account: CloudUser | null;
+  /** First name to greet with; "" for a guest or when it is not known. */
+  greetName: string;
+  saveName: (name: string) => Promise<void>;
   syncStatus: SyncStatus;
   syncMessage: string | null;
   lastSyncedAt: number | null;
