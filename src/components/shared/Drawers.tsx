@@ -1,0 +1,1264 @@
+"use client";
+
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  AnimatePresence,
+  MotionConfig,
+  Reorder,
+  animate,
+  motion,
+  useDragControls,
+  useReducedMotion,
+} from "framer-motion";
+import {
+  CalendarClock,
+  Check,
+  CircleCheck,
+  Clock,
+  Flag,
+  GripVertical,
+  Link2,
+  MapPin,
+  Minus,
+  Plus,
+  Star,
+  Trash2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { usePlanner } from "@/lib/store";
+import { BookItem, GoalItem, ScheduleBlock, ToneKey } from "@/lib/types";
+import { triggerBurst } from "./ConfettiBurst";
+
+/* ===========================
+   SHARED CARD KIT
+   Used by the drawers and by the Health, Money, Family, Library and Journal views.
+   =========================== */
+
+/** Light → dark stops the live demo uses for each tone. */
+export const TONE_STOPS: Record<ToneKey, [string, string]> = {
+  blue: ["#4f6bff", "#2f45d6"],
+  violet: ["#9a7dff", "#6a4ae8"],
+  coral: ["#ff8fa6", "#e5486a"],
+  green: ["#2fd39a", "#0e9f6e"],
+  sky: ["#5ec8ff", "#1d8fe1"],
+  sun: ["#ffd25e", "#f5a700"],
+  pink: ["#ff9ccf", "#e0559b"],
+  ink: ["#3a4370", "#0e1530"],
+};
+
+export const toneGradient = (tone: ToneKey, angle = 150) =>
+  `linear-gradient(${angle}deg, ${TONE_STOPS[tone][0]} 0%, ${TONE_STOPS[tone][1]} 100%)`;
+
+const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+/** Page column of the five views. Movement follows the visitor's reduced-motion setting. */
+export function ViewRoot({ children }: { children: React.ReactNode }) {
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="mx-auto max-w-[1132px] space-y-5">{children}</div>
+    </MotionConfig>
+  );
+}
+
+/** Number that rolls to its new value whenever it changes. */
+export function CountUp({
+  value,
+  format = (n: number) => String(Math.round(n)),
+}: {
+  value: number;
+  format?: (n: number) => string;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const from = useRef(0);
+  const reduced = useReducedMotion();
+  const formatRef = useRef(format);
+  formatRef.current = format;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (reduced) {
+      from.current = value;
+      el.textContent = formatRef.current(value);
+      return;
+    }
+    const controls = animate(from.current, value, {
+      duration: 0.8,
+      ease: EASE_OUT,
+      onUpdate: (v) => {
+        from.current = v;
+        el.textContent = formatRef.current(v);
+      },
+    });
+    return () => controls.stop();
+  }, [value, reduced]);
+
+  return (
+    <span ref={ref} suppressHydrationWarning>
+      {format(value)}
+    </span>
+  );
+}
+
+/** Page title block: eyebrow, word-by-word headline, intro line and an optional right-hand widget. */
+export function PageHead({
+  eyebrow,
+  title,
+  intro,
+  children,
+}: {
+  eyebrow: string;
+  title: string;
+  intro: string;
+  children?: React.ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  return (
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 pt-2 sm:pt-4">
+      <div className="min-w-0">
+        <p className="dl-eyebrow">{eyebrow}</p>
+        <h1 className="dl-display mt-1 text-[40px] leading-[1.02] sm:text-[52px]" aria-label={title}>
+          {title.split(" ").map((word, i) => (
+            <React.Fragment key={`${word}-${i}`}>
+              {i > 0 && " "}
+              <span aria-hidden="true" className="inline-block overflow-hidden pb-[0.08em] align-bottom">
+                <motion.span
+                  className="inline-block"
+                  initial={reduced ? false : { y: "110%" }}
+                  animate={{ y: 0 }}
+                  transition={{ duration: 0.7, delay: 0.05 + i * 0.06, ease: EASE_OUT }}
+                >
+                  {word}
+                </motion.span>
+              </span>
+            </React.Fragment>
+          ))}
+        </h1>
+        <p className="mt-2 max-w-[560px] text-[14.5px] text-[var(--dl-ink-2)]">{intro}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Icon tile + serif title + one-line subtitle, with an optional right slot. */
+export function CardHead({
+  icon: Icon,
+  tone,
+  title,
+  sub,
+  right,
+  className = "mb-5",
+}: {
+  icon: LucideIcon;
+  tone: ToneKey;
+  title: string;
+  sub: React.ReactNode;
+  right?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`flex items-start gap-3 ${className}`}>
+      <span
+        className="dl-wiggle flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+        style={{ background: `var(--dl-soft-${tone})`, color: `var(--dl-tone-${tone})` }}
+      >
+        <Icon className="h-[18px] w-[18px]" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 className="dl-display truncate text-[22px] leading-[1.1] text-[var(--dl-ink)]">{title}</h2>
+        <p className="mt-0.5 truncate text-[13px] text-[var(--dl-ink-2)]">{sub}</p>
+      </div>
+      {right && <div className="flex shrink-0 items-center gap-2">{right}</div>}
+    </div>
+  );
+}
+
+/** Filled number tile with a tone dot. */
+export function StatTile({
+  tone,
+  label,
+  value,
+  sub,
+}: {
+  tone: ToneKey;
+  label: string;
+  value: React.ReactNode;
+  sub?: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-2xl bg-[var(--dl-surface-2)] p-3.5">
+      <p className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: `var(--dl-tone-${tone})` }} />
+        {label}
+      </p>
+      <p className="dl-display mt-1 text-[26px] leading-none text-[var(--dl-ink)] tabular-nums">{value}</p>
+      {sub && <p className="mt-1 truncate text-[11.5px] text-[var(--dl-ink-3)]">{sub}</p>}
+    </div>
+  );
+}
+
+export const CARD = "dl-card flex h-full min-w-0 flex-col p-5 sm:p-6";
+
+/* ===========================
+   DRAWER SHELL
+   =========================== */
+function DrawerShell({
+  open,
+  label,
+  width,
+  inset = true,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  label: string;
+  width: number;
+  /** Floating rounded panel (block, goal) or flush to the window edge (book). */
+  inset?: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const { state } = usePlanner();
+  const reduced = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    panelRef.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        closeRef.current();
+        return;
+      }
+      const el = e.target as HTMLElement | null;
+      const typing = !!el?.closest?.("input, textarea, select, [contenteditable=true]");
+      const key = e.key.toLowerCase();
+      const command = e.metaKey || e.ctrlKey;
+      if ((command && key === "k") || (!command && !typing && key === "n")) {
+        // The planner's own shortcuts would open a window hidden behind this drawer
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const panel = panelRef.current;
+      if (e.key !== "Tab" || !panel) return;
+      const stops = [
+        ...panel.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href], [tabindex='0']"),
+      ].filter((x) => !x.matches(":disabled") && x.tabIndex >= 0 && x.offsetParent !== null);
+      if (!stops.length) return;
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      const at = document.activeElement;
+      const outside = !panel.contains(at) || at === panel;
+      if (e.shiftKey ? outside || at === first : at === last || !panel.contains(at)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    // Capture phase, so this runs before the planner's listener on the same window
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus?.({ preventScroll: true });
+    };
+  }, [open]);
+
+  if (!mounted) return null;
+
+  return createPortal(
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="drawer"
+            data-theme={state.theme}
+            className={`dl fixed inset-0 z-[100] flex justify-end ${inset ? "backdrop-blur-[2px]" : ""}`}
+            style={{ backgroundColor: inset ? "rgba(14,21,48,0.4)" : "rgba(14,21,48,0.3)" }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) onClose();
+            }}
+          >
+            <motion.aside
+              ref={panelRef}
+              tabIndex={-1}
+              role="dialog"
+              aria-modal="true"
+              aria-label={label}
+              className={`relative flex h-full w-full flex-col overflow-y-auto bg-white shadow-2xl outline-none ${
+                inset ? "sm:m-3 sm:h-[calc(100%-24px)] sm:rounded-[28px]" : "p-6"
+              }`}
+              style={{ maxWidth: width }}
+              initial={reduced ? false : { x: 60, opacity: 0 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: 60, opacity: 0 }}
+              transition={{ type: "spring", stiffness: 320, damping: 32 }}
+            >
+              {children}
+            </motion.aside>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </MotionConfig>,
+    document.body
+  );
+}
+
+function formatMin(m: number) {
+  const clamped = ((m % 1440) + 1440) % 1440;
+  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+function formatSpan(min: number) {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return [h > 0 ? `${h}h` : "", m > 0 ? `${m}m` : ""].filter(Boolean).join(" ") || "0m";
+}
+
+/* ===========================
+   1. BLOCK DETAIL DRAWER
+   =========================== */
+const BLOCK_TONES: ToneKey[] = ["blue", "violet", "coral", "green", "sun", "sky", "pink", "ink"];
+
+export function BlockDetailDrawer({
+  block,
+  onClose,
+}: {
+  block: ScheduleBlock | null;
+  onClose: () => void;
+}) {
+  return (
+    <DrawerShell open={!!block} label={block?.title ?? "Block"} width={440} onClose={onClose}>
+      {block && <BlockDrawerBody key={block.id} block={block} onClose={onClose} />}
+    </DrawerShell>
+  );
+}
+
+function TimeStepper({
+  label,
+  name,
+  value,
+  onStep,
+}: {
+  label: string;
+  name: string;
+  value: string;
+  onStep: (delta: number) => void;
+}) {
+  const btn =
+    "flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[var(--dl-surface-2)] transition-colors hover:bg-[var(--dl-line)]";
+  return (
+    <div className="rounded-2xl border p-3" style={{ borderColor: "var(--dl-line)" }}>
+      <p className="dl-eyebrow">{label}</p>
+      <div className="mt-1.5 flex items-center justify-between">
+        <button type="button" className={btn} aria-label={`${name} 15 minutes earlier`} onClick={() => onStep(-15)}>
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+        <span className="dl-display text-[24px] tabular-nums">{value}</span>
+        <button type="button" className={btn} aria-label={`${name} 15 minutes later`} onClick={() => onStep(15)}>
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: () => void }) {
+  const { state, now, updateBlock, deleteBlock } = usePlanner();
+  const [stepDraft, setStepDraft] = useState("");
+
+  const live = state.blocks.find((b) => b.id === block.id) || block;
+  const checklist = live.checklist || [];
+  const endMin = live.startMin + live.durationMin;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const untilStart = live.startMin - nowMin;
+  const status = live.done
+    ? "Done"
+    : untilStart > 0
+      ? `In ${formatSpan(untilStart)}`
+      : nowMin < endMin
+        ? "Happening now"
+        : "Earlier today";
+
+  const saveChecklist = (next: typeof checklist) =>
+    updateBlock(live.id, {
+      checklist: next,
+      subtasksDone: next.filter((s) => s.done).length,
+      subtasksTotal: next.length,
+    });
+
+  return (
+    <>
+      <div
+        className="relative shrink-0 overflow-hidden px-6 pt-6 pb-5 text-white"
+        style={{ background: toneGradient(live.tone) }}
+      >
+        <span className="pointer-events-none absolute -top-10 -right-10 h-36 w-36 rounded-full bg-white/15" />
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="absolute top-4 right-4 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/20 transition-colors hover:bg-white/30"
+        >
+          <X className="h-4 w-4" />
+        </button>
+        <p className="text-[11.5px] font-semibold tracking-[0.14em] text-white/80 uppercase">{status}</p>
+        <input
+          aria-label="Title"
+          value={live.title}
+          placeholder="Untitled block"
+          onChange={(e) => updateBlock(live.id, { title: e.target.value })}
+          className="dl-display relative mt-1 w-full bg-transparent pr-10 text-[30px] leading-tight text-white outline-none placeholder:text-white/60"
+        />
+        <p className="mt-1 flex items-center gap-1.5 text-[13.5px] text-white/85">
+          <Clock className="h-3.5 w-3.5" />
+          {formatMin(live.startMin)}–{formatMin(endMin)} · {formatSpan(live.durationMin)}
+        </p>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-5 p-6">
+        <div className="grid grid-cols-2 gap-3">
+          <TimeStepper
+            label="Starts"
+            name="start"
+            value={formatMin(live.startMin)}
+            onStep={(d) =>
+              updateBlock(live.id, { startMin: Math.max(6 * 60, Math.min(22 * 60, live.startMin + d)) })
+            }
+          />
+          <TimeStepper
+            label="Ends"
+            name="end"
+            value={formatMin(endMin)}
+            onStep={(d) =>
+              updateBlock(live.id, { durationMin: Math.max(15, Math.min(240, live.durationMin + d)) })
+            }
+          />
+        </div>
+
+        <label className="block">
+          <span className="dl-eyebrow">Where</span>
+          <span className="relative mt-1.5 block">
+            <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--dl-ink-3)]" />
+            <input
+              className="dl-input h-10 w-full !pl-9"
+              placeholder="Add a place or a link"
+              value={live.location || ""}
+              onChange={(e) => updateBlock(live.id, { location: e.target.value, subtitle: e.target.value })}
+            />
+          </span>
+        </label>
+
+        <label className="block">
+          <span className="dl-eyebrow">Notes</span>
+          <textarea
+            className="dl-input mt-1.5 min-h-[92px] w-full !resize-none py-2.5"
+            placeholder="What matters for this block?"
+            value={live.notes || ""}
+            onChange={(e) => updateBlock(live.id, { notes: e.target.value })}
+          />
+        </label>
+
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="dl-eyebrow">Checklist</span>
+            {checklist.length > 0 && (
+              <span className="text-[12px] font-semibold text-[var(--dl-ink-3)] tabular-nums">
+                {checklist.filter((s) => s.done).length}/{checklist.length}
+              </span>
+            )}
+          </div>
+          <div className="mt-1.5 divide-y divide-[var(--dl-line)]">
+            <AnimatePresence initial={false}>
+              {checklist.map((item) => (
+                <motion.div
+                  key={item.id}
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="group flex items-center gap-3 overflow-hidden py-2"
+                >
+                  <button
+                    type="button"
+                    className="dl-check"
+                    data-on={item.done}
+                    aria-label={`${item.done ? "Mark not done" : "Mark done"}: ${item.text}`}
+                    onClick={(e) => {
+                      saveChecklist(checklist.map((s) => (s.id === item.id ? { ...s, done: !s.done } : s)));
+                      if (!item.done) triggerBurst(e, "Step done!", 720);
+                    }}
+                  >
+                    {item.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                  </button>
+                  <span
+                    className={`min-w-0 flex-1 text-[14px] ${
+                      item.done ? "text-[var(--dl-ink-3)] line-through" : "font-medium"
+                    }`}
+                  >
+                    {item.text}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.text}`}
+                    onClick={() => saveChecklist(checklist.filter((s) => s.id !== item.id))}
+                    className="cursor-pointer text-[var(--dl-ink-3)] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+          <form
+            className="mt-2 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const text = stepDraft.trim();
+              if (!text) return;
+              saveChecklist([...checklist, { id: `cl-${Date.now()}`, text, done: false }]);
+              setStepDraft("");
+            }}
+          >
+            <input
+              className="dl-input h-9 min-w-0 flex-1"
+              placeholder="Add a step…"
+              aria-label="New step"
+              value={stepDraft}
+              onChange={(e) => setStepDraft(e.target.value)}
+            />
+            <button type="submit" className="dl-btn dl-btn-ghost h-9 px-3" disabled={!stepDraft.trim()}>
+              Add
+            </button>
+          </form>
+        </div>
+
+        <div>
+          <span className="dl-eyebrow">Colour</span>
+          <div className="mt-2 flex gap-2">
+            {BLOCK_TONES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-label={t}
+                aria-pressed={live.tone === t}
+                onClick={() => updateBlock(live.id, { tone: t })}
+                className="h-7 w-7 cursor-pointer rounded-full transition-transform hover:scale-110"
+                style={{
+                  background: toneGradient(t),
+                  outline: live.tone === t ? `2px solid var(--dl-tone-${t})` : undefined,
+                  outlineOffset: 2,
+                }}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-auto flex gap-2 pt-2">
+          <button
+            type="button"
+            onClick={(e) => {
+              updateBlock(live.id, { done: !live.done });
+              if (!live.done) triggerBurst(e, "Block done!", 780);
+            }}
+            className="dl-btn dl-btn-primary flex-1"
+            style={live.done ? { background: "var(--dl-slate)", color: "var(--dl-on-tone)" } : { background: "#0e9f6e" }}
+          >
+            <CircleCheck className="h-4 w-4" />
+            {live.done ? "Mark not done" : "Mark done"}
+          </button>
+          <button
+            type="button"
+            aria-label="Delete block"
+            onClick={() => {
+              onClose();
+              deleteBlock(live.id);
+            }}
+            className="dl-btn dl-btn-ghost w-[44px] !px-0 hover:!text-[var(--dl-coral)]"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/* ===========================
+   2. GOAL DETAIL DRAWER
+   =========================== */
+
+/**
+ * Drawer details the planner store has no fields for (target date, notes, milestone order,
+ * linked habits), saved in the browser under their own key. "Reset demo day" lives in the
+ * store and does not clear them.
+ */
+type GoalExtras = { target: string; notes: string; order: string[]; habitIds: string[] | null };
+const GOAL_TARGETS: Record<string, string> = {
+  goal1: "2027-03-14",
+  goal2: "2027-06-30",
+  goal3: "2027-10-12",
+  goal4: "2027-05-31",
+};
+const GOAL_HABITS: Record<string, string[]> = {
+  goal1: ["Move", "Sleep by 11"],
+  goal2: ["Journal"],
+  goal4: ["Read"],
+};
+const GOAL_EXTRAS_KEY = "smartduke_planner_himanshu_v2_goal_details";
+
+function readGoalExtras(): Record<string, Partial<GoalExtras>> {
+  try {
+    return JSON.parse(localStorage.getItem(GOAL_EXTRAS_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+function saveGoalExtras(id: string, extras: GoalExtras) {
+  try {
+    localStorage.setItem(GOAL_EXTRAS_KEY, JSON.stringify({ ...readGoalExtras(), [id]: extras }));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+/** Month index (0 = Jan) in which each ticked milestone landed; later ones count as this month. */
+const TICK_MONTHS = [3, 5, 10];
+const MONTH_LETTERS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+const DAY_LETTERS = ["M", "T", "W", "T", "F", "S", "S"];
+
+export function GoalDetailDrawer({
+  goal,
+  onClose,
+}: {
+  goal: GoalItem | null;
+  onClose: () => void;
+}) {
+  return (
+    <DrawerShell open={!!goal} label={goal?.title ?? "Goal"} width={480} onClose={onClose}>
+      {goal && <GoalDrawerBody key={goal.id} goal={goal} />}
+      {goal && (
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="absolute top-4 right-4 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/20 text-white transition-colors hover:!bg-white/30"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      )}
+    </DrawerShell>
+  );
+}
+
+/** One milestone: tick, drag by its grip (mouse or touch), arrow keys on the grip, remove. */
+function MilestoneRow({
+  milestone: m,
+  onToggle,
+  onRemove,
+  onStep,
+}: {
+  milestone: GoalItem["milestones"][number];
+  onToggle: (e: React.MouseEvent) => void;
+  onRemove: () => void;
+  onStep: (step: -1 | 1) => void;
+}) {
+  const controls = useDragControls();
+  return (
+    <Reorder.Item
+      as="div"
+      value={m.id}
+      dragListener={false}
+      dragControls={controls}
+      whileDrag={{ opacity: 0.55 }}
+      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+      className="group relative flex items-center gap-3 rounded-xl py-1.5 pr-1 pl-2"
+    >
+      <button
+        type="button"
+        className="dl-check relative z-[1]"
+        style={{ borderRadius: 999 }}
+        data-on={m.done}
+        aria-label={`${m.done ? "Mark not done" : "Mark done"}: ${m.text}`}
+        onClick={onToggle}
+      >
+        {m.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+      </button>
+      <span
+        className={`min-w-0 flex-1 px-1 py-0.5 text-[14px] font-medium ${
+          m.done ? "text-[var(--dl-ink-3)] line-through" : ""
+        }`}
+      >
+        {m.text}
+      </span>
+      <span
+        role="button"
+        tabIndex={0}
+        aria-label={`Reorder ${m.text}. Use the up and down arrow keys`}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          controls.start(e);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+          e.preventDefault();
+          onStep(e.key === "ArrowUp" ? -1 : 1);
+        }}
+        className="cursor-grab touch-none text-[var(--dl-ink-3)] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 active:cursor-grabbing pointer-coarse:opacity-100"
+      >
+        <GripVertical className="h-4 w-4" />
+      </span>
+      <button
+        type="button"
+        aria-label={`Remove milestone ${m.text}`}
+        onClick={onRemove}
+        className="cursor-pointer text-[var(--dl-ink-3)] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 pointer-coarse:opacity-100"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </Reorder.Item>
+  );
+}
+
+function GoalDrawerBody({ goal }: { goal: GoalItem }) {
+  const { state, now, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday } = usePlanner();
+  const [draft, setDraft] = useState("");
+  const [extras, setExtras] = useState<GoalExtras>(() => ({
+    target: GOAL_TARGETS[goal.id] ?? "2027-06-30",
+    notes: "",
+    order: [],
+    habitIds: null,
+    ...readGoalExtras()[goal.id],
+  }));
+  const patch = (p: Partial<GoalExtras>) => {
+    const next = { ...extras, ...p };
+    setExtras(next);
+    saveGoalExtras(goal.id, next);
+  };
+
+  const live = state.goals.find((g) => g.id === goal.id) || goal;
+  const rank = (id: string) => {
+    const i = extras.order.indexOf(id);
+    return i === -1 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const milestones = [...live.milestones].sort((a, b) => rank(a.id) - rank(b.id));
+  const total = milestones.length;
+  const done = milestones.filter((m) => m.done).length;
+  const frac = done / Math.max(1, total);
+  const nextStep = milestones.find((m) => !m.done)?.text ?? "All done";
+
+  const targetDate = extras.target ? new Date(`${extras.target}T00:00:00`) : null;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysLeft = targetDate ? Math.round((targetDate.getTime() - today.getTime()) / 86400000) : null;
+
+  const tone = `var(--dl-tone-${live.tone})`;
+  const soft = `var(--dl-soft-${live.tone})`;
+
+  const chart = MONTH_LETTERS.map((_, i) => {
+    const ticked = Array.from({ length: done }).filter((__, k) => (TICK_MONTHS[k] ?? 11) <= i).length;
+    return { x: 16 + i * (328 / 11), y: 102 - (ticked / Math.max(1, total)) * 84 };
+  });
+  const linePath = chart.map((p, i) => `${i ? "L" : "M"}${p.x} ${p.y}`).join(" ");
+
+  const linked =
+    extras.habitIds ??
+    state.habits.filter((h) => (GOAL_HABITS[live.id] ?? []).includes(h.name)).map((h) => h.id);
+  const linkedHabits = state.habits.filter((h) => linked.includes(h.id));
+  const habitTone = (t: ToneKey) => (t === "ink" ? "var(--dl-slate)" : `var(--dl-tone-${t})`);
+
+  const moveBefore = (id: string, overId: string) => {
+    if (id === overId) return;
+    const ids = milestones.map((m) => m.id);
+    const from = ids.indexOf(id);
+    const to = ids.indexOf(overId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, id);
+    patch({ order: ids });
+  };
+
+  return (
+    <>
+      <div
+        className="relative shrink-0 overflow-hidden px-6 pt-6 pb-6 text-white"
+        style={{ background: toneGradient(live.tone) }}
+      >
+        <span className="pointer-events-none absolute -top-12 -left-10 h-40 w-40 rounded-full bg-white/10" />
+        <p className="relative flex items-center gap-1.5 text-[11.5px] font-semibold tracking-[0.14em] text-white/80 uppercase">
+          <Flag className="h-3.5 w-3.5" />
+          Goal
+        </p>
+        <div className="relative mt-2 flex items-center gap-4">
+          <div className="min-w-0 flex-1">
+            <h2 className="dl-display text-[30px] leading-tight text-white">{live.title}</h2>
+            <p className="mt-0.5 text-[14px] text-white/85">{live.tagline}</p>
+          </div>
+          <div className="relative mr-8 shrink-0">
+            <svg width="84" height="84" className="-rotate-90" aria-hidden="true">
+              <circle cx="42" cy="42" r="34" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="7" />
+              <motion.circle
+                cx="42"
+                cy="42"
+                r="34"
+                fill="none"
+                stroke="#fff"
+                strokeWidth="7"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 34}
+                initial={{ strokeDashoffset: 2 * Math.PI * 34 }}
+                animate={{ strokeDashoffset: 2 * Math.PI * 34 * (1 - frac) }}
+                transition={{ duration: 0.9, ease: EASE_OUT }}
+              />
+            </svg>
+            <span className="dl-display absolute inset-0 flex items-center justify-center text-[22px]">
+              {Math.round(frac * 100)}%
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-6 p-6">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-2xl bg-[var(--dl-surface-2)] p-3">
+            <p className="text-[11.5px] font-semibold text-[var(--dl-ink-3)]">Next step</p>
+            <p className="mt-1 line-clamp-2 text-[13px] leading-snug font-semibold">{nextStep}</p>
+          </div>
+          <label className="min-w-0 rounded-2xl bg-[var(--dl-surface-2)] p-3">
+            <span className="flex items-center gap-1 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">
+              <CalendarClock className="h-3 w-3" />
+              Target
+            </span>
+            <input
+              type="date"
+              aria-label="Target date"
+              className="mt-1 w-full min-w-0 bg-transparent text-[13px] font-semibold outline-none"
+              value={extras.target}
+              onChange={(e) => patch({ target: e.target.value })}
+            />
+            <span className="block text-[11.5px] text-[var(--dl-ink-3)]">
+              {daysLeft === null ? "Pick a date" : daysLeft >= 0 ? `${daysLeft} days left` : `${-daysLeft} days over`}
+            </span>
+          </label>
+          <div className="rounded-2xl bg-[var(--dl-surface-2)] p-3">
+            <p className="text-[11.5px] font-semibold text-[var(--dl-ink-3)]">Pace</p>
+            <p className="dl-display mt-1 text-[22px] leading-none">
+              {total > done && daysLeft !== null && daysLeft > 0 ? `${Math.round(daysLeft / (total - done))}d` : "—"}
+            </p>
+            <p className="text-[11.5px] text-[var(--dl-ink-3)]">per milestone</p>
+          </div>
+        </div>
+
+        <section>
+          <div className="flex items-center justify-between">
+            <p className="dl-eyebrow">Milestones</p>
+            <span className="text-[12px] text-[var(--dl-ink-3)]">drag to reorder</span>
+          </div>
+          <div className="relative mt-2">
+            {total > 1 && (
+              <>
+                <span className="absolute top-4 bottom-4 left-[17px] w-[2px] bg-[var(--dl-line)]" />
+                <span
+                  className="absolute top-4 left-[17px] w-[2px] origin-top transition-[height] duration-500"
+                  style={{ background: tone, height: `max(0px, calc(${frac * 100}% - 16px))` }}
+                />
+              </>
+            )}
+            <Reorder.Group
+              as="div"
+              axis="y"
+              values={milestones.map((m) => m.id)}
+              onReorder={(ids: string[]) => patch({ order: ids })}
+            >
+              {milestones.map((m, i) => (
+                <MilestoneRow
+                  key={m.id}
+                  milestone={m}
+                  onToggle={(e) => {
+                    toggleMilestone(live.id, m.id);
+                    if (!m.done) triggerBurst(e, "Milestone!", 740);
+                  }}
+                  onRemove={() => deleteMilestone(live.id, m.id)}
+                  onStep={(step) => {
+                    const over = milestones[i + step];
+                    if (over) moveBefore(m.id, over.id);
+                  }}
+                />
+              ))}
+            </Reorder.Group>
+          </div>
+          <form
+            className="mt-2 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!draft.trim()) return;
+              addMilestone(live.id, draft.trim());
+              setDraft("");
+            }}
+          >
+            <input
+              className="dl-input h-9 min-w-0 flex-1"
+              placeholder="Add a milestone…"
+              aria-label="New milestone"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <button type="submit" className="dl-btn dl-btn-ghost h-9 px-3" disabled={!draft.trim()}>
+              <Plus className="h-3.5 w-3.5" />
+              Add
+            </button>
+          </form>
+        </section>
+
+        <section>
+          <p className="dl-eyebrow">Progress this year</p>
+          <div className="mt-2 rounded-2xl border p-2" style={{ borderColor: "var(--dl-line)" }}>
+            <svg viewBox="0 0 360 120" className="h-[120px] w-full" role="img" aria-label="Milestones over the year">
+              <line x1="16" x2="344" y1="102" y2="102" stroke="var(--dl-track)" />
+              <line x1="16" x2="344" y1="60" y2="60" stroke="var(--dl-track)" strokeDasharray="3 4" />
+              <line x1="16" x2="344" y1="18" y2="18" stroke="var(--dl-track)" strokeDasharray="3 4" />
+              <motion.path
+                d={`${linePath} L344 102 L16 102 Z`}
+                fill={soft}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.3, duration: 0.5 }}
+              />
+              <motion.path
+                d={linePath}
+                fill="none"
+                stroke={tone}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                initial={{ pathLength: 0 }}
+                animate={{ pathLength: 1 }}
+                transition={{ duration: 1, ease: EASE_OUT }}
+              />
+              {chart.map((p, i) => (
+                <circle
+                  key={i}
+                  cx={p.x}
+                  cy={p.y}
+                  r={i === 11 ? 4.5 : 2.5}
+                  fill={i === 11 ? tone : "var(--dl-surface)"}
+                  stroke={tone}
+                  strokeWidth="2"
+                />
+              ))}
+              {MONTH_LETTERS.map((l, i) => (
+                <text key={i} x={chart[i].x} y="118" textAnchor="middle" fontSize="10" fill="var(--dl-ink-3)">
+                  {l}
+                </text>
+              ))}
+            </svg>
+          </div>
+        </section>
+
+        <section>
+          <div className="flex items-center justify-between">
+            <p className="dl-eyebrow">Habits that feed it</p>
+            <span className="flex items-center gap-1 text-[12px] text-[var(--dl-ink-3)]">
+              <Link2 className="h-3 w-3" />
+              tap to link
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {state.habits.map((h) => {
+              const on = linked.includes(h.id);
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() =>
+                    patch({ habitIds: on ? linked.filter((id) => id !== h.id) : [...linked, h.id] })
+                  }
+                  className="h-8 cursor-pointer rounded-full border px-3 text-[12.5px] font-semibold transition-colors"
+                  style={
+                    on
+                      ? { borderColor: "transparent", background: `var(--dl-soft-${h.tone})`, color: habitTone(h.tone) }
+                      : { borderColor: "var(--dl-line)", background: "var(--dl-surface)", color: "var(--dl-ink-3)" }
+                  }
+                >
+                  {h.name}
+                </button>
+              );
+            })}
+          </div>
+          {linkedHabits.length > 0 && (
+            <div className="mt-3 divide-y divide-[var(--dl-line)]">
+              {linkedHabits.map((h) => (
+                <div key={h.id} className="flex items-center gap-3 py-2.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-semibold">{h.name}</span>
+                    <span className="block text-[12px] text-[var(--dl-ink-3)]">
+                      {h.streak}-day streak · {h.target}
+                    </span>
+                  </span>
+                  <span className="flex gap-1">
+                    {DAY_LETTERS.map((d, i) => {
+                      const isToday = i === 5;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          disabled={!isToday}
+                          aria-label={isToday ? `Tick ${h.name} today` : undefined}
+                          onClick={() => toggleHabitToday(h.id)}
+                          className="h-5 w-5 rounded-[6px] text-[9px] font-bold"
+                          style={{
+                            background: h.days[i] ? habitTone(h.tone) : "var(--dl-track)",
+                            color: h.days[i] ? "var(--dl-on-tone)" : "var(--dl-ink-3)",
+                            outline: isToday ? `1.5px solid ${habitTone(h.tone)}` : undefined,
+                            outlineOffset: 1,
+                            cursor: isToday ? "pointer" : "default",
+                          }}
+                        >
+                          {d}
+                        </button>
+                      );
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <label className="block">
+          <span className="dl-eyebrow">Notes</span>
+          <textarea
+            className="dl-input mt-2 min-h-[84px] w-full !resize-none py-2.5"
+            placeholder="Why it matters, what's in the way, what helps…"
+            value={extras.notes}
+            onChange={(e) => patch({ notes: e.target.value })}
+          />
+        </label>
+      </div>
+    </>
+  );
+}
+
+/* ===========================
+   3. BOOK DETAIL DRAWER
+   =========================== */
+
+/** Spine colour and width of each shelf book, as on the live shelf. */
+export const BOOK_LOOK: Record<string, { tone: ToneKey; width: number; height: number }> = {
+  bk1: { tone: "blue", width: 52, height: 212.6 },
+  bk2: { tone: "coral", width: 46, height: 199.8 },
+  bk3: { tone: "ink", width: 38, height: 188.7 },
+  bk4: { tone: "green", width: 56, height: 209 },
+  bk5: { tone: "sky", width: 42, height: 194.2 },
+  bk6: { tone: "violet", width: 60, height: 220 },
+  bk7: { tone: "sun", width: 40, height: 185 },
+  bk8: { tone: "pink", width: 44, height: 196.1 },
+  bk9: { tone: "sky", width: 48, height: 205.3 },
+  bk10: { tone: "green", width: 36, height: 183.2 },
+  bk11: { tone: "sun", width: 40, height: 192.4 },
+  bk12: { tone: "coral", width: 54, height: 214.5 },
+  bk13: { tone: "violet", width: 46, height: 201.6 },
+  bk14: { tone: "blue", width: 44, height: 197.9 },
+};
+export const bookLook = (id: string) => BOOK_LOOK[id] ?? { tone: "blue" as ToneKey, width: 46, height: 200 };
+
+/** Cover art, or a drawn cover in the book's own tone when the project has no image for it. */
+export function BookCover({ book, className = "" }: { book: BookItem; className?: string }) {
+  if (book.cover) {
+    return (
+      <img
+        src={book.cover}
+        alt={`${book.title} cover`}
+        draggable={false}
+        className={`aspect-[2/3] w-full rounded-[10px] object-cover ${className}`}
+      />
+    );
+  }
+  return (
+    <div
+      role="img"
+      aria-label={`${book.title} cover`}
+      className={`flex aspect-[2/3] w-full flex-col justify-between overflow-hidden rounded-[10px] p-[9%] text-white ${className}`}
+      style={{ background: toneGradient(bookLook(book.id).tone), containerType: "inline-size" }}
+    >
+      <span className="opacity-85" style={{ fontSize: "7cqw" }}>
+        {book.author}
+      </span>
+      <span className="dl-display leading-[1.05]" style={{ fontSize: "17cqw" }}>
+        {book.title}
+      </span>
+      <span className="opacity-75" style={{ fontSize: "6.5cqw" }}>
+        {book.pages} pages
+      </span>
+    </div>
+  );
+}
+
+const BOOK_STATUSES = [
+  { id: "read", label: "Read" },
+  { id: "reading", label: "Reading" },
+  { id: "want", label: "Want to read" },
+] as const;
+
+export function BookDetailDrawer({ book, onClose }: { book: BookItem | null; onClose: () => void }) {
+  return (
+    <DrawerShell open={!!book} label={book?.title ?? "Book"} width={420} inset={false} onClose={onClose}>
+      {book && <BookDrawerBody key={book.id} book={book} onClose={onClose} />}
+    </DrawerShell>
+  );
+}
+
+function BookDrawerBody({ book, onClose }: { book: BookItem; onClose: () => void }) {
+  const { state, updateBook, startQueuedBook } = usePlanner();
+  const [hoverStar, setHoverStar] = useState(0);
+  const live = state.books.find((b) => b.id === book.id) || book;
+  const tone = bookLook(live.id).tone;
+  const pct = Math.round((live.currentPage / Math.max(1, live.pages)) * 100);
+  const rating = live.rating ?? 0;
+
+  const setStatus = (status: BookItem["status"]) => {
+    const current = state.books.find((b) => b.status === "reading" && b.id !== live.id);
+    if (status !== "want") {
+      // Takes the book off the pile and puts the current one down, so only one is ever being read
+      startQueuedBook(live.id);
+    }
+    if (status === "reading") {
+      if (live.status === "read") updateBook(live.id, { currentPage: 0 });
+    } else {
+      updateBook(live.id, status === "read" ? { status, currentPage: live.pages } : { status });
+      if (current) updateBook(current.id, { status: "reading" });
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Close"
+        onClick={onClose}
+        className="absolute top-4 right-4 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5"
+      >
+        <X className="h-4 w-4" />
+      </button>
+      <motion.div
+        className="mx-auto mt-4 w-[170px] shrink-0"
+        style={{ filter: "drop-shadow(0 24px 30px rgba(14,21,48,0.3))" }}
+        initial={{ y: 24, rotate: -8, opacity: 0 }}
+        animate={{ y: 0, rotate: -3, opacity: 1 }}
+        transition={{ type: "spring", stiffness: 180, damping: 16, delay: 0.08 }}
+      >
+        <BookCover book={live} />
+      </motion.div>
+      <h2 className="dl-display mt-6 text-center text-[32px] leading-[1.05]">{live.title}</h2>
+      <p className="mt-1 text-center text-[14px] text-[var(--dl-ink-2)]">
+        {live.author} · {live.pages} pages
+      </p>
+
+      <div
+        className="mt-5 flex justify-center gap-1"
+        role="radiogroup"
+        aria-label="Your rating"
+        onMouseLeave={() => setHoverStar(0)}
+      >
+        {[1, 2, 3, 4, 5].map((n) => {
+          const on = (hoverStar || rating) >= n;
+          return (
+            <motion.button
+              key={n}
+              type="button"
+              role="radio"
+              aria-checked={rating === n}
+              aria-label={`${n} stars`}
+              whileHover={{ scale: 1.18, rotate: 8 }}
+              whileTap={{ scale: 0.9 }}
+              onMouseEnter={() => setHoverStar(n)}
+              onClick={(e) => {
+                updateBook(live.id, { rating: n });
+                triggerBurst(e, n === 5 ? "Loved it!" : "Rated!", 680 + n * 45);
+              }}
+              className="cursor-pointer"
+            >
+              <Star
+                className="h-7 w-7 transition-colors"
+                strokeWidth={1.8}
+                style={{ color: on ? "#ffc53d" : "var(--dl-line-2)", fill: on ? "#ffc53d" : "none" }}
+              />
+            </motion.button>
+          );
+        })}
+      </div>
+
+      <div
+        className="mt-5 grid grid-cols-3 gap-1 rounded-full border p-1"
+        style={{ borderColor: "var(--dl-line)", background: "var(--dl-surface-2)" }}
+      >
+        {BOOK_STATUSES.map((s) => {
+          const on = live.status === s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={on}
+              onClick={(e) => {
+                if (on) return;
+                setStatus(s.id);
+                if (s.id === "read") triggerBurst(e, "Finished!", 820);
+              }}
+              className="relative h-9 cursor-pointer rounded-full text-[12.5px] font-semibold transition-colors"
+              style={{ color: on ? "#fff" : "var(--dl-ink-2)" }}
+            >
+              {on && (
+                <motion.span
+                  layoutId="dl-book-status"
+                  className="absolute inset-0 rounded-full"
+                  style={{ background: toneGradient(tone) }}
+                  transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                />
+              )}
+              <span className="relative">{s.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {live.status !== "want" && (
+        <div className="mt-5">
+          <p className="flex items-center justify-between text-[13px] text-[var(--dl-ink-2)]">
+            <span>{live.status === "read" ? "Finished" : `Page ${live.currentPage} of ${live.pages}`}</span>
+            <span className="font-semibold text-[var(--dl-ink)] tabular-nums">{pct}%</span>
+          </p>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--dl-surface-2)]">
+            <motion.div
+              className="h-full rounded-full"
+              style={{ background: toneGradient(tone, 90) }}
+              initial={{ width: 0 }}
+              animate={{ width: `${pct}%` }}
+              transition={{ duration: 0.8, ease: EASE_OUT }}
+            />
+          </div>
+        </div>
+      )}
+
+      <label className="mt-5 block">
+        <span className="dl-eyebrow">Your notes</span>
+        <textarea
+          className="dl-input mt-2 min-h-[120px]"
+          placeholder="A line you loved, a thought for later…"
+          value={live.notes || ""}
+          onChange={(e) => updateBook(live.id, { notes: e.target.value })}
+        />
+      </label>
+    </>
+  );
+}

@@ -1,0 +1,865 @@
+"use client";
+
+import React, { useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { BellRing, Check, PieChart, PiggyBank, Plus, Receipt, Repeat, TrendingDown } from "lucide-react";
+import { MONTHLY_SPEND, SPEND_CATEGORIES } from "@/lib/seed";
+import { usePlanner } from "@/lib/store";
+import type { ExpenseItem, SavingsJar, ToneKey } from "@/lib/types";
+import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import {
+  CARD,
+  CardHead,
+  CountUp,
+  PageHead,
+  StatTile,
+  TONE_STOPS,
+  toneGradient,
+  ViewRoot,
+} from "@/components/shared/Drawers";
+
+type Category = ExpenseItem["category"];
+
+const CATEGORY: Record<Category, { hex: string; tone: ToneKey }> = {
+  Food: { hex: "#e5486a", tone: "coral" },
+  Transport: { hex: "#1d8fe1", tone: "sky" },
+  Fun: { hex: "#7c5cff", tone: "violet" },
+  Home: { hex: "#f5a700", tone: "sun" },
+  Health: { hex: "#0e9f6e", tone: "green" },
+  Shopping: { hex: "#e0559b", tone: "pink" },
+};
+const CATEGORIES = Object.keys(CATEGORY) as Category[];
+
+/** Colour of each bill, and whether it is a subscription (shown with a repeat icon). */
+const BILL_LOOK: Record<string, { tone: ToneKey; sub?: boolean }> = {
+  bl1: { tone: "sun" },
+  bl2: { tone: "ink" },
+  bl3: { tone: "coral", sub: true },
+  bl4: { tone: "violet", sub: true },
+  bl5: { tone: "blue" },
+  bl6: { tone: "sky" },
+  bl7: { tone: "green", sub: true },
+};
+const billLook = (id: string) => BILL_LOOK[id] ?? { tone: "blue" as ToneKey };
+
+const MONTH_BUDGET = 2400;
+const MONTH_SPENT = 1683;
+const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
+
+/* 30-day strip: 26 Dec 2026 to 24 Jan 2027 */
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+const STRIP = Array.from({ length: 30 }).map((_, i) => {
+  const d = new Date(2026, 11, 26 + i);
+  return { day: d.getDate(), weekday: d.getDay(), first: d.getDate() === 1 };
+});
+const daysUntil = (dueDay: number) => STRIP.findIndex((d) => d.day === dueDay);
+
+/* Donut geometry */
+const SLICE_GAP = 1.29;
+const SPEND_TOTAL = SPEND_CATEGORIES.reduce((s, c) => s + c.amount, 0);
+const donutPoint = (deg: number) => {
+  const rad = ((deg - 90) * Math.PI) / 180;
+  return `${(100 + 78 * Math.cos(rad)).toFixed(2)} ${(100 + 78 * Math.sin(rad)).toFixed(2)}`;
+};
+const SLICES = SPEND_CATEGORIES.map((c, i) => {
+  const before = SPEND_CATEGORIES.slice(0, i).reduce((s, x) => s + x.amount, 0);
+  const from = (before / SPEND_TOTAL) * 360 + SLICE_GAP;
+  const to = ((before + c.amount) / SPEND_TOTAL) * 360 - SLICE_GAP;
+  return {
+    name: c.name,
+    amount: c.amount,
+    color: CATEGORY[c.name].hex,
+    d: `M${donutPoint(from)} A78 78 0 ${to - from > 180 ? 1 : 0} 1 ${donutPoint(to)}`,
+  };
+});
+
+/* Six-month trend geometry */
+const TREND = MONTHLY_SPEND.map((m, i) => ({
+  ...m,
+  x: 44 + i * 115.6,
+  y: Math.round((166 - m.amount * 0.0512182) * 100) / 100,
+}));
+const BUDGET_Y = 43.08;
+const TREND_LINE = TREND.reduce((path, p, i) => {
+  if (i === 0) return `M${p.x} ${p.y}`;
+  const p0 = TREND[Math.max(0, i - 2)];
+  const p1 = TREND[i - 1];
+  const p3 = TREND[Math.min(TREND.length - 1, i + 1)];
+  const n = (v: number) => v.toFixed(2);
+  return `${path} C${n(p1.x + (p.x - p0.x) / 6)} ${n(p1.y + (p.y - p0.y) / 6)}, ${n(p.x - (p3.x - p1.x) / 6)} ${n(p.y - (p3.y - p1.y) / 6)}, ${p.x} ${p.y}`;
+}, "");
+const TREND_AVG = Math.round(MONTHLY_SPEND.reduce((s, m) => s + m.amount, 0) / MONTHLY_SPEND.length);
+
+/** Reads "4.5", "$1,250.00" or "1,50" (decimal comma). Anything else is 0, which keeps Log disabled. */
+function parseAmount(text: string) {
+  let t = text.trim().replace(/^\$\s*/, "");
+  if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(t)) t = t.replace(/,/g, "");
+  else if (/^\d*,\d{1,2}$/.test(t)) t = t.replace(",", ".");
+  return /^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t) ? parseFloat(t) : 0;
+}
+
+export function MoneyView() {
+  const { state, addExpense, payBill, depositJar, setActiveView } = usePlanner();
+  const [amount, setAmount] = useState("");
+  const [label, setLabel] = useState("");
+  const [cat, setCat] = useState<Category>("Food");
+  const [slice, setSlice] = useState<string | null>(null);
+  const [month, setMonth] = useState<number | null>(null);
+  /** Bill whose row is under the pointer; its badge on the strip grows. */
+  const [billHover, setBillHover] = useState<string | null>(null);
+
+  const spent = state.expenses.reduce((s, e) => s + e.amount, 0);
+  const left = Math.max(0, state.dailyBudget - spent);
+  const usedPct = Math.round((spent / state.dailyBudget) * 100);
+  const pillTone = usedPct >= 100 ? "coral" : usedPct >= 80 ? "amber" : "mint";
+
+  const saved = state.savingsJars.reduce((s, j) => s + j.saved, 0);
+  const target = state.savingsJars.reduce((s, j) => s + j.target, 0);
+
+  const unpaid = state.bills.filter((b) => !b.paid);
+  const nextBill = [...unpaid].sort((a, b) => daysUntil(a.dueDay) - daysUntil(b.dueDay))[0];
+  const dueSoon = unpaid.filter((b) => daysUntil(b.dueDay) <= 3).length;
+  const billsTotal = state.bills.reduce((s, b) => s + b.amount, 0);
+  const subsTotal = state.bills.filter((b) => billLook(b.id).sub).reduce((s, b) => s + b.amount, 0);
+  // Paid bills sink to the end of the list
+  const billRows = [...unpaid, ...state.bills.filter((b) => b.paid)];
+
+  const amountValue = parseAmount(amount);
+  const canLog = amountValue > 0 && label.trim().length > 0;
+  const activeSlice = SLICES.find((s) => s.name === slice);
+
+  const logExpense = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!canLog) return;
+    addExpense(label, amountValue, cat);
+    triggerBurst(e.currentTarget.querySelector<HTMLElement>("button[type=submit]"), "Logged", 680);
+    setAmount("");
+    setLabel("");
+  };
+
+  return (
+    <ViewRoot>
+      <PageHead
+        eyebrow="Money"
+        title="Every coin, calmly counted."
+        intro="This month at a glance, today's spend inside its budget, bills before they surprise you, then a jar for each dream."
+      >
+        <div className="dl-card flex items-center gap-3 py-2.5 pr-4 pl-2.5">
+          <span className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]">
+            <PiggyBank className="dl-hop-icon h-4 w-4" />
+          </span>
+          <span className="text-[13px] leading-tight">
+            <b className="text-[15px]">
+              <CountUp value={(saved / Math.max(1, target)) * 100} />%
+            </b>{" "}
+            of all goals saved
+            <span className="block text-[11.5px] text-[var(--dl-ink-3)]">
+              {nextBill ? `Next bill: ${nextBill.name}, in ${daysUntil(nextBill.dueDay)}d` : "Every bill is paid"}
+            </span>
+          </span>
+        </div>
+      </PageHead>
+
+      {/* Donut + today's spend */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
+        <div className={CARD}>
+          <CardHead
+            icon={PieChart}
+            tone="violet"
+            title="Where December went"
+            sub={`${usd(MONTH_SPENT)} of ${usd(MONTH_BUDGET)} budget · hover a slice`}
+          />
+          <div
+            className="flex flex-1 flex-col items-center justify-center gap-5 sm:flex-row lg:flex-col xl:flex-row"
+            onMouseLeave={() => setSlice(null)}
+          >
+            <div className="relative w-[220px] shrink-0">
+              <svg viewBox="0 0 200 200" className="block w-full overflow-visible" role="img" aria-label="December spending by category">
+                <circle cx="100" cy="100" r="78" fill="none" stroke="var(--dl-surface-2)" strokeWidth="26" />
+                {SLICES.map((s, i) => (
+                  <motion.path
+                    key={s.name}
+                    d={s.d}
+                    fill="none"
+                    stroke={s.color}
+                    strokeLinecap="round"
+                    className="cursor-pointer"
+                    initial={{ pathLength: 0, opacity: 0, strokeWidth: 26 }}
+                    animate={{
+                      pathLength: 1,
+                      opacity: slice && slice !== s.name ? 0.35 : 1,
+                      strokeWidth: slice === s.name ? 32 : 26,
+                    }}
+                    transition={{
+                      pathLength: { duration: 0.6, delay: 0.1 + i * 0.09, ease: "easeOut" },
+                      opacity: { duration: 0.2 },
+                      strokeWidth: { type: "spring", stiffness: 320, damping: 20 },
+                    }}
+                    onMouseEnter={() => setSlice(s.name)}
+                  />
+                ))}
+              </svg>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                <motion.div
+                  key={activeSlice?.name ?? "month"}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.18 }}
+                >
+                  <p className="text-[11.5px] font-semibold" style={{ color: activeSlice?.color ?? "var(--dl-ink-3)" }}>
+                    {activeSlice?.name ?? "This month"}
+                  </p>
+                  <p className="dl-display text-[30px] leading-none">{usd(activeSlice?.amount ?? MONTH_SPENT)}</p>
+                  <p className="mt-0.5 text-[11px] text-[var(--dl-ink-3)]">
+                    {activeSlice
+                      ? `${Math.round((activeSlice.amount / SPEND_TOTAL) * 100)}% of spend`
+                      : `${usd(MONTH_BUDGET)} budget`}
+                  </p>
+                </motion.div>
+              </div>
+            </div>
+            <div className="grid w-full grid-cols-2 gap-1.5 sm:grid-cols-1 lg:grid-cols-2 xl:grid-cols-1">
+              {SLICES.map((s) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  onMouseEnter={() => setSlice(s.name)}
+                  onFocus={() => setSlice(s.name)}
+                  onBlur={() => setSlice(null)}
+                  className="flex min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors"
+                  style={{ background: slice === s.name ? `var(--dl-soft-${CATEGORY[s.name].tone})` : "none" }}
+                >
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{s.name}</span>
+                  <span className="text-[12.5px] text-[var(--dl-ink-2)] tabular-nums">{usd(s.amount)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-auto grid grid-cols-3 gap-2 pt-5">
+            <StatTile tone="sun" label="Biggest" value={`${Math.round((SLICES[0].amount / SPEND_TOTAL) * 100)}%`} sub={SLICES[0].name} />
+            <StatTile tone="green" label="Left" value={usd(MONTH_BUDGET - MONTH_SPENT)} sub="this month" />
+            <StatTile tone="blue" label="Per day" value={usd(Math.round(MONTH_SPENT / 26))} sub="on average" />
+          </div>
+        </div>
+
+        <div className={CARD}>
+          <CardHead
+            icon={Receipt}
+            tone="coral"
+            title="Today's spend"
+            sub={`${usd(Math.round(spent * 100) / 100)} spent of ${usd(state.dailyBudget)} a day`}
+          />
+          <div className="rounded-2xl p-4 transition-colors duration-500" style={{ background: `var(--dl-${pillTone}-soft)` }}>
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-[12px] font-semibold" style={{ color: `var(--dl-${pillTone})` }}>
+                  Left to spend today
+                </p>
+                <p className="dl-display mt-1 text-[44px] leading-none text-[var(--dl-ink)] tabular-nums">
+                  $<CountUp value={left} format={(n) => (Number.isInteger(left) ? String(Math.round(n)) : n.toFixed(2))} />
+                </p>
+              </div>
+              <p className="pb-1 text-right text-[12px] text-[var(--dl-ink-2)]">
+                {usedPct}%<span className="block text-[var(--dl-ink-3)]">used</span>
+              </p>
+            </div>
+            <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white">
+              {[...state.expenses].sort((a, b) => b.time.localeCompare(a.time)).map((x) => (
+                <motion.span
+                  key={x.id}
+                  className="h-full shrink-0 border-r-2 border-[var(--dl-surface)]"
+                  title={`${x.label} · $${x.amount.toFixed(2)}`}
+                  style={{ background: CATEGORY[x.category].hex }}
+                  initial={{ width: 0 }}
+                  animate={{ width: `${(x.amount / Math.max(state.dailyBudget, spent)) * 100}%` }}
+                  transition={{ type: "spring", stiffness: 160, damping: 22 }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <form className="mt-4" onSubmit={logExpense}>
+            <div className="flex gap-2">
+              <input
+                className="dl-input !w-[96px] shrink-0"
+                inputMode="decimal"
+                placeholder="$0.00"
+                aria-label="Amount"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+              <input
+                className="dl-input min-w-0 flex-1"
+                placeholder="What was it?"
+                aria-label="What was it"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+              <button type="submit" className="dl-btn dl-btn-primary h-10 shrink-0" disabled={!canLog}>
+                Log
+              </button>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Category">
+              {CATEGORIES.map((c) => {
+                const on = cat === c;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => setCat(c)}
+                    className="dl-chip h-7 cursor-pointer px-2.5 text-[12px]"
+                    style={{
+                      background: on ? CATEGORY[c].hex : "var(--dl-surface-2)",
+                      color: on ? "#fff" : "var(--dl-ink-2)",
+                      border: `1px solid ${on ? CATEGORY[c].hex : "var(--dl-line)"}`,
+                    }}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: on ? "#fff" : CATEGORY[c].hex }} />
+                    {c}
+                  </button>
+                );
+              })}
+            </div>
+          </form>
+
+          <div className="mt-5 mb-2 flex items-center justify-between">
+            <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--dl-ink-3)] uppercase">Receipts</p>
+            <span className="text-[11.5px] text-[var(--dl-ink-3)]">{state.expenses.length} today</span>
+          </div>
+          <div className="divide-y divide-[var(--dl-line)]">
+            <AnimatePresence initial={false}>
+              {state.expenses.map((x) => (
+                <motion.div
+                  layout="position"
+                  key={x.id}
+                  initial={{ opacity: 0, x: -14 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="flex min-h-[52px] items-center gap-3 py-2"
+                >
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[11px] font-bold"
+                    style={{ background: `var(--dl-soft-${CATEGORY[x.category].tone})`, color: CATEGORY[x.category].hex }}
+                  >
+                    {x.category[0]}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13.5px] font-medium">{x.label}</p>
+                    <p className="text-[11.5px] text-[var(--dl-ink-3)]">
+                      {x.time} · {x.category}
+                    </p>
+                  </div>
+                  <span className="text-[13.5px] font-semibold tabular-nums">-${x.amount.toFixed(2)}</span>
+                  {/* Room for the delete button, which waits on a store action */}
+                  <span className="h-7 w-7 shrink-0" aria-hidden="true" />
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+        </div>
+      </div>
+
+      {/* Bills */}
+      <div className={CARD}>
+        <CardHead
+          icon={BellRing}
+          tone="sun"
+          title="Bills & subscriptions"
+          sub={`${usd(billsTotal)} a month · subscriptions ${usd(subsTotal)}`}
+          right={
+            dueSoon > 0 && (
+              <span className="dl-chip dl-chip-coral h-7 px-3 text-[12px]">
+                <span className="dl-live" />
+                {dueSoon} due in 3 days
+              </span>
+            )
+          }
+        />
+        <div className="dl-fade-x -mx-5 overflow-x-auto px-5 pb-2 sm:-mx-6 sm:px-6">
+          <div className="flex min-w-max gap-1.5">
+            {STRIP.map((d, i) => {
+              const today = i === 0;
+              const due = state.bills.filter((b) => b.dueDay === d.day);
+              const weekend = d.weekday === 0 || d.weekday === 6;
+              return (
+                <div key={i} className="flex w-[46px] flex-col items-center">
+                  <div className="flex h-[38px] flex-col-reverse items-center gap-1 pb-1.5">
+                    {due.map((b, k) => (
+                      <motion.span
+                        key={b.id}
+                        title={`${b.name} · ${usd(b.amount)}`}
+                        initial={{ y: -14, opacity: 0 }}
+                        animate={{ y: 0, opacity: b.paid ? 0.5 : 1, scale: billHover === b.id ? 1.25 : 1 }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 300,
+                          damping: 16,
+                          delay: 0.1 + (i + k) * 0.02,
+                          scale: { type: "spring", stiffness: 420, damping: 15 },
+                        }}
+                        className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-sm"
+                        style={{ background: toneGradient(billLook(b.id).tone) }}
+                      >
+                        {b.paid ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : b.initial}
+                      </motion.span>
+                    ))}
+                  </div>
+                  <div
+                    className="flex w-full flex-col items-center rounded-2xl py-1.5"
+                    style={{
+                      background: today
+                        ? "var(--dl-primary)"
+                        : due.length
+                          ? "var(--dl-amber-soft)"
+                          : weekend
+                            ? "var(--dl-surface-2)"
+                            : undefined,
+                      color: today ? "#fff" : "var(--dl-ink)",
+                      border: today ? "none" : "1px solid var(--dl-line)",
+                    }}
+                  >
+                    <span className="text-[10px] font-semibold" style={{ color: today ? "#ffffffcc" : "var(--dl-ink-3)" }}>
+                      {WEEKDAYS[d.weekday]}
+                    </span>
+                    <span className="text-[14px] font-semibold tabular-nums">{d.day}</span>
+                  </div>
+                  {d.first && (
+                    <span className="mt-1 text-[9.5px] font-bold tracking-wider text-[var(--dl-ink-3)] uppercase">Jan</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-x-6 border-t border-[var(--dl-line)] sm:grid-cols-2 lg:grid-cols-3">
+          {billRows.map((b) => {
+            const look = billLook(b.id);
+            return (
+              <motion.div
+                layout="position"
+                key={b.id}
+                transition={{ type: "spring", stiffness: 320, damping: 32 }}
+                onMouseEnter={() => setBillHover(b.id)}
+                onMouseLeave={() => setBillHover(null)}
+                className="relative flex min-h-[60px] items-center gap-3 border-b border-[var(--dl-line)] py-2.5"
+              >
+                <span
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                  style={{
+                    background: `var(--dl-soft-${look.tone})`,
+                    color: look.tone === "ink" ? "var(--dl-slate)" : `var(--dl-tone-${look.tone})`,
+                  }}
+                >
+                  {look.sub ? <Repeat className="h-4 w-4" /> : <span className="text-[13px] font-bold">{b.initial}</span>}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={`truncate text-[13.5px] font-semibold ${b.paid ? "text-[var(--dl-ink-3)] line-through" : ""}`}
+                  >
+                    {b.name}
+                  </p>
+                  <p
+                    className="truncate text-[12px]"
+                    style={{ color: !b.paid && daysUntil(b.dueDay) <= 3 ? "var(--dl-coral)" : "var(--dl-ink-3)" }}
+                  >
+                    {b.paid ? "Paid for this cycle" : b.dueLabel} · {usd(b.amount)}
+                  </p>
+                </div>
+                <AnimatePresence initial={false}>
+                  {b.paid && (
+                    <motion.span
+                      aria-hidden="true"
+                      initial={{ scale: 2.2, opacity: 0, rotate: -24 }}
+                      animate={{ scale: 1, opacity: 0.9, rotate: -16 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                      transition={{ type: "spring", stiffness: 420, damping: 18 }}
+                      className="pointer-events-none absolute top-1 right-[70px] rounded-md border-2 bg-white/70 px-2 py-0.5 text-[11px] font-extrabold tracking-[0.2em]"
+                      style={{ borderColor: "var(--dl-mint)", color: "var(--dl-mint)" }}
+                    >
+                      PAID
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+                <button
+                  type="button"
+                  aria-pressed={b.paid}
+                  aria-label={b.paid ? `${b.name} paid. Mark as not paid` : `Mark ${b.name} as paid`}
+                  onClick={(e) => {
+                    payBill(b.id);
+                    if (!b.paid) triggerBurst(e, "Paid!", 780);
+                  }}
+                  className="dl-btn dl-btn-sm shrink-0"
+                  style={
+                    b.paid
+                      ? { background: "var(--dl-mint-soft)", border: "1px solid transparent", color: "var(--dl-mint)" }
+                      : { background: "var(--dl-surface)", border: "1px solid var(--dl-line)", color: "var(--dl-ink)" }
+                  }
+                >
+                  {b.paid ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                      Paid
+                    </>
+                  ) : (
+                    "Mark as paid"
+                  )}
+                </button>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Savings jars */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 sm:grid-cols-3">
+        {state.savingsJars.map((jar) => (
+          <Jar
+            key={jar.id}
+            jar={jar}
+            onDeposit={(n) => depositJar(jar.id, n)}
+            onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
+          />
+        ))}
+      </div>
+
+      {/* Six months of spending */}
+      <div className={CARD}>
+        <CardHead
+          icon={TrendingDown}
+          tone="sky"
+          title="Six months of spending"
+          sub={
+            <>
+              Averaging {usd(TREND_AVG)} a month · Dec is <b className="text-[var(--dl-mint)]">30% under</b> budget
+            </>
+          }
+          right={
+            <div className="hidden items-center gap-3 text-[12px] text-[var(--dl-ink-2)] sm:flex">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-4 rounded-full" style={{ background: "var(--dl-ai)" }} />
+                Spent
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--dl-coral)" }} />
+                Budget
+              </span>
+            </div>
+          }
+        />
+        <div className="-mx-5 overflow-x-auto px-5 sm:mx-0 sm:px-0">
+          <div className="relative min-w-[560px]" onMouseLeave={() => setMonth(null)}>
+            <svg viewBox="0 0 640 200" className="block w-full" role="img" aria-label={`Spending from July to December, ${usd(TREND_AVG)} a month on average`}>
+              <defs>
+                <linearGradient id="dl-trend-area" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#7c5cff" stopOpacity="0.32" />
+                  <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
+                </linearGradient>
+                <linearGradient id="dl-trend-line" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#3451e8" />
+                  <stop offset="60%" stopColor="#7c5cff" />
+                  <stop offset="100%" stopColor="#c55cf5" />
+                </linearGradient>
+              </defs>
+              {["$0", "$500", "$1.0k", "$1.5k", "$2.0k", "$2.5k"].map((t, i) => {
+                const y = 166 - i * 25.61;
+                return (
+                  <g key={t}>
+                    <line x1="44" x2="622" y1={y} y2={y} stroke="var(--dl-track)" />
+                    <text x="36" y={y + 4} textAnchor="end" fontSize="10.5" fill="var(--dl-ink-3)">
+                      {t}
+                    </text>
+                  </g>
+                );
+              })}
+              <motion.path
+                d={`${TREND_LINE} L622 166 L44 166 Z`}
+                fill="url(#dl-trend-area)"
+                initial={{ opacity: 0 }}
+                whileInView={{ opacity: 1 }}
+                viewport={{ once: true }}
+                transition={{ delay: 0.6, duration: 0.6 }}
+              />
+              <motion.path
+                d={TREND_LINE}
+                fill="none"
+                stroke="url(#dl-trend-line)"
+                strokeWidth="3.5"
+                strokeLinecap="round"
+                initial={{ pathLength: 0 }}
+                whileInView={{ pathLength: 1 }}
+                viewport={{ once: true }}
+                transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
+              />
+              <line x1="44" x2="622" y1={BUDGET_Y} y2={BUDGET_Y} stroke="#e5486a" strokeWidth="1.5" strokeDasharray="6 6" />
+              <text x="622" y={BUDGET_Y - 6} textAnchor="end" fontSize="10.5" fontWeight="600" fill="#e5486a">
+                Budget {usd(MONTH_BUDGET)}
+              </text>
+              {month !== null && (
+                <line
+                  x1={TREND[month].x}
+                  x2={TREND[month].x}
+                  y1="18"
+                  y2="166"
+                  stroke="#3451e8"
+                  strokeWidth="1.5"
+                  strokeDasharray="3 4"
+                />
+              )}
+              {TREND.map((m, i) => (
+                <g key={m.month}>
+                  <circle
+                    cx={m.x}
+                    cy={m.y}
+                    r={month === i ? 8 : 5}
+                    fill="var(--dl-surface)"
+                    stroke={m.amount > MONTH_BUDGET ? "#e5486a" : "#7c5cff"}
+                    strokeWidth="3"
+                    style={{ transition: "r 0.2s cubic-bezier(0.34,1.56,0.64,1)" }}
+                  />
+                  <text
+                    x={m.x}
+                    y="190"
+                    textAnchor="middle"
+                    fontSize="11.5"
+                    fontWeight={month === i ? 700 : 500}
+                    fill={month === i ? "var(--dl-ink)" : "var(--dl-ink-3)"}
+                  >
+                    {m.month}
+                  </text>
+                  <rect
+                    x={m.x - 57.8}
+                    y="0"
+                    width="115.6"
+                    height="200"
+                    fill="transparent"
+                    className="cursor-crosshair"
+                    onMouseEnter={() => setMonth(i)}
+                  />
+                </g>
+              ))}
+            </svg>
+            {month !== null && (
+              <div
+                className="pointer-events-none absolute z-10 rounded-xl px-3 py-2 text-white shadow-lg"
+                style={{
+                  left: `clamp(44px, ${(TREND[month].x / 640) * 100}%, calc(100% - 44px))`,
+                  // Above the point, or below it when there is no room left on top
+                  top: `calc(${(TREND[month].y / 200) * 100}% ${TREND[month].y > 90 ? "- 14px" : "+ 14px"})`,
+                  translate: TREND[month].y > 90 ? "-50% -100%" : "-50% 0",
+                  background: "var(--dl-solid)",
+                }}
+              >
+                <p className="text-[11px] text-white/70">{TREND[month].month}</p>
+                <p className="text-[15px] font-semibold tabular-nums">{usd(TREND[month].amount)}</p>
+                <p
+                  className="text-[11px] whitespace-nowrap"
+                  style={{ color: TREND[month].amount > MONTH_BUDGET ? "#ff8fa6" : "#7fe3bd" }}
+                >
+                  {usd(Math.abs(MONTH_BUDGET - TREND[month].amount))}{" "}
+                  {TREND[month].amount > MONTH_BUDGET ? "over" : "under"}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </ViewRoot>
+  );
+}
+
+const JAR_D =
+  "M40 54 Q30 64 30 94 L30 205 Q30 228 55 228 L125 228 Q150 228 150 205 L150 94 Q150 64 140 54 Z";
+const JAR_FOAM: Partial<Record<ToneKey, string>> = { sky: "#bfe6ff", violet: "#ddd2ff", green: "#c3f2dc" };
+
+function Jar({
+  jar,
+  onDeposit,
+  onOpenPlans,
+}: {
+  jar: SavingsJar;
+  onDeposit: (amount: number) => void;
+  onOpenPlans?: () => void;
+}) {
+  const [drops, setDrops] = useState(0);
+  const pct = Math.min(100, (jar.saved / jar.target) * 100);
+  const full = jar.saved >= jar.target;
+  const [light, dark] = TONE_STOPS[jar.tone];
+  const coins = Math.floor(pct / 8);
+
+  const deposit = (e: React.MouseEvent | React.KeyboardEvent, amount: number) => {
+    if (full) return;
+    onDeposit(amount);
+    setDrops((n) => n + 1);
+    triggerBurst(
+      e.currentTarget as HTMLElement,
+      jar.saved + amount >= jar.target ? "Jar full!" : `+$${amount}`,
+      720
+    );
+  };
+
+  return (
+    <div className="dl-card relative flex h-full min-w-0 flex-col overflow-hidden p-5 sm:p-6">
+      <CardHead
+        className="mb-3"
+        icon={PiggyBank}
+        tone={jar.tone}
+        title={jar.name}
+        sub={
+          <>
+            {/* The seed text ends in a cut-off "G..." where the live demo has a link */}
+            {jar.subtitle.replace(/ · G\.\.\.$/, "")}
+            {onOpenPlans && (
+              // A link rather than a button, so the line can cut off mid-text when the card is narrow
+              <a
+                href="#plans"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenPlans();
+                }}
+                className="ml-1.5 font-semibold text-[var(--dl-primary)] hover:underline"
+              >
+                · Goal in Plans ↗
+              </a>
+            )}
+          </>
+        }
+        right={
+          <span className="text-[13px] font-semibold tabular-nums" style={{ color: `var(--dl-tone-${jar.tone})` }}>
+            <CountUp value={pct} />%
+          </span>
+        }
+      />
+      <div
+        className="relative -mx-1 rounded-2xl"
+        style={{ background: `linear-gradient(180deg, transparent 0%, var(--dl-soft-${jar.tone}) 100%)` }}
+      >
+        <motion.div
+          role="button"
+          tabIndex={0}
+          title="Tap to add $10"
+          aria-label={`Add $10 to ${jar.name}`}
+          whileHover={{ rotate: -2, scale: 1.02 }}
+          whileTap={{ scale: 0.96 }}
+          onClick={(e) => deposit(e, 10)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            deposit(e, 10);
+          }}
+          className="relative mx-auto w-[160px] max-w-full cursor-pointer"
+        >
+          <motion.div
+            key={drops}
+            animate={drops ? { rotate: [0, -4, 3, -1.5, 0] } : undefined}
+            transition={{ duration: 0.6, delay: 0.35 }}
+            style={{ transformOrigin: "50% 100%" }}
+          >
+            <svg viewBox="0 0 180 240" className="block h-[190px] w-full" aria-hidden="true">
+              <defs>
+                <clipPath id={`dl-jar-${jar.id}`}>
+                  <path d={JAR_D} />
+                </clipPath>
+                <linearGradient id={`dl-jar-fill-${jar.id}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={light} />
+                  <stop offset="100%" stopColor={dark} />
+                </linearGradient>
+              </defs>
+              <g clipPath={`url(#dl-jar-${jar.id})`}>
+                <rect width="180" height="240" fill="var(--dl-surface)" opacity="0.6" />
+                <g
+                  style={{
+                    transform: `translateY(${(222 - 1.46 * pct).toFixed(2)}px)`,
+                    transition: "transform 1s cubic-bezier(0.34,1.56,0.64,1)",
+                  }}
+                >
+                  <rect width="180" height="240" fill={`url(#dl-jar-fill-${jar.id})`} />
+                  <path
+                    className="dl-wave"
+                    d="M-90 0 Q-67 -8 -45 0 T0 0 T45 0 T90 0 T135 0 T180 0 T225 0 L225 6 L-90 6 Z"
+                    fill={JAR_FOAM[jar.tone] ?? light}
+                  />
+                </g>
+                {Array.from({ length: coins }).map((_, i) => (
+                  <ellipse
+                    key={i}
+                    cx={50 + ((i * 37) % 82)}
+                    cy={222 - 9 * Math.floor(i / 3)}
+                    rx="13"
+                    ry="4.5"
+                    fill="#ffc53d"
+                    stroke="#d48a00"
+                    strokeWidth="1.2"
+                    opacity="0.9"
+                  />
+                ))}
+              </g>
+              <path d={JAR_D} fill="none" stroke="#c9d3e6" strokeWidth="3" />
+              <path d="M44 92 L44 190" stroke="#ffffff" strokeWidth="6" strokeLinecap="round" opacity="0.75" />
+              <rect x="34" y="34" width="112" height="22" rx="6" fill={dark} opacity="0.85" />
+              <rect x="34" y="34" width="112" height="7" rx="3" fill="#ffffff" opacity="0.35" />
+              <g transform="rotate(-4 90 150)">
+                <rect x="58" y="128" width="64" height="34" rx="5" fill="#ffffff" opacity="0.92" />
+                <text x="90" y="143" textAnchor="middle" fontSize="11" fontWeight="700" fill="#0e1530">
+                  {usd(jar.saved)}
+                </text>
+                <text x="90" y="155" textAnchor="middle" fontSize="8.5" fill="#8a91ab">
+                  of {usd(jar.target)}
+                </text>
+              </g>
+            </svg>
+          </motion.div>
+          {drops > 0 && (
+            <motion.span
+              key={`coin-${drops}`}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 left-1/2 -ml-2.5 h-5 w-5 rounded-full border-2 border-[#d48a00] bg-[#ffc53d]"
+              initial={{ y: -46, rotate: 0, opacity: 0 }}
+              animate={{ y: 110, rotate: 200, opacity: [0, 1, 1, 0] }}
+              transition={{ duration: 0.8, ease: [0.55, 0, 0.75, 0.4] }}
+            />
+          )}
+        </motion.div>
+      </div>
+      <div className="mt-3">
+        <div className="h-1.5 overflow-hidden rounded-full bg-[var(--dl-track)]">
+          <div
+            className="h-full rounded-full transition-[width] duration-700"
+            style={{ background: `var(--dl-tone-${jar.tone})`, width: `${pct}%` }}
+          />
+        </div>
+        <p className="mt-2 flex justify-between gap-2 text-[12px] text-[var(--dl-ink-3)]">
+          <span>
+            <b className="font-semibold text-[var(--dl-ink)]">{usd(jar.saved)}</b> of {usd(jar.target)}
+          </span>
+          <span>{usd(jar.monthly)} / month</span>
+        </p>
+      </div>
+      <div className="mt-auto flex gap-2 pt-4">
+        {[25, 100].map((n) => (
+          <button
+            key={n}
+            type="button"
+            disabled={full}
+            onClick={(e) => deposit(e, n)}
+            className="dl-btn dl-btn-ghost h-9 min-w-0 flex-1 px-0"
+          >
+            +${n}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={full}
+          title="Add this month's saving"
+          onClick={(e) => deposit(e, jar.monthly)}
+          className="dl-btn h-9 min-w-0 flex-[1.4] px-0"
+          style={{ background: `var(--dl-tone-${jar.tone})`, color: "var(--dl-on-tone)" }}
+        >
+          <Plus className="dl-hop-icon h-4 w-4" />${jar.monthly}
+        </button>
+      </div>
+    </div>
+  );
+}
