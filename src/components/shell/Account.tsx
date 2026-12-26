@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Download, LogOut, Moon, NotebookPen, Search, Sun, Upload, UserRound, X } from "lucide-react";
-import { AuthError, CloudUser, greetingName, prepareSignIn } from "@/lib/cloud/auth";
+import { AuthError, CloudUser, MAX_NAME, accountName, prepareSignIn } from "@/lib/cloud/auth";
 import { cloudConfigured } from "@/lib/cloud/client";
 import { formatTimeOfDay, formatDayMonth, toKey } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
@@ -50,7 +50,7 @@ function Avatar({ user, size }: { user: CloudUser; size: number }) {
           className="h-full w-full object-cover"
         />
       ) : (
-        greetingName(user).charAt(0).toUpperCase()
+        accountName(user).charAt(0).toUpperCase()
       )}
     </span>
   );
@@ -76,7 +76,7 @@ export function AccountGlyph({ size = 30 }: { size?: number }) {
 
 export function useAccountLabel() {
   const { account, syncStatus } = usePlanner();
-  return account ? `Account: ${account.name}. ${STATUS[syncStatus].text}` : "Account and sign in";
+  return account ? `Account: ${accountName(account)}. ${STATUS[syncStatus].text}` : "Account and sign in";
 }
 
 function Backdrop({ onClick }: { onClick?: () => void }) {
@@ -88,6 +88,56 @@ function Backdrop({ onClick }: { onClick?: () => void }) {
       onClick={onClick}
       className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
     />
+  );
+}
+
+/** Asks for the name when Google has none, and changes it later. */
+function NameForm({ user, onDone, canCancel }: { user: CloudUser; onDone: () => void; canCancel: boolean }) {
+  const { saveName } = usePlanner();
+  const [name, setName] = useState(user.name);
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || state === "busy") return;
+    setState("busy");
+    try {
+      await saveName(name);
+      onDone();
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <form onSubmit={save} className="mt-4">
+      <label htmlFor="account-name" className="text-[13px] font-semibold text-[var(--dl-ink)]">
+        What should we call you?
+      </label>
+      <div className="mt-1.5 flex gap-2">
+        <input
+          id="account-name"
+          data-autofocus
+          autoComplete="name"
+          maxLength={MAX_NAME}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Your name"
+          className="min-w-0 flex-1 rounded-xl border border-[var(--dl-line-2)] bg-[var(--dl-surface)] px-3 py-2 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
+        />
+        <button type="submit" disabled={!name.trim() || state === "busy"} className={PRIMARY}>
+          {state === "busy" ? "Saving…" : "Save"}
+        </button>
+        {canCancel && (
+          <button type="button" onClick={onDone} className={GHOST}>
+            Cancel
+          </button>
+        )}
+      </div>
+      {state === "failed" && (
+        <p role="alert" className="mt-1.5 text-[12.5px] font-semibold text-[var(--dl-coral)]">
+          Your name could not be saved. Check the connection and try again.
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -115,12 +165,14 @@ function Panel({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [renaming, setRenaming] = useState(false);
+  const askName = account !== null && (renaming || !account.name);
   const back = () => setView({ name: "main" });
   // The first sign-in question takes over the keyboard while it is up
   const ref = useDialog<HTMLDivElement>(
     !firstSignIn,
     view.name === "main" ? onClose : back,
-    `${view.name}-${account ? "in" : "out"}`
+    `${view.name}-${account ? "in" : "out"}-${askName}`
   );
   const configured = cloudConfigured();
   const [fileCount, setFileCount] = useState(0);
@@ -261,9 +313,18 @@ function Panel({ onClose }: { onClose: () => void }) {
                 {account && <Avatar user={account} size={44} />}
                 <div className="min-w-0">
                   <h2 id="account-title" className={`${TITLE} break-words`}>
-                    {account ? account.name : "Your account"}
+                    {account?.name || "Your account"}
                   </h2>
                   {account && <p className="truncate text-[12px] text-[var(--dl-ink-3)]">{account.email}</p>}
+                  {account && !askName && (
+                    <button
+                      type="button"
+                      onClick={() => setRenaming(true)}
+                      className="mt-0.5 cursor-pointer text-[12px] font-semibold text-[var(--dl-primary)] hover:underline"
+                    >
+                      Change name
+                    </button>
+                  )}
                 </div>
               </div>
               <button
@@ -275,6 +336,8 @@ function Panel({ onClose }: { onClose: () => void }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {account && askName && <NameForm key={account.uid} user={account} canCancel={Boolean(account.name)} onDone={() => setRenaming(false)} />}
 
             {account ? (
               <dl className="mt-4 space-y-2 rounded-2xl bg-[var(--dl-surface-2)] p-3.5 text-[12.5px]">

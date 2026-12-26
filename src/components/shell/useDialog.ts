@@ -33,7 +33,8 @@ export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => v
       }
       // Planner shortcuts would open windows behind this dialog
       const command = e.metaKey || e.ctrlKey;
-      if ((command && e.key.toLowerCase() === "k") || (!command && e.key.toLowerCase() === "n")) {
+      const typing = (e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
+      if ((command && e.key.toLowerCase() === "k") || (!command && !typing && e.key.toLowerCase() === "n")) {
         e.preventDefault();
         e.stopPropagation();
       }

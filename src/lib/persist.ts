@@ -408,6 +408,11 @@ const DEMO_MILESTONES: Record<string, string> = {
   "Final $1,200": "Final ₹1,200",
 };
 
+/** The demo family once had the owner of this site in it by name. */
+function ownerIsYou(state: PlannerState) {
+  state.family = state.family.map((m) => (m.id === "maya" && m.name === "Himanshu" ? { ...m, name: "You" } : m));
+}
+
 /** Safe to run any number of times. */
 function toRupees(state: PlannerState) {
   state.goals = state.goals.map((g) => ({
@@ -431,6 +436,7 @@ export function validateState(raw: Record<string, unknown>, fallback: PlannerSta
     if (value !== undefined) state[key] = value;
   }
   toRupees(state as unknown as PlannerState);
+  ownerIsYou(state as unknown as PlannerState);
   return { state: state as unknown as PlannerState, lost: ctx.lost };
 }
 
