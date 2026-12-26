@@ -7,7 +7,7 @@ import { formatTimeHHMMSS, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatDayMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
-import { sceneAt } from "@/lib/scene";
+import { greetingAt, sceneAt } from "@/lib/scene";
 import { formatClock, formatDuration, getDayStatus } from "@/lib/schedule";
 import { SceneMode, ScheduleBlock } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -17,7 +17,6 @@ const SCENE_CONFIG: Record<
   {
     sky: [string, string];
     hills: [string, string, string, string, string];
-    greeting: string;
     sunLayers: [string, string, string];
     sunY: number;
     sunX: number;
@@ -30,7 +29,6 @@ const SCENE_CONFIG: Record<
   dawn: {
     sky: ["#ff8da8", "#ffd4b8"],
     hills: ["#e888a8", "#9e7cc4", "#6e73c6", "#5161b8", "#3d56cc"],
-    greeting: "Good morning,",
     sunLayers: ["#fff4e0", "#ffd59e", "#ffa25c"],
     sunY: 265,
     sunX: 520,
@@ -42,19 +40,17 @@ const SCENE_CONFIG: Record<
   day: {
     sky: ["#6cc0ff", "#dff3ff"],
     hills: ["#ffd86b", "#8fe3a0", "#2fc4a4", "#1d9be0", "#2f53db"],
-    greeting: "Good morning,",
     sunLayers: ["#fff6c8", "#ffe07a", "#ffbf3a"],
     sunY: 142,
     sunX: 545,
     showStars: false,
     weatherLabel: "14° clear",
-    activeBlockId: "b2",
-    dialHour: 9.9,
+    activeBlockId: "b4",
+    dialHour: 13.25,
   },
   dusk: {
     sky: ["#3d44a8", "#e87886"],
     hills: ["#f3935c", "#a8529e", "#63429c", "#3e3788", "#2d399c"],
-    greeting: "Good evening,",
     sunLayers: ["#ffe7c2", "#ffb86e", "#f7764f"],
     sunY: 265,
     sunX: 690,
@@ -66,7 +62,6 @@ const SCENE_CONFIG: Record<
   night: {
     sky: ["#0b1335", "#1c2b6b"],
     hills: ["#2a3c7c", "#1f376e", "#1a3062", "#152554", "#101b42"],
-    greeting: "Good night,",
     sunLayers: ["#eef2ff", "#dce4ff", "#c3d0ff"],
     sunY: 138,
     sunX: 615,
@@ -154,12 +149,6 @@ function freeTimeReadout(next: ScheduleBlock | undefined, nowMin: number): DialR
   };
 }
 
-function liveGreeting(hour: number) {
-  if (hour < 12) return "Good morning,";
-  if (hour < 17) return "Good afternoon,";
-  return "Good evening,";
-}
-
 const TREES = [
   { x: 72.5, y: 467.9, s: 0.91, shape: "pine", c: "#7c5cff", d: "0s" },
   { x: 303.9, y: 443.0, s: 1.14, shape: "oval", c: "#ff6b6b", d: "-0.7s" },
@@ -244,7 +233,7 @@ export function HeroScene() {
     : freeTimeReadout(dial.next, nowMin);
   const nextUpId = activeBlock ? undefined : dial.next?.id;
 
-  const greeting = isLive ? liveGreeting(now.getHours()) : cfg.greeting;
+  const greeting = greetingAt(nowMin);
 
   const habitsLeft = state.habits.length - habitsDone;
   const calmLines = [
@@ -593,7 +582,7 @@ export function HeroScene() {
           <h1 className="dl-font-display text-[54px] sm:text-[68px] leading-[0.98] tracking-[-0.015em] text-white drop-shadow-[0_2px_14px_rgba(14,21,48,0.16)]">
             {greetName ? (
               <>
-                <span>{greeting}</span>{" "}
+                <span>{greeting},</span>{" "}
                 <br />
                 <span className="italic break-words">{greetName}.</span>
               </>
@@ -602,7 +591,7 @@ export function HeroScene() {
               <>
                 <span>{greeting.split(" ")[0]}</span>{" "}
                 <br />
-                <span className="italic">{greeting.split(" ")[1].replace(",", ".")}</span>
+                <span className="italic">{greeting.split(" ")[1]}.</span>
               </>
             )}
           </h1>
