@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
 import { addDays, formatTimeOfDay, weekdayIndex } from "@/lib/dates";
@@ -10,6 +10,7 @@ import { TONE_HEX } from "@/lib/seed";
 import { formatClock, formatDuration, getDayStatus, isBlockActive } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
 import { StickySection, type StickyDraft } from "./StickySection";
+import { useDialog } from "./useDialog";
 
 export function DayNotesSidebar() {
   const {
@@ -23,11 +24,29 @@ export function DayNotesSidebar() {
     syncStatus,
     lastSyncedAt,
     notice,
+    firstSignIn,
   } = usePlanner();
   const now = useNow(60 * 1000);
   const [draft, setDraft] = useState("");
   const [stickyDraft, setStickyDraft] = useState<StickyDraft>({ text: "", kind: "note" });
   const [collapsed, setCollapsed] = useState(false);
+  // The first sign-in question takes over the keyboard while it is up
+  const drawer = useDialog<HTMLDivElement>(notesDrawerOpen && !firstSignIn, () => setNotesDrawerOpen(false));
+
+  // From Tailwind's xl on (1280px) the sidebar takes its place: unseen, it would still hold Tab
+  useEffect(() => {
+    if (!notesDrawerOpen) return;
+    const wide = window.matchMedia("(min-width: 80rem)");
+    const check = () => {
+      if (!wide.matches) return;
+      const at = document.activeElement as HTMLElement | null;
+      if (drawer.current?.contains(at)) at?.blur(); // which saves an item being edited
+      setNotesDrawerOpen(false);
+    };
+    check();
+    wide.addEventListener("change", check);
+    return () => wide.removeEventListener("change", check);
+  }, [notesDrawerOpen, setNotesDrawerOpen, drawer]);
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const upcoming = getDayStatus(state.blocks, nowMin).upcoming.slice(0, 3);
@@ -180,7 +199,7 @@ export function DayNotesSidebar() {
                 <span className="shrink-0 font-mono text-[10.5px] text-[var(--dl-ink-3)] pt-0.5">
                   {n.time}
                 </span>
-                <p className="text-[var(--dl-ink)]">{n.text}</p>
+                <p className="min-w-0 flex-1 text-[var(--dl-ink)] [overflow-wrap:anywhere]">{n.text}</p>
               </div>
             ))}
           </div>
@@ -310,6 +329,7 @@ export function DayNotesSidebar() {
             <motion.button
               type="button"
               aria-label="Close overlay"
+              tabIndex={-1}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -318,6 +338,10 @@ export function DayNotesSidebar() {
               className="absolute inset-0 bg-[#0e1530]/40 backdrop-blur-xs"
             />
             <motion.div
+              ref={drawer}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Day notes"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}

@@ -10,6 +10,7 @@ export const FOCUSABLE = ["button", "[href]", 'input:not([type="file"])', "texta
  * one), Tab stays inside, Escape closes, and focus returns to the opener.
  * `view` re-places focus when the dialog's content is swapped.
  * `paletteKey` leaves Cmd+K to the planner, for the windows it swaps or closes.
+ * A field inside [data-own-escape] gets Escape itself, to end only its edit.
  */
 export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => void, view = "", paletteKey = false) {
   const ref = useRef<T>(null);
@@ -21,6 +22,7 @@ export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => v
     const opener = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if ((e.target as HTMLElement).closest?.("[data-own-escape]")) return;
         e.preventDefault();
         e.stopPropagation();
         close.current();

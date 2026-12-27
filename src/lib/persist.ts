@@ -114,6 +114,9 @@ function dict<T>(item: Check<T>, keyOk: (k: string) => boolean, valueOk: (v: unk
 }
 
 const anyKey = () => true;
+/** An earlier version could save under no id at all. No screen shows that, so it goes without counting as lost. */
+const named = (check: Check<unknown>): Check<unknown> => (v, fallback, ctx) =>
+  check(isObj(v) && "" in v ? Object.fromEntries(Object.entries(v).filter(([key]) => key !== "")) : v, fallback, ctx);
 const TONES = ["blue", "violet", "coral", "green", "sky", "sun", "pink", "ink"] as const;
 const tone = oneOf(TONES);
 const category = oneOf(["Work", "Me", "Family", "Health", "Money", "Trips"] as const, "Me");
@@ -207,7 +210,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   packed: dict(bool, anyKey, (v) => typeof v === "boolean"),
   plannedMeals: strings,
   weeklyReviews: dict(shape({ highlight: str, nextFocus: str }), isDateKey, isObj),
-  goalExtras: dict(
+  goalExtras: named(dict(
     shape({
       target: optional(str),
       notes: optional(str),
@@ -216,7 +219,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     }),
     anyKey,
     isObj,
-  ),
+  )),
   focusTimer: shape({
     mode: oneOf([25, 50] as const),
     taskId: scalar((v) => v === null || typeof v === "string", null),

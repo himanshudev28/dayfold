@@ -72,6 +72,7 @@ function StickyEdit({
   return (
     <div
       className="p-1.5"
+      data-own-escape
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) close(true, false);
       }}

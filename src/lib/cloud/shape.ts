@@ -183,9 +183,12 @@ export function toDocs(state: PlannerState): Docs {
     ),
   });
   data("calendar", { events: encode(state.calendarEvents, "events") });
+  // Saved under no goal by an earlier version. Firestore refuses a field without a name, and all of Plans with it
+  const { "": noGoal, ...goalExtras } = state.goalExtras;
+  void noGoal;
   data("plans", {
     goals: encode(state.goals, "goals"),
-    goalExtras: encode(state.goalExtras),
+    goalExtras: encode(goalExtras),
     trips: encode(
       state.trips.map(({ daysAway, ...t }) => ({ ...t, startsOn: addDays(today, daysAway) })),
       "trips",
