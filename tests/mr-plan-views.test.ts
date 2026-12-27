@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { rollTo } from "../src/lib/day";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
-import type { BillItem, CalendarEvent, PlannerState } from "../src/lib/types";
+import type { BillItem, CalendarEvent, PlannerState, ScheduleBlock } from "../src/lib/types";
 import { buildItems, CalendarView } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
-import { NeedsAttention, TodayView } from "../src/components/views/TodayView";
+import { DayTimeline, NeedsAttention, TodayView } from "../src/components/views/TodayView";
 
 const shown = vi.hoisted(() => ({ planner: {} as Record<string, unknown> }));
 vi.mock("@/lib/store", async (load) => ({
@@ -277,5 +277,35 @@ describe("The week in the Calendar", () => {
     expect(drawn(html, "cab")!.slice(1)).toEqual(["1", "44"]);
     expect(drawn(html, "film")!.slice(1)).toEqual(["783", "44"]);
     expect(drawn(html, "last")!.slice(1)).toEqual(["852", "21"]);
+  });
+});
+
+describe("Moving a block in Your day", () => {
+  const block = (startMin: number, durationMin = 60): ScheduleBlock => ({
+    id: "b8", title: "Read + wind down", startMin, durationMin, subtitle: "", tone: "violet", category: "Me",
+  });
+  /** Where the arrow key takes the block, or null when it stays. */
+  const press = (key: string, b: ScheduleBlock) => {
+    let to: number | null = null;
+    const props = { blocks: [b], events: [], nowMin: 600, nowLabel: "10:00", onMove: (_: string, min: number) => (to = min), onOpen() {}, onOpenEvent() {} };
+    drive(() => DayTimeline(props), createEmptyState(TODAY), (find) => {
+      const { onKeyDown } = find((el) => String(el.props["aria-label"]).startsWith("Read + wind down")).props;
+      (onKeyDown as (e: object) => void)({ key, preventDefault() {} });
+    });
+    return to;
+  };
+
+  it("goes on past 22:00, as far as the latest start there is", () => {
+    expect(press("ArrowRight", block(14 * 60))).toBe(14 * 60 + 15);
+    expect(press("ArrowRight", block(21 * 60))).toBe(21 * 60 + 15);
+    expect(press("ArrowRight", block(21 * 60 + 45))).toBe(22 * 60);
+    expect(press("ArrowRight", block(22 * 60))).toBeNull();
+    expect(press("ArrowRight", block(20 * 60, 240))).toBeNull(); // it would end after midnight
+  });
+
+  it("never takes a late block back when it is moved later", () => {
+    expect(press("ArrowRight", block(21 * 60 + 30))).toBe(21 * 60 + 45);
+    expect(press("ArrowRight", block(22 * 60, 240))).toBeNull();
+    expect(press("ArrowLeft", block(22 * 60, 240))).toBe(21 * 60 + 45);
   });
 });

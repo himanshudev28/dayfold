@@ -103,6 +103,14 @@ const DAY_GRADIENT: Record<ToneKey, string> = {
   ink: "linear-gradient(150deg, #3a4370 0%, #0e1530 100%)",
 };
 
+/**
+ * The latest a block may start when it is moved here: it ends with the track,
+ * and 22:00 is the latest start the planner stores. One that is already later
+ * keeps its place, so a move to the right never takes it back.
+ */
+const latestStart = (b: ScheduleBlock) =>
+  Math.max(b.startMin, Math.min(22 * 60, Math.floor((DAY_START_MIN + TRACK_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN));
+
 interface DragPreview {
   id: string;
   startX: number; // pointer x relative to the track, so scrolling mid-drag stays accurate
@@ -117,7 +125,7 @@ interface DragPreview {
  * render per pixel). Local state only changes when the snapped 15-minute slot
  * changes, and the planner store is written once, on drop.
  */
-function DayTimeline({
+export function DayTimeline({
   blocks,
   events,
   nowMin,
@@ -246,8 +254,7 @@ function DayTimeline({
     const dx = e.clientX - rect.left - drag.preview.startX;
     if (!drag.preview.moved && Math.abs(dx) <= DRAG_THRESHOLD_PX) return;
 
-    const latest = Math.floor((DAY_END_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN;
-    const clamp = (min: number) => Math.max(DAY_START_MIN, Math.min(latest, min));
+    const clamp = (min: number) => Math.max(DAY_START_MIN, Math.min(latestStart(b), min));
     const raw = clamp(drag.preview.origStart + (dx / rect.width) * TRACK_MIN);
     const previewStart = clamp(Math.round(raw / SNAP_MIN) * SNAP_MIN);
 
@@ -394,10 +401,8 @@ function DayTimeline({
                     }
                     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                       e.preventDefault();
-                      const latest = Math.floor((DAY_END_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN;
                       const step = e.key === "ArrowLeft" ? -SNAP_MIN : SNAP_MIN;
-                      // 22:00 is the latest start the planner stores
-                      const to = Math.max(DAY_START_MIN, Math.min(latest, 22 * 60, b.startMin + step));
+                      const to = Math.max(DAY_START_MIN, Math.min(latestStart(b), b.startMin + step));
                       if (to !== b.startMin) move(b.id, to);
                     }
                   }}
