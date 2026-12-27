@@ -80,9 +80,9 @@ function toAmount(digits: string, scale: string | undefined): number | null {
 const NEGATIVE = /(?:^|[\s(])(?:-\s?(?:₹|\$|€|£|rs\.?\s?|inr\s?)\s?|(?:(?:₹|\$|€|£|\brs\.?|\binr)\s?)?-)\.?\d/i;
 const REFUND = /\b(?:refund(?:ed)?|cashback|reimburse(?:d|ment)?)\b/i;
 const NOT_SPEND = "Quick add only logs money spent, so a refund or minus amount is not saved.";
-const INCOME = /\b(?:received|credited|earned|paid me)\b|\bgot\s+(?:rs\.?|inr)?[^a-z]*\bfrom\b/i;
+const INCOME = /\b(?:received|credited|earned|paid me|income(?!\s+tax))\b|\bgot\s+(?:rs\.?|inr)?[^a-z]*\bfrom\b/i;
 const NOT_INCOME = "Quick add only logs money spent, so money received is not saved.";
-const SPENT = /^(?:i\s+)?(?:spent|paid)\b/i;
+const SPENT = /^(?:i\s+)?(?:spent|paid(?!\s+(?:leave|holiday|time off)))\b/i;
 const GIVEN = /^(?:i\s+)?(?:spent|paid|gave|sent)\b/i;
 
 /** An amount written with a currency mark or word. */
@@ -135,7 +135,7 @@ function expense(text: string, found: Found, todayKey: string): QuickAddResult {
   // The amount is taken out first, so it is never read as part of a date or time
   const without = text.slice(0, found.start) + " " + text.slice(found.end);
   // "Maid salary" and "Salary to maid" are spending, a salary on its own is not
-  const salary = new RegExp(`^(?:(?:my|monthly|${MONTH})\\s+)*salary(?:\\s+(?:from\\b.*|for\\s+${MONTH}|today))?$`, "i");
+  const salary = new RegExp(`^(?:(?:got|my|the|monthly|${MONTH})\\s+)*salary(?:\\s+(?:from\\b.*|for\\s+${MONTH}|came|today))?$`, "i");
   if (!GIVEN.test(text) && (INCOME.test(text) || salary.test(tidy(without)))) return needs(NOT_INCOME);
   const day = readDate(without, todayKey);
   if (/\b(?:yesterday|last night|ago)\b/i.test(without) || (day.date && day.date !== todayKey)) {
@@ -541,8 +541,7 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
   // "Not feeling great" is a mood, "Not feeling well, call the doctor at 5" is a plan
   const down = /^(?:i(?:['’]m| am)?\s+)?(?:not|do not|don['’]t)\s+feel(?:ing)?\b[^,.;:-]*[.!]?$/i.test(text) ? mood(text) : null;
   if (down?.kind === "mood") return down;
-  // A minus amount is not a spend, and not worth filing as a task either
-  // The dash in "10am -1pm" is no minus
+  // A minus amount is not a spend, and not worth filing as a task either. "10am -1pm" has no minus
   if (NEGATIVE.test(readRange(text, false, todayKey)?.rest ?? text)) return needs(NOT_SPEND);
   let spent = markedAmount(text);
   if (!spent && SPENT.test(text)) {

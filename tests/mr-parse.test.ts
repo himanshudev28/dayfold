@@ -238,7 +238,7 @@ describe("money sentences", () => {
   ])("%s is logged without a rupee sign", (text, expected) => {
     expect(spend(text, "Auto")).toBe(expected);
   });
-  it.each(["Paid 2 bills", "Spent 3 nights in Goa", "Spent 2 hours on the report", "Paid the bill"])(
+  it.each(["Paid 2 bills", "Spent 3 nights in Goa", "Spent 2 hours on the report", "Paid the bill", "Paid leave from 28 to 30 Dec"])(
     "%s has no amount",
     (text) => {
       expect(run(text).kind).toBe("task");
@@ -249,6 +249,8 @@ describe("money sentences", () => {
     "Got ₹500 from Sam",
     "Salary ₹50,000",
     "December salary ₹50,000",
+    "Got my salary ₹50,000",
+    "Income ₹900",
     "₹50,000 salary credited",
     "Earned ₹900 tutoring",
     "Sam paid me ₹500",
@@ -261,6 +263,7 @@ describe("money sentences", () => {
     ["Paid maid salary ₹3000", "3000 maid salary"],
     ["Maid salary ₹3000", "3000 Maid salary"],
     ["Salary ₹3000 to maid", "3000 Salary to maid"],
+    ["Income tax ₹5000", "5000 Income tax"],
     ["Got shoes ₹900 from Bata", "900 Got shoes from Bata"],
   ])("%s is spending", (text, expected) => {
     expect(spend(text, "Auto")).toBe(expected);
