@@ -146,6 +146,15 @@ export function stickyFrom(doc: Doc): Pick<PlannerState, "sticky" | "removedStic
   };
 }
 
+/** Undefined until something was put there: rules from before Sticky refuse this document. */
+export function stickyDoc({ sticky, removedStickyIds }: Pick<PlannerState, "sticky" | "removedStickyIds">): Doc | undefined {
+  if (!sticky?.length && !removedStickyIds?.length) return undefined;
+  return {
+    sticky: encode(sticky ?? [], "sticky"),
+    removed: encodeSet((removedStickyIds ?? []).slice(-MAX_REMOVED_STICKY)),
+  };
+}
+
 const journalDoc = (dateKey: string | undefined) => `data/journal-${(dateKey ?? "2026").slice(0, 4)}`;
 
 export function toDocs(state: PlannerState): Docs {
@@ -260,13 +269,8 @@ export function toDocs(state: PlannerState): Docs {
     spanishStreak: state.spanishStreak,
     spanishXp: state.spanishXp,
   });
-  // Only once something was put there: rules from before Sticky refuse this document
-  if (state.sticky?.length || state.removedStickyIds?.length) {
-    data("sticky", {
-      sticky: encode(state.sticky ?? [], "sticky"),
-      removed: encodeSet((state.removedStickyIds ?? []).slice(-MAX_REMOVED_STICKY)),
-    });
-  }
+  const sticky = stickyDoc(state);
+  if (sticky) data("sticky", sticky);
   for (const entry of state.journalEntries) {
     const name = journalDoc(entry.dateKey);
     const doc = (docs[name] ??= { entries: { items: {}, order: [] } });

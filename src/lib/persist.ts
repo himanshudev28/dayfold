@@ -525,6 +525,41 @@ export function backUpBeforeReset(store: Store, state: PlannerState, key = BEFOR
   }
 }
 
+/**
+ * The Sticky list again, beside the planner: a tab still on a Dayfold from before
+ * Sticky saves the planner without it. `base` is what the server had agreed to then.
+ * It never stops the planner from being saved: with no room for it there is no copy,
+ * and no outdated one either.
+ */
+export function saveStickyCopy(store: Store, key: string, state: PlannerState, base?: unknown) {
+  const at = `${key}:sticky`;
+  try {
+    const { sticky, removedStickyIds } = state;
+    const raw = sticky ? JSON.stringify({ sticky, removedStickyIds, base }) : null;
+    if (store.getItem(at) === raw) return;
+    if (raw !== null) return store.setItem(at, raw);
+  } catch {
+    // no room
+  }
+  try {
+    (store as Partial<Storage>).removeItem?.(at);
+  } catch {
+    // storage cannot be reached at all
+  }
+}
+
+export function readStickyCopy(store: Store, key: string) {
+  const raw = store.getItem(`${key}:sticky`);
+  const found = raw === null ? null : parseObject(raw);
+  if (!found) return null;
+  const ctx: Ctx = { lost: 0 };
+  return {
+    sticky: CHECKS.sticky(found.sticky, [], ctx) as PlannerState["sticky"],
+    removedStickyIds: CHECKS.removedStickyIds(found.removedStickyIds, undefined, ctx) as string[] | undefined,
+    base: isObj(found.base) ? found.base : undefined,
+  };
+}
+
 export function loadState(store: Store, todayKey: string, key: string = STORAGE_KEY): Loaded {
   let canSave = true;
   let problem: Loaded["problem"] = null;
@@ -541,6 +576,10 @@ export function loadState(store: Store, todayKey: string, key: string = STORAGE_
       const parsed = parseObject(v3);
       // Without its day it is not a planner; accepting it would hide the v2 data
       if (parsed && isDateKey(parsed.currentDate)) {
+        if (parsed.sticky === undefined) {
+          const kept = readStickyCopy(store, key);
+          if (kept) Object.assign(parsed, { sticky: kept.sticky, removedStickyIds: kept.removedStickyIds });
+        }
         const newer = typeof parsed.schemaVersion === "number" && parsed.schemaVersion > 3;
         const { state, lost } = validateState(parsed, fallbackState(parsed.currentDate));
         if (newer) return { state, canSave: false, problem: "newer" };
@@ -572,8 +611,10 @@ export function loadState(store: Store, todayKey: string, key: string = STORAGE_
 export function saveState(store: Store, state: PlannerState, key: string = STORAGE_KEY): boolean {
   try {
     store.setItem(key, JSON.stringify(state));
-    return true;
   } catch {
     return false;
   }
+  // A signed-in user's is written with the rest of their copy
+  if (key === STORAGE_KEY) saveStickyCopy(store, key, state);
+  return true;
 }

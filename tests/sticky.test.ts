@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diffDocs, mergeDocs } from "../src/lib/cloud/merge";
 import { fromDocs, isUntouchedDemo, toDocs } from "../src/lib/cloud/shape";
-import { exportPlanner, importPlanner, PUSH_DELAY, readUserCopy, userKey } from "../src/lib/cloud/sync";
+import {
+  exportPlanner, importPlanner, PUSH_DELAY, readUserCopy, removeUserData, saveUserCopy, saveUserState, userKey,
+} from "../src/lib/cloud/sync";
 import { rollTo } from "../src/lib/day";
 import { CORRUPT_KEY, loadState, saveState, STORAGE_KEY, V2_KEY } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
@@ -168,6 +170,101 @@ describe("a tab that is still on the older Dayfold", () => {
     const emptied = remove("a")(here);
     expect(keepSticky(emptied, here)).toBe(emptied);
     expect(keepSticky(theirs, theirs)).toBe(theirs);
+  });
+
+  /** Saves what is stored under `key` as that version does, with `steps` changed. */
+  const olderSaves = (store: ReturnType<typeof memory>, key: string, steps = 9, base = {}) => {
+    const found = JSON.parse(store.getItem(key)!);
+    const state = { ...before(found.state ?? found), steps };
+    const record = found.state ? { ...found, state, base: { ...found.base, ...base } } : state;
+    store.setItem(key, JSON.stringify(record));
+  };
+
+  it("cannot wipe a guest's list, even when it is the only tab left", () => {
+    const store = memory();
+    const here = remove("x")(empty(item("a", { kind: "todo", done: true }), item("x")));
+    saveState(store, here);
+    olderSaves(store, STORAGE_KEY);
+    olderSaves(store, STORAGE_KEY, 10);
+    const { state, problem } = loadState(store, DAY);
+    expect(problem).toBeNull();
+    expect(state).toMatchObject({ steps: 10, sticky: here.sticky, removedStickyIds: ["x"] });
+  });
+
+  it("brings back the list as it was last saved: not one from before a reset or a restored backup", () => {
+    const store = memory();
+    saveState(store, empty(item("private")));
+    for (const next of [createInitialState(DAY), createEmptyState(DAY), empty(item("restored"))]) {
+      saveState(store, next); // Start fresh, reset, its Undo and a backup all save like this
+      olderSaves(store, STORAGE_KEY);
+      expect(loadState(store, DAY).state.sticky).toEqual(next.sticky);
+    }
+  });
+
+  it("a full disk stops only the copy of the list, and leaves no outdated one", () => {
+    const store = memory();
+    saveState(store, empty(item("private")));
+    store.full = (key) => key.endsWith(":sticky");
+    expect(saveState(store, { ...empty(item("b")), steps: 7 })).toBe(true);
+    expect(loadState(store, DAY).state).toMatchObject({ steps: 7, sticky: [item("b")] });
+    olderSaves(store, STORAGE_KEY);
+    expect(loadState(store, DAY).state.sticky).toBeUndefined();
+  });
+
+  it("a damaged copy of the list is passed over", () => {
+    const store = memory();
+    saveState(store, empty(item("a")));
+    olderSaves(store, STORAGE_KEY);
+    for (const [raw, left] of [["{", undefined], ["[]", undefined], ['{"sticky":7}', []], ['{"sticky":[{"id":"b","text":"b","kind":"note","done":false},4]}', ["b"]]] as const) {
+      store.setItem(`${STORAGE_KEY}:sticky`, raw);
+      const { state, canSave } = loadState(store, DAY);
+      expect([state.sticky?.map((x) => x.id), canSave, state.steps]).toEqual([left, true, 9]);
+    }
+  });
+
+  it("does not undo what was changed here and not sent yet, nor what it has heard from another device", () => {
+    const store = memory();
+    const agreed = empty(item("a"), item("b"), item("c"));
+    const base = (s: PlannerState) => ({ "data/sticky": toDocs(s)["data/sticky"] });
+    saveUserCopy(store, "u", agreed, toDocs(agreed), null);
+    const here = change("a", { text: "changed here" })(add("unsent")(remove("b")(agreed)));
+    saveUserState(store, "u", here);
+    const elsewhere = change("c", { text: "changed elsewhere" })(add("theirs")(agreed));
+    olderSaves(store, userKey("u"), 9, base(elsewhere));
+    // Heard by the open tab, and the same when that has been closed
+    for (let i = 0; i < 2; i += 1) {
+      const next = readUserCopy(store, "u", DAY)!;
+      expect(next.steps).toBe(9);
+      expect(ids(next).sort()).toEqual(["a", "c", "theirs", "unsent"]);
+      expect(next.sticky).toContainEqual(item("a", { text: "changed here" }));
+      expect(next.sticky).toContainEqual(item("c", { text: "changed elsewhere" }));
+      expect(next.removedStickyIds).toEqual(["b"]);
+    }
+  });
+
+  it("while the older rules are live, nothing is online yet and the list stays all the same", () => {
+    const store = memory();
+    saveUserCopy(store, "u", empty(), {}, null);
+    saveUserState(store, "u", empty(item("mine")));
+    olderSaves(store, userKey("u"));
+    expect(ids(readUserCopy(store, "u", DAY)!)).toEqual(["mine"]);
+  });
+
+  it("the list goes with its account: signing out removes it, and nobody else ever gets it", () => {
+    const store = memory();
+    saveState(store, empty(item("guest")));
+    saveUserCopy(store, "ann", empty(item("ann's")), {}, null);
+    saveUserCopy(store, "bob", empty(item("bob's")), {}, null);
+    removeUserData(store, "ann");
+    expect([...store.data.entries()].filter(([, value]) => value.includes("ann's"))).toEqual([]);
+    expect(saveUserState(store, "ann", empty(item("late")))).toBe(false); // from a tab that was still open
+    expect([...store.data.keys()].filter((key) => key.includes(":ann"))).toEqual([]);
+    for (const key of [STORAGE_KEY, userKey("bob")]) olderSaves(store, key);
+    expect(ids(loadState(store, DAY).state)).toEqual(["guest"]);
+    expect(ids(readUserCopy(store, "bob", DAY)!)).toEqual(["bob's"]);
+    saveUserCopy(store, "ann", createEmptyState(DAY), {}, null);
+    olderSaves(store, userKey("ann"));
+    expect(ids(readUserCopy(store, "ann", DAY)!)).toEqual([]);
   });
 });
 
