@@ -298,10 +298,12 @@ function readRange(text: string, picked: boolean, todayKey: string): { rest: str
     const lap = a2 || full ? 1440 : 720;
     const minutes = (((end - (start ?? at(from, m1))) % lap) + lap) % lap || lap;
 
+    if (!a1 && !a2 && minutes > 720) continue;
     if (!CLEAR.test(all)) {
+      const others = `${before} ${after}`;
+      if (others.search(TIME_ALL) >= 0) continue; // the line has its own time
       const named =
-        picked || (lead && !/from/i.test(lead)) || EVENING.test(text) || MORNING.test(text) ||
-        readDate(`${before} ${after}`, todayKey).date;
+        picked || (lead && !/from/i.test(lead)) || EVENING.test(text) || MORNING.test(text) || readDate(others, todayKey).date;
       const alone = JOINED.test(after) || !readDate(before, todayKey).rest.trim();
       if (!named || !alone || minutes > 600) continue;
       if (COUNTED.test(before) || BEFORE_MONTH.test(after) || AFTER_MONTH.test(before)) continue;
@@ -532,7 +534,10 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
   if (DRANK_WATER.test(text)) return water(1);
   const read = READ_LINE.exec(text);
   if (read) return reading(Number(read[1]));
-  if (/^(?:i(?:['’]m| am)?\s+)?(?:(?:not|do not|don['’]t)\s+)?(?:feeling|feel|felt)\b|^mood\b/i.test(text)) return mood(text);
+  if (/^(?:i(?:['’]m| am)?\s+)?(?:feeling|feel|felt)\b|^mood\b/i.test(text)) return mood(text);
+  // "Not feeling great" is a mood, "Not feeling well, call the doctor at 5" is a plan
+  const down = /^(?:i(?:['’]m| am)?\s+)?(?:not|do not|don['’]t)\s+feel(?:ing)?\b[^,.;:-]*[.!]?$/i.test(text) ? mood(text) : null;
+  if (down?.kind === "mood") return down;
   // A minus amount is not a spend, and not worth filing as a task either
   // The dash in "10am -1pm" is no minus
   if (NEGATIVE.test(readRange(text, false, todayKey)?.rest ?? text)) return needs(NOT_SPEND);

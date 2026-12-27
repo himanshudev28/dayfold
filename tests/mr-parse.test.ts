@@ -155,6 +155,11 @@ describe("time ranges", () => {
       expect(run(`${text} tomorrow`)).toEqual({ kind: "task", title: text, date: "2026-12-27" });
     },
   );
+  it("is not looked for when the line has its own time, or would last all day", () => {
+    expect(event("Flight AI 10-11 tomorrow 5pm")).toBe("Flight AI 10-11|2026-12-27|17:00");
+    expect(run("Read John 3:16-18")).not.toHaveProperty("durationMin");
+    expect(span("Shift 08:00-20:00 tomorrow")).toBe("Shift|2026-12-27|08:00|720");
+  });
   it("stays quick on a line full of pairs", () => {
     const start = performance.now();
     for (const mode of ["Auto", "Event", "Task", "Expense"]) run("10-11 ".repeat(800), mode);
@@ -283,6 +288,10 @@ describe("moods with \"not\"", () => {
     }
     expect(run("I’m feeling great")).toEqual({ kind: "mood", mood: 4 });
     expect(run("Do not disturb Sam")).toEqual({ kind: "task", title: "Do not disturb Sam" });
+  });
+  it("keeps a plan that only starts with a feeling", () => {
+    expect(run("Not feeling like cooking")).toEqual({ kind: "task", title: "Not feeling like cooking" });
+    expect(run("Not feeling well, call doctor tomorrow at 5").kind).toBe("event");
   });
   it("leaves the other moods as they were", () => {
     const moods = ["rough", "low", "okay", "good", "great"].map((text) => run(text, "Mood"));
