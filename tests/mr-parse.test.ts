@@ -198,3 +198,23 @@ describe("lakh, crore and thousand", () => {
     expect(spend("₹500 crisps")).toBe("500 crisps");
   });
 });
+
+describe("the number after \"for\"", () => {
+  it.each([
+    ["Movie 300 for 2", "300 Movie for 2"],
+    ["Dinner 1200 for 4", "1200 Dinner for 4"],
+    ["Eggs 90 for 12", "90 Eggs for 12"],
+    ["chai 20 at 5.30", "20 chai"],
+  ])("%s: how many, or when", (text, expected) => {
+    expect(spend(text)).toBe(expected);
+  });
+  it.each([
+    ["2 dosa for 90", "90 2 dosa"],
+    ["3 shirts for 1500", "1500 3 shirts"],
+    ["2 movie tickets for 500", "500 2 movie tickets"],
+    ["petrol for 500", "500 petrol"],
+    ["2 pens at 5.50", "5.5 2 pens"],
+  ])("%s: the price", (text, expected) => {
+    expect(spend(text)).toBe(expected);
+  });
+});

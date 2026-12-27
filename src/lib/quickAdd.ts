@@ -104,7 +104,9 @@ function bareAmount(text: string): Found | null {
     if (UNIT.test(masked.slice(end)) || /^(?:st|nd|rd|th)\b/i.test(masked.slice(end))) continue;
     const amount = toAmount(m[1], m[2]);
     if (amount === null) continue;
-    const score = (/[.,]\d{2}$/.test(m[1]) ? 2 : 0) + (masked.slice(end).trim() === "" ? 1 : 0);
+    // "300 for 2" and "20 at 5.30": how many and when. "2 dosa for 90" has the smaller number first
+    const aside = /(?:\bfor|\d\s+at)\s+$/i.test(masked.slice(0, m.index)) && found.some((f) => f.amount > amount);
+    const score = (/[.,]\d{2}$/.test(m[1]) ? 2 : 0) + (masked.slice(end).trim() === "" ? 1 : 0) - (aside ? 4 : 0);
     found.push({ amount, start: m.index, end, score });
   }
   // Ties go to the later number: "2 dosa 90"
@@ -136,6 +138,7 @@ function expense(text: string, found: Found, todayKey: string): QuickAddResult {
   const label = tidy(
     dropRanges(day.rest, () => " ")
       .replace(TIME_ALL, " ")
+      .replace(new RegExp(TIME_DOT, "gi"), " ")
       .replace(/^\s*(?:i\s+)?(?:spent|paid)\b/i, "")
       .replace(/^\s*(?:on|for)\b/i, "")
   );
