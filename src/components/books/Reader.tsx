@@ -304,7 +304,7 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
     >
       <style>{TEXT_LAYER}</style>
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--dl-line)] bg-[var(--dl-surface)] px-3 py-2 pt-[max(8px,env(safe-area-inset-top))]">
-        <button type="button" data-autofocus onClick={leave} aria-label="Back to the shelf" className={ICON}>
+        <button type="button" onClick={leave} aria-label="Back to the shelf" className={ICON}>
           <ArrowLeft className="h-5 w-5" />
         </button>
         <div className="min-w-0 flex-1">
@@ -334,7 +334,12 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
       <div
         ref={scroller}
         data-testid="reader-pages"
-        className="relative min-h-0 flex-1 overflow-auto p-3"
+        // In focus, the browser scrolls it with Space and the up and down arrows
+        tabIndex={0}
+        data-autofocus
+        role="region"
+        aria-label="Page of the book"
+        className="relative min-h-0 flex-1 overflow-auto p-3 -outline-offset-2"
         style={{ touchAction: zoom > 1 ? "auto" : "pan-y pinch-zoom" }}
         onPointerDown={(e) => {
           press.current = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, t: Date.now() } : null;
@@ -385,6 +390,8 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
               const to = Number(field);
               if (Number.isInteger(to) && to >= 1) goTo(to);
               setField(String(pageRef.current));
+              // Out of the field, so the keys turn and scroll pages again
+              scroller.current?.focus({ preventScroll: true });
             }}
           >
             <span>Page</span>

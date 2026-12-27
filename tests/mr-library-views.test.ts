@@ -118,3 +118,16 @@ describe("a window opened from the book drawer", async () => {
     expect(question).toBeGreaterThan(drawer);
   });
 });
+
+describe("the reader's keyboard", async () => {
+  const { default: Reader } = await import("../src/components/books/Reader");
+
+  it("starts on the page, so Space and the arrows scroll it and close nothing", () => {
+    const state = createInitialState(TODAY);
+    const page = show(Reader, state, { bookId: state.books[0].id, onClose: () => {} });
+    const tag = (name: string) => page.match(/<[a-z]+[^>]*>/g)!.find((t) => t.includes(name))!;
+    expect(tag('data-testid="reader-pages"')).toMatch(/tabindex="0"/i);
+    expect(tag('data-testid="reader-pages"')).toContain("data-autofocus");
+    expect(tag("Back to the shelf")).not.toContain("data-autofocus");
+  });
+});
