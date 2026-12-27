@@ -38,12 +38,13 @@ type Disk = "fine" | "broken" | "hanging" | "full";
 const SECOND = 20; // the worker's clock, so nobody waits for real seconds
 const seconds = (n: number) => new Promise((done) => setTimeout(done, n * SECOND));
 
-function worker(build: string, stores: Stored, network: (path: string) => Response | Promise<Response>, { held = [] as string[], disk = "fine" as Disk, file = "public/sw.js" } = {}) {
+function worker(build: string, stores: Stored, network: (path: string) => Response | Promise<Response>, { held = [] as string[], disk = "fine" as Disk, delay = 0, file = "public/sw.js" } = {}) {
   const handlers: Record<string, (event: unknown) => void> = {};
   const path = (of: string | { url: string }) => new URL(typeof of === "string" ? of : of.url, ORIGIN).pathname;
   const trouble = async () => {
     if (disk === "broken") throw new Error("storage failed");
     if (disk === "hanging") await new Promise(() => {});
+    if (delay) await seconds(delay); // each read of a slow disk
   };
   const open = (name: string) => {
     if (!stores.has(name)) stores.set(name, new Map());
@@ -273,6 +274,37 @@ describe("public/sw.js", () => {
       const sw = worker("a", stores, down, { disk: "hanging" });
       await expect(sw.request("/", { mode: "navigate" })).rejects.toThrow("Failed to fetch");
       await expect(sw.request(chunk("a"))).rejects.toThrow("Failed to fetch");
+    });
+
+    it.each([1.7, 3.5, 8])("waits for storage that is only slow when there is no network: %s seconds a read", async (delay) => {
+      await worker("a", stores, site("a")).send("install");
+      const sw = worker("a", stores, down, { delay });
+      expect(await text(await sw.request("/", { mode: "navigate" }))).toBe("page a");
+      expect(await text(await sw.request(chunk("a")))).toBe(`${chunk("a")} of a`);
+      expect((await sw.request("/covers/a.webp"))!.status).toBe(200);
+    });
+
+    it.each([
+      [4, "live"],
+      [14, "stored"],
+    ])("shows whichever comes first when both are slow: a network of %s seconds, the %s copy", async (time, shown) => {
+      await worker("a", stores, site("a")).send("install");
+      for (const path of ["/", chunk("a"), "/covers/a.webp"]) stores.get("dayfold-a")!.set(path, new Response("stored"));
+      const slow = async () => {
+        await seconds(time);
+        return new Response("live", { headers: { "x-dayfold-build": "a" } });
+      };
+      const sw = worker("a", stores, slow, { delay: 9 });
+      expect(await text(await sw.request("/", { mode: "navigate" }))).toBe(shown);
+      expect(await text(await sw.request("/covers/a.webp"))).toBe(shown);
+      expect(await text(await sw.request(chunk("a")))).toBe(shown);
+    });
+
+    it("does not hold up the site's own error for long", async () => {
+      const sw = worker("a", stores, () => new Response("oops", { status: 503 }), { disk: "hanging" });
+      const start = Date.now();
+      expect((await sw.request("/", { mode: "navigate" }))!.status).toBe(503);
+      expect((Date.now() - start) / SECOND).toBeLessThan(10);
     });
 
     it("loses nothing when the disk is full while clearing, and says it did not work", async () => {

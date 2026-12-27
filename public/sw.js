@@ -10,6 +10,7 @@
   const BUILD = new URL(self.location.href).searchParams.get("v") || "none";
   const CACHE = PREFIX + BUILD;
   const PATIENCE = 3000; // how long a slow network may hold up a file we already have
+  const LAST_RESORT = 20000; // how long slow storage may take when there is nothing else to show
   const PAGE_LOADS = 5000; // time for a stored page to read its own files from the cache
   const BUILD_HEADER = "x-dayfold-build";
   // A note in our cache: the build the site serves, when that is not ours
@@ -31,8 +32,10 @@
 
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
-  /** Storage can fail or hang. For somebody who is online that must never matter: it counts as "not stored". */
-  const lookup = (read) => Promise.race([Promise.resolve().then(read).catch(() => undefined), wait(PATIENCE)]);
+  /** Storage can fail or hang. Then it counts as "not stored". */
+  const lookup = (read) => Promise.race([Promise.resolve().then(read).catch(() => undefined), wait(LAST_RESORT)]);
+  /** For somebody who is online that must never matter: the network does not wait longer than this. */
+  const soon = (kept) => Promise.race([kept, wait(PATIENCE)]);
 
   const ourCaches = async () => (await caches.keys()).filter((name) => name.startsWith(PREFIX));
 
@@ -137,35 +140,33 @@
 
   /** A hashed file never changes, so any stored copy will do, from any build. */
   async function cacheFirst(event, path) {
-    const kept = await lookup(() => caches.match(path, { ignoreVary: true }));
-    if (kept) return kept;
-    const live = await fetch(event.request);
-    if (live.status === 200) {
-      const copy = live.clone();
-      const store = async () => {
-        if (await listed(path)) await (await caches.open(CACHE)).put(path, copy);
-      };
-      event.waitUntil(store().catch(() => {}));
-    }
-    return live;
+    const kept = lookup(() => caches.match(path, { ignoreVary: true }));
+    const stored = await soon(kept);
+    if (stored) return stored;
+    const live = fetch(event.request);
+    const store = async (response) => {
+      if (response.status === 200 && (await listed(path))) await (await caches.open(CACHE)).put(path, response);
+    };
+    event.waitUntil(live.then((response) => store(response.clone())).catch(() => {}));
+    return networkFirst(live, () => kept);
   }
 
   /** The stored copy steps in when the network fails, is slow, or answers with an error. */
   function networkFirst(live, read) {
     const kept = lookup(read);
-    const orLive = async () => (await kept) ?? live;
+    const orLive = async (stored) => (await stored) ?? live;
     // The browser follows a redirect itself when it gets one back as it is
     const good = (response) => response.ok || response.type === "opaqueredirect";
     return Promise.race([
-      live.then((response) => (good(response) ? response : orLive()), orLive),
-      wait(PATIENCE).then(orLive),
+      live.then((response) => (good(response) ? response : orLive(soon(kept))), () => orLive(kept)),
+      wait(PATIENCE).then(() => orLive(kept)),
     ]);
   }
 
   /** The page of the build the site serves, if a slow load had us store it, or else our own. */
   async function storedPage() {
-    const note = await caches.match(SITE_BUILD, { cacheName: CACHE });
-    return (note && (await pageOf(PREFIX + (await note.text())))) || pageOf(CACHE);
+    const [note, own] = await Promise.all([caches.match(SITE_BUILD, { cacheName: CACHE }), pageOf(CACHE)]);
+    return (note && (await pageOf(PREFIX + (await note.text())))) || own;
   }
 
   function openPage(event) {
