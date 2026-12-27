@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { rollTo } from "../src/lib/day";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
-import type { BillItem, CalendarEvent, PlannerState, ScheduleBlock } from "../src/lib/types";
+import type { BillItem, CalendarEvent, GoalItem, PlannerState, ScheduleBlock } from "../src/lib/types";
+import { GoalDetailDrawer } from "../src/components/shared/Drawers";
 import { buildItems, CalendarView } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
 import { DayTimeline, NeedsAttention, TodayView } from "../src/components/views/TodayView";
@@ -69,6 +70,19 @@ describe("Plans without a goal", () => {
     expect(text).toContain("No goals yet");
     expect(text).toContain("New goal");
     expect(text).not.toContain("|Open|");
+  });
+
+  it("saves notes for a goal that is there, and never under an empty id", () => {
+    const type = (goal: GoalItem, state: PlannerState) => {
+      const body = elements(GoalDetailDrawer({ goal, onClose() {} })).find((el) => el.props.goal === goal)!;
+      drive(() => (body.type as (props: object) => ReactNode)(body.props), state, (find) =>
+        (find((el) => el.type === "textarea").props.onChange as (e: object) => void)({ target: { value: "Try again" } }),
+      );
+      return asked;
+    };
+    const demo = createInitialState(TODAY);
+    expect(type(demo.goals[0], demo)).toEqual([["saveGoalExtras", "goal1", expect.objectContaining({ notes: "Try again" })]]);
+    expect(type({ ...demo.goals[0], id: "", milestones: [] }, createEmptyState(TODAY))).toEqual([]);
   });
 });
 
