@@ -1,5 +1,5 @@
 /** Which pop-up is worth showing right now. Pure, and only ever built from the planner's own data. */
-import { addDays, daysInMonth, fromKey, weekdayIndex } from "./dates";
+import { addDays, daysInMonth, fromKey, monthKey, weekdayIndex } from "./dates";
 import { formatMoney } from "./money";
 import type { PlannerState } from "./types";
 
@@ -69,13 +69,17 @@ export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: n
   for (let days = 0; days <= 3; days++) {
     const key = addDays(todayKey, days);
     const day = fromKey(key).getDate();
-    const bill = state.bills.find((b) => !b.paid && Math.min(b.dueDay, daysInMonth(key)) === day);
+    // `paid` is about this month only, and so is marking it paid in Money
+    const thisMonth = monthKey(key) === monthKey(todayKey);
+    const bill = state.bills.find(
+      (b) => !(thisMonth ? b.paid : b.paidMonth === monthKey(key)) && Math.min(b.dueDay, daysInMonth(key)) === day,
+    );
     if (bill) {
       out.push({
         id: `bill:${bill.id}`,
         kind: "bill",
         title: `${bill.name} due ${inDays(days)}`,
-        body: `${formatMoney(bill.amount)} · mark it paid in Money`,
+        body: `${formatMoney(bill.amount)}${thisMonth ? " · mark it paid in Money" : ""}`,
       });
       break;
     }
