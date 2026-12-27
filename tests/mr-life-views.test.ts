@@ -207,3 +207,30 @@ describe("the sleep card before tonight's plan is set", () => {
     expect(words(HealthView, { ...demo, sleepWakeMin: 300 })).toContain("Wake 05:00 A bit short");
   });
 });
+
+describe("the day in Health", () => {
+  const demo = createInitialState(TODAY);
+
+  it("marks today among the meals", () => {
+    const marked = (state: PlannerState) =>
+      [...html(HealthView, state).matchAll(/uppercase" style="color:var\(--dl-primary\)">(\w+)</g)].map((m) => m[1]);
+    expect(marked(demo)).toEqual(["Sun"]);
+    expect(marked(rollTo(demo, "2026-12-30"))).toEqual(["Wed"]);
+    expect(marked(rollTo(demo, "2027-01-02"))).toEqual(["Sat"]);
+  });
+
+  it("names the last glass only when there was one", () => {
+    expect(words(HealthView, demo)).toContain("Last glass 08:50 · tap the bottle for another");
+    for (const state of [
+      rollTo(demo, "2026-12-28"),
+      createEmptyState(TODAY),
+      // Undo leaves the time behind
+      { ...demo, waterGlasses: 0 },
+      { ...demo, waterLastTime: "" },
+    ]) {
+      expect(words(HealthView, state)).not.toContain("Last glass");
+    }
+    expect(words(HealthView, createEmptyState(TODAY))).toContain("No water yet today · tap the bottle for your first glass");
+    expect(words(HealthView, { ...demo, waterLastTime: "" })).toContain("Tap the bottle for another");
+  });
+});

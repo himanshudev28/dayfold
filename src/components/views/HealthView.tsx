@@ -523,7 +523,11 @@ export function HealthView() {
             })}
           </div>
           <p className="mt-2 text-center text-[12px] text-[var(--dl-ink-3)]">
-            Last glass {state.waterLastTime} · tap the bottle for another
+            {!state.waterGlasses
+              ? "No water yet today · tap the bottle for your first glass"
+              : state.waterLastTime
+                ? `Last glass ${state.waterLastTime} · tap the bottle for another`
+                : "Tap the bottle for another"}
           </p>
         </div>
 
@@ -1199,7 +1203,7 @@ export function HealthView() {
                 >
                   <p
                     className="text-[11px] font-bold tracking-wider uppercase"
-                    style={{ color: m.id === "sat" ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
+                    style={{ color: m.id === WEEK_MEALS[todayIdx].id ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
                   >
                     {m.d}
                   </p>
