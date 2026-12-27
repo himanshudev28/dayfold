@@ -169,7 +169,7 @@ const RELATIVE = String.raw`${LEAD}\b((?:the\s+)?day\s+after\s+(?:tomorrow|tmrw)
 // "sat", "sun" and "wed" are words too, so on their own they need a time after them
 const SHORT_DAY = "mon|tues?|wed|thu(?:rs?)?|fri|sat|sun";
 const WEEKDAY = String.raw`(?:\b(?:on|by|due|next|this)\s+(${SHORT_DAY})\b|(?:\b(?:on|by|due|next|this)\s+)?\b(${DAY_NAMES.join("|")})\b|\b(mon|tues?|thu(?:rs?)?|fri|(?:wed|sat|sun)(?=,?\s+(?:(?:at\s+|@\s*)\d|\d{1,2}(?:[.:][0-5]\d)?\s*[ap]\.?m\b|\d{1,2}:[0-5]\d|(?:at\s+)?noon\b)))\b)`;
-const MORE_DAYS = new RegExp(String.raw`^\s*(?:[-–/,&+]|and\b|to\b)?\s*(?:${SHORT_DAY}|${DAY_NAMES.join("|")})\b`, "i");
+const MORE_DAYS = new RegExp(String.raw`^\s*(?:[-–/,&+]|(?:and|or|to)\b)?\s*(?:${SHORT_DAY}|${DAY_NAMES.join("|")})\b`, "i");
 
 // Day first. With no year and nothing like "on" before it, a dash reads as a range ("5-6 pm")
 // and a measure after it as a fraction ("1/2 cup")
@@ -189,7 +189,7 @@ const TIME_ALL = new RegExp(`${TIME_SUFFIXED}|${TIME_COLON}|${TIME_AT}|${TIME_NO
 const HOUR = String.raw`(\d{1,2})(?:[.:]([0-5]\d))?\s*(?:([ap])\.?m\b\.?)?`;
 // "6-7pm" · "10:00-11:30" · "from 3 to 5"
 const RANGE = new RegExp(
-  String.raw`(?:(\bfrom|\bat|@)\s*)?(?<![\d.,:/₹$€£-])\b${HOUR}\s*(?:[-–—]|\b(?:to|till|until)\b)\s*${HOUR}(?![\d/:-]|\.\d)`,
+  String.raw`(?:(\bfrom|\bbetween|\bat|@)\s*)?(?<![\d.,:/₹$€£-])\b${HOUR}\s*(?:[-–—]|\b(?:to|till|until)\b)\s*${HOUR}(?![\d/:-]|\.\d)`,
   "gi"
 );
 /** An am, pm or colon makes a pair of numbers a time without looking further. */
@@ -247,7 +247,7 @@ function readDate(text: string, todayKey: string): When {
     return { rest: cut(relative), date: addDays(todayKey, ahead) };
   }
 
-  const later = new RegExp(String.raw`\bin\s+${COUNT}\s+(day|week)s?\b`, "i").exec(text);
+  const later = new RegExp(String.raw`\bin\s+${COUNT}\s+(day|week)s?\b(?:['’]?s?\s+time\b)?`, "i").exec(text);
   const days = later ? countOf(later[1]) * (later[2].toLowerCase() === "week" ? 7 : 1) : 0;
   if (later && days <= 3660) return { rest: cut(later), date: addDays(todayKey, days) };
 
@@ -274,6 +274,8 @@ const JOINED = new RegExp(
 // "10-12 Jan" and "Jan 10-12" are days; "26 Dec 6-9" is not
 const BEFORE_MONTH = new RegExp(String.raw`^\s*(?:st|nd|rd|th)?\s*${MONTH}\b`, "i");
 const AFTER_MONTH = new RegExp(String.raw`(?<!\d(?:st|nd|rd|th)?\s+)\b${MONTH}\s+$`, "i");
+// "Wed 10-1": a word like "wed" is a day here too
+const AFTER_DAY = new RegExp(String.raw`\b(?:${SHORT_DAY})\s+$`, "i");
 
 /** Turns "Gym 6-7pm" into "Gym at 6:00pm" and 60 minutes. Null when no pair of numbers means hours. */
 function readRange(text: string, picked: boolean, todayKey: string): { rest: string; minutes: number } | null {
@@ -303,7 +305,8 @@ function readRange(text: string, picked: boolean, todayKey: string): { rest: str
       const others = `${before} ${after}`;
       if (others.search(TIME_ALL) >= 0) continue; // the line has its own time
       const named =
-        picked || (lead && !/from/i.test(lead)) || EVENING.test(text) || MORNING.test(text) || readDate(others, todayKey).date;
+        picked || (lead && /at|@/i.test(lead)) || EVENING.test(text) || MORNING.test(text) ||
+        AFTER_DAY.test(before) || readDate(others, todayKey).date;
       const alone = JOINED.test(after) || !readDate(before, todayKey).rest.trim();
       if (!named || !alone || minutes > 600) continue;
       if (COUNTED.test(before) || BEFORE_MONTH.test(after) || AFTER_MONTH.test(before)) continue;

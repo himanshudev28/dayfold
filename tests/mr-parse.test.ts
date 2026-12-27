@@ -83,6 +83,7 @@ describe("dates that were only half understood", () => {
     ["Party 26 Dec 2027", { kind: "task", title: "Party", date: "2027-12-26" }],
     ["Submit report in 3 days", { kind: "task", title: "Submit report", date: "2026-12-29" }],
     ["Submit report in two weeks", { kind: "task", title: "Submit report", date: "2027-01-09" }],
+    ["Submit report in a week's time", { kind: "task", title: "Submit report", date: "2027-01-02" }],
   ])("%s", (text, expected) => {
     expect(run(text)).toEqual(expected);
   });
@@ -96,6 +97,7 @@ describe("dates that were only half understood", () => {
     ["Brunch Sun 11:30", "Brunch|2026-12-27|11:30"],
     // Several days cannot be set up, so they stay in the title
     ["Gym Mon-Fri at 7", "Gym Mon-Fri|2026-12-28|19:00"],
+    ["Meeting Mon or Tue 5pm", "Meeting Mon or Tue|2026-12-28|17:00"],
     ["Gym every Mon at 7", "Gym every Mon|2026-12-28|19:00"],
   ])("%s", (text, expected) => {
     expect(event(text)).toBe(expected);
@@ -130,6 +132,9 @@ describe("time ranges", () => {
     ["Party 9-1 tonight", "Party|2026-12-26|21:00|240"],
     ["Work 9-5 today", "Work|2026-12-26|09:00|480"],
     ["Party 26 Dec 6-9", "Party|2026-12-26|18:00|180"],
+    ["Exam Mon 10-1", "Exam|2026-12-28|10:00|180"],
+    ["Exam Wed 10-1", "Exam|2026-12-30|10:00|180"],
+    ["Gym between 6-7pm", "Gym|2026-12-26|18:00|60"],
     ["Tomorrow 10-11 standup", "standup|2026-12-27|10:00|60"],
   ])("%s", (text, expected) => {
     expect(span(text)).toBe(expected);
