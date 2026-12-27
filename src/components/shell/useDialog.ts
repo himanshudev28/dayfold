@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
-const FOCUSABLE = ["button", "[href]", 'input:not([type="file"])', "textarea", "select", "[tabindex]"]
+/** What Tab stops at in a dialog. */
+export const FOCUSABLE = ["button", "[href]", 'input:not([type="file"])', "textarea", "select", "[tabindex]"]
   .map((what) => `${what}:not([disabled]):not([tabindex="-1"])`)
   .join(", ");
 
