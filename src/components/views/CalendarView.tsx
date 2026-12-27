@@ -18,7 +18,7 @@ import { formatClock } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatMoney } from "@/lib/money";
-import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
+import { BillItem, CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -51,7 +51,7 @@ const MAX_PILLS = 3;
 // Calendar events carry a start time but no length, so count each timed one as an hour
 const DEFAULT_EVENT_MIN = 60;
 
-// Week view hour grid
+// Week view hour grid, which grows for a week with something earlier or later
 const WEEK_FIRST_HOUR = 6;
 const WEEK_LAST_HOUR = 22;
 const HOUR_PX = 46;
@@ -107,7 +107,17 @@ function eventMeta(ev: CalendarEvent) {
   return `${when} · ${ev.weekly ? "Every week" : "Your event"}`;
 }
 
-function buildItems(
+/**
+ * Whether a bill's entry on `date` is paid. The flag is about the current
+ * month, so an entry from an earlier one goes by the last month that was paid.
+ */
+function billPaidOn(bill: BillItem, date: string, todayKey: string) {
+  const thisMonth = monthKey(todayKey);
+  if (monthKey(date) >= thisMonth) return bill.paid;
+  return (bill.paid ? thisMonth : (bill.paidMonth ?? "")) >= monthKey(date);
+}
+
+export function buildItems(
   { calendarEvents, tasks, laterTasks, blocks, bills, birthdays, days }: PlannerState,
   todayKey: string,
   months: string[]
@@ -137,6 +147,10 @@ function buildItems(
   }
   for (const ev of calendarEvents) {
     const [h, m] = ev.time ? ev.time.split(":").map(Number) : [];
+    const bill = ev.billId ? bills.find((b) => b.id === ev.billId) : undefined;
+    const paid = bill !== undefined && billPaidOn(bill, ev.date, todayKey);
+    // A tick here would pay this month's bill, not the one from back then
+    const closed = Boolean(ev.billId) && monthKey(ev.date) < monthKey(todayKey);
     push(ev.date, {
       key: `event-${ev.id}`,
       id: ev.id,
@@ -146,11 +160,9 @@ function buildItems(
       tone: ev.tone,
       startMin: ev.time ? h * 60 + m : undefined,
       durationMin: ev.time ? DEFAULT_EVENT_MIN : 0,
-      tickable: ev.kind === "bill" || ev.kind === "task",
-      done: ev.billId
-        ? Boolean(bills.find((b) => b.id === ev.billId)?.paid)
-        : Boolean(ev.done),
-      meta: eventMeta(ev),
+      tickable: !closed && (ev.kind === "bill" || ev.kind === "task"),
+      done: ev.billId ? paid : Boolean(ev.done),
+      meta: closed ? `All day · Bill · ${paid ? "Paid" : "Not paid"}` : eventMeta(ev),
       billId: ev.billId,
     });
   }
@@ -258,6 +270,15 @@ function buildItems(
   // All-day first, then by start time (sort is stable, so insertion order breaks ties)
   for (const list of byDate.values()) list.sort((a, z) => (a.startMin ?? -1) - (z.startMin ?? -1));
   return byDate;
+}
+
+/** The hours a week has to show so that every timed item is on the grid. */
+function weekHours(items: CalItem[]) {
+  const timed = items.flatMap((i) => (i.startMin === undefined ? [] : { start: i.startMin, end: i.startMin + i.durationMin }));
+  return {
+    firstHour: Math.min(WEEK_FIRST_HOUR, ...timed.map((t) => Math.floor(t.start / 60))),
+    lastHour: Math.min(24, Math.max(WEEK_LAST_HOUR, ...timed.map((t) => Math.ceil(t.end / 60)))),
+  };
 }
 
 /** Side-by-side lanes for overlapping timed items (input is already sorted by start). */
@@ -484,8 +505,9 @@ export function CalendarView() {
   const bookedLabel = `${bookedHours.toFixed(1).replace(/\.0$/, "")}h booked`;
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const weekTop = (min: number) => ((min - WEEK_FIRST_HOUR * 60) / 60) * HOUR_PX;
-  const weekHeight = (WEEK_LAST_HOUR - WEEK_FIRST_HOUR) * HOUR_PX;
+  const { firstHour, lastHour } = weekHours(weekDates.flatMap((date) => itemsByDate.get(date) ?? []));
+  const weekTop = (min: number) => ((min - firstHour * 60) / 60) * HOUR_PX;
+  const weekHeight = (lastHour - firstHour) * HOUR_PX;
 
   const focusAddInput = (date: string) => {
     setSelectedDate(date);
@@ -901,13 +923,13 @@ export function CalendarView() {
               ))}
 
               <div className="relative mt-3" style={{ height: weekHeight }}>
-                {Array.from({ length: WEEK_LAST_HOUR - WEEK_FIRST_HOUR }, (_, i) => (
+                {Array.from({ length: lastHour - firstHour }, (_, i) => (
                   <span
                     key={i}
                     className="absolute right-2 -translate-y-1/2 text-[10.5px] tabular-nums text-[var(--dl-ink-3)]"
                     style={{ top: i * HOUR_PX }}
                   >
-                    {pad(i + WEEK_FIRST_HOUR)}:00
+                    {pad(i + firstHour)}:00
                   </span>
                 ))}
               </div>

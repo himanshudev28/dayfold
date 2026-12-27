@@ -12,6 +12,7 @@ import {
   Plus,
   Sparkles,
   Target,
+  Trash2,
 } from "lucide-react";
 import { TONE_HEX } from "@/lib/seed";
 import { newId, usePlanner } from "@/lib/store";
@@ -32,7 +33,7 @@ import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { GoalDetailDrawer } from "@/components/shared/Drawers";
 import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
-import { GoalItem } from "@/lib/types";
+import { GoalItem, ToneKey } from "@/lib/types";
 
 const FLAG_POSITIONS = [
   { x: 108, y: 274 },
@@ -41,7 +42,8 @@ const FLAG_POSITIONS = [
   { x: 406, y: 128 },
 ];
 
-const MILESTONE_MONTHS = [
+/** The demo's year of ticked milestones. */
+const DEMO_MONTHS = [
   { m: "Jan", count: 2 },
   { m: "Feb", count: 3 },
   { m: "Mar", count: 1 },
@@ -56,51 +58,9 @@ const MILESTONE_MONTHS = [
   { m: "Dec", count: 3 },
 ];
 
-const POSTCARDS = [
-  {
-    id: "tr1",
-    loc: "Palolem, Goa",
-    stamp: "JAN",
-    iso: "2027-01-10",
-    title: "Goa trip",
-    date: "10 Jan 2027",
-    kind: "beach" as const,
-    packing: [
-      { id: "p1", text: "Passport & boarding pass", done: true },
-      { id: "p2", text: "Linen shirts", done: false },
-      { id: "p3", text: "Reef-safe sunscreen", done: false },
-      { id: "p4", text: "Book: Paper Moons", done: true },
-    ],
-  },
-  {
-    id: "tr2",
-    loc: "Udaipur",
-    stamp: "FEB",
-    iso: "2027-02-06",
-    title: "Ana's wedding",
-    date: "6 Feb 2027",
-    kind: "palace" as const,
-    packing: [
-      { id: "p5", text: "Kurta & stole", done: false },
-      { id: "p6", text: "Wedding gift card", done: true },
-      { id: "p7", text: "Flight check-in", done: false },
-    ],
-  },
-  {
-    id: "tr3",
-    loc: "Riverside 21k",
-    stamp: "MAR",
-    iso: "2027-03-14",
-    title: "Half marathon",
-    date: "14 Mar 2027",
-    kind: "race" as const,
-    packing: [
-      { id: "p8", text: "Race bib & pins", done: false },
-      { id: "p9", text: "Carbon racers", done: true },
-      { id: "p10", text: "Electrolyte gels", done: false },
-    ],
-  },
-];
+/** The drawing on a trip's postcard: a beach for blue trips, hills for green ones, a palace for the rest. */
+const postcardArt = (tone: ToneKey) =>
+  tone === "sky" || tone === "blue" ? "beach" : tone === "green" ? "hills" : "palace";
 
 interface WeekChip {
   id: string;
@@ -159,6 +119,8 @@ export function PlansView() {
     setWeekPlan,
     moveWeekPlanChip,
     togglePacked,
+    showToast,
+    dismissToast,
   } = usePlanner();
   const [subTab, setSubTab] = useState<"goals" | "trips" | "week" | "review">("goals");
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -186,7 +148,7 @@ export function PlansView() {
 
   const selectedGoal =
     state.goals.find((g) => g.id === state.selectedGoalId) ??
-    state.goals[0] ?? { id: "", shortTitle: "", title: "No goals yet", tagline: "", tone: "blue" as const, milestones: [] };
+    state.goals[0] ?? { id: "", shortTitle: "", title: "No goals yet", tagline: "Tap New goal to add the first.", tone: "blue" as const, milestones: [] };
 
   const totalMilestones = state.goals.reduce((s, g) => s + g.milestones.length, 0);
   const doneMilestones = state.goals.reduce(
@@ -195,13 +157,23 @@ export function PlansView() {
   );
   const overallPct = Math.round((doneMilestones / Math.max(1, totalMilestones)) * 100);
 
+  // A planner does not store when a milestone was ticked: outside the demo they
+  // count as this month, as they do in the goal's drawer
+  const thisMonth = fromKey(todayKey).getMonth();
+  const isDemo = state.goals.some((g) => /^goal\d$/.test(g.id));
+  const months = isDemo
+    ? DEMO_MONTHS
+    : DEMO_MONTHS.map(({ m }, i) => ({ m, count: i === thisMonth ? doneMilestones : 0 }));
+  const barTop = Math.max(6, 2 * Math.ceil(Math.max(...months.map((m) => m.count)) / 2));
+
   // Running cumulative total for line chart overlay
-  const cumulativePts = MILESTONE_MONTHS.reduce<number[]>((acc, m) => {
+  const cumulativePts = months.reduce<number[]>((acc, m) => {
     const prev = acc.length ? acc[acc.length - 1] : 0;
     acc.push(prev + m.count);
     return acc;
   }, []);
-  const maxCum = cumulativePts[cumulativePts.length - 1] || 1;
+  const totalSteps = cumulativePts[cumulativePts.length - 1];
+  const maxCum = totalSteps || 1;
 
   const weekDates = weekKeys(todayKey);
   const weekPlan = weekDates.map((key, i) => ({
@@ -218,6 +190,36 @@ export function PlansView() {
     announce(`${title} moved to ${WEEKDAY_SHORT[weekdayIndex(to)]} ${formatDayMonth(to)}`);
   };
 
+  // Undo adds to the list as it is by then, not as it was
+  const planNow = useRef(state.weekPlan);
+  useLayoutEffect(() => {
+    planNow.current = state.weekPlan;
+  }, [state.weekPlan]);
+
+  const removeChip = (chip: WeekChip, day: string) => {
+    setMovingChipId(null);
+    setWeekPlan(day, (state.weekPlan[day] ?? []).filter((c) => c.id !== chip.id));
+    announce(`${chip.t} removed`);
+    showToast({
+      title: "Plan removed",
+      subtitle: chip.t,
+      tone: "coral",
+      icon: "check",
+      action: {
+        label: "Undo",
+        run: () => {
+          setWeekPlan(day, [...(planNow.current[day] ?? []), chip]);
+          dismissToast();
+        },
+      },
+    });
+  };
+
+  const renameChip = (chip: WeekChip, day: string, title: string) => {
+    if (!title.trim() || title.trim() === chip.t) return;
+    setWeekPlan(day, (state.weekPlan[day] ?? []).map((c) => (c.id === chip.id ? { ...c, t: title.trim() } : c)));
+  };
+
   const addWeekChip = (e: React.FormEvent) => {
     e.preventDefault();
     if (!planInput.trim()) return;
@@ -230,18 +232,17 @@ export function PlansView() {
 
   const weekPlanCount = weekPlan.reduce((n, d) => n + d.items.length, 0);
 
-  // Trips held in the planner count down with it; the rest from their own date
-  const postcards = POSTCARDS.map((card) => {
-    const trip = state.trips.find((t) => t.id === card.id);
-    const iso = trip ? addDays(todayKey, trip.daysAway) : card.iso;
+  const postcards = state.trips.map((trip) => {
+    const iso = addDays(todayKey, trip.daysAway);
     return {
-      ...card,
-      days: Math.max(0, diffDays(todayKey, iso)),
+      ...trip,
+      art: postcardArt(trip.tone),
+      days: Math.max(0, trip.daysAway),
       stamp: formatDayMonth(iso).split(" ")[1].toUpperCase(),
       date: `${formatDayMonth(iso)} ${iso.slice(0, 4)}`,
     };
   });
-  const nextTrip = [...postcards].filter((c) => c.days > 0).sort((a, b) => a.days - b.days)[0];
+  const nextTrip = postcards.filter((c) => c.daysAway >= 0).sort((a, b) => a.daysAway - b.daysAway)[0];
 
   const thisWeek = weekStart(todayKey);
   const savedReviews = Object.entries(state.weeklyReviews)
@@ -304,7 +305,7 @@ export function PlansView() {
       <div role="tablist" aria-label="Plans sections" className="inline-flex flex-wrap items-center gap-1 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1">
         {[
           { id: "goals", label: "Goals", count: state.goals.length },
-          { id: "trips", label: "Trips & events", count: POSTCARDS.length },
+          { id: "trips", label: "Trips & events", count: postcards.length },
           { id: "week", label: "This week" },
           { id: "review", label: "Weekly review" },
         ].map((t) => (
@@ -501,14 +502,16 @@ export function PlansView() {
                     </h3>
                     <p className="text-[12.5px] text-[var(--dl-ink-2)]">{selectedGoal.tagline}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerGoal(selectedGoal)}
-                    className="dl-btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--dl-primary)]"
-                  >
-                    <ArrowUpRight className="h-3 w-3" />
-                    Open
-                  </button>
+                  {selectedGoal.id && (
+                    <button
+                      type="button"
+                      onClick={() => setDrawerGoal(selectedGoal)}
+                      className="dl-btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--dl-primary)]"
+                    >
+                      <ArrowUpRight className="h-3 w-3" />
+                      Open
+                    </button>
+                  )}
                 </div>
 
                 <div className="mt-3 h-1.5 w-full rounded-full bg-[var(--dl-track)] overflow-hidden">
@@ -628,7 +631,7 @@ export function PlansView() {
                 </div>
                 <div className="text-right">
                   <span className="dl-font-display text-[32px] leading-none text-[var(--dl-ink)]">
-                    {maxCum}
+                    {totalSteps}
                   </span>
                   <span className="text-[11px] text-[var(--dl-ink-3)] ml-1">steps</span>
                 </div>
@@ -649,8 +652,8 @@ export function PlansView() {
                     <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
                   </linearGradient>
                 </defs>
-                {[0, 3, 6].map((tick) => {
-                  const y = 174 - (tick / 6) * 145;
+                {[0, barTop / 2, barTop].map((tick) => {
+                  const y = 174 - (tick / barTop) * 145;
                   return (
                     <g key={tick}>
                       <line x1="24" y1={y} x2="588" y2={y} stroke="var(--dl-line)" strokeWidth="1" />
@@ -670,9 +673,9 @@ export function PlansView() {
                 />
 
                 {/* Bars */}
-                {MILESTONE_MONTHS.map((bar, i) => {
+                {months.map((bar, i) => {
                   const x = 40 + i * 46;
-                  const h = (bar.count / 6) * 145;
+                  const h = (bar.count / barTop) * 145;
                   const isHov = hoveredMsIdx === i;
                   const dim = hoveredMsIdx !== null && !isHov;
                   return (
@@ -700,7 +703,7 @@ export function PlansView() {
                         width="20"
                         height={h}
                         rx="6"
-                        fill={i === 11 ? "#ef5d7c" : "url(#mcBarGrad)"}
+                        fill={i === thisMonth ? "#ef5d7c" : "url(#mcBarGrad)"}
                         opacity={dim ? 0.35 : 1}
                         className="dl-bar-rise"
                         style={{ animationDelay: `${i * 35}ms`, transition: "opacity 0.16s ease" }}
@@ -773,6 +776,12 @@ export function PlansView() {
             </div>
           </div>
 
+          {postcards.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-6 text-center text-[13px] text-[var(--dl-ink-3)]">
+              No trips planned yet.
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {postcards.map((card) => {
               const flipped = !!flippedCards[card.id];
@@ -785,16 +794,17 @@ export function PlansView() {
                       setFlippedCards((p) => ({ ...p, [card.id]: !p[card.id] }))
                     }
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        setFlippedCards((p) => ({ ...p, [card.id]: !p[card.id] }));
-                      }
+                      // A key pressed on the packing list is meant for its buttons
+                      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                      e.preventDefault();
+                      setFlippedCards((p) => ({ ...p, [card.id]: !p[card.id] }));
                     }}
                     className="relative h-full w-full transform-style-3d transition-transform duration-500 cursor-pointer"
                     style={{ transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)" }}
                   >
                     {/* Front Postcard */}
                     <div className="dl-light absolute inset-0 overflow-hidden rounded-[22px] backface-hidden shadow-md">
-                      {card.kind === "beach" && (
+                      {card.art === "beach" && (
                         <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
                           <defs>
                             <linearGradient id="goaSky" x1="0" y1="0" x2="0" y2="1">
@@ -819,7 +829,7 @@ export function PlansView() {
                           </g>
                         </svg>
                       )}
-                      {card.kind === "palace" && (
+                      {card.art === "palace" && (
                         <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
                           <defs>
                             <linearGradient id="udSky" x1="0" y1="0" x2="0" y2="1">
@@ -839,7 +849,7 @@ export function PlansView() {
                           <rect x="238" y="156" width="14" height="34" rx="7" fill="#ffe6f4" />
                         </svg>
                       )}
-                      {card.kind === "race" && (
+                      {card.art === "hills" && (
                         <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
                           <defs>
                             <linearGradient id="rcSky" x1="0" y1="0" x2="0" y2="1">
@@ -852,12 +862,16 @@ export function PlansView() {
                           {/* Road */}
                           <polygon points="10,280 185,152 215,152 170,280" fill="#b4bcd0" />
                           {/* Finish arch */}
-                          <rect x="180" y="102" width="6" height="62" fill="#4f5c78" />
-                          <rect x="272" y="102" width="6" height="62" fill="#4f5c78" />
-                          <rect x="176" y="100" width="108" height="22" rx="4" fill="#0e9f6e" />
-                          <text x="230" y="115" textAnchor="middle" fontSize="11" fontWeight="800" fill="#fff">
-                            FINISH
-                          </text>
+                          {/\b(race|run|marathon)\b/i.test(card.title) && (
+                            <>
+                              <rect x="180" y="102" width="6" height="62" fill="#4f5c78" />
+                              <rect x="272" y="102" width="6" height="62" fill="#4f5c78" />
+                              <rect x="176" y="100" width="108" height="22" rx="4" fill="#0e9f6e" />
+                              <text x="230" y="115" textAnchor="middle" fontSize="11" fontWeight="800" fill="#fff">
+                                FINISH
+                              </text>
+                            </>
+                          )}
                           <polygon points="36,158 36,118 58,125 36,133" fill="#e5486a" />
                           <line x1="36" y1="158" x2="36" y2="180" stroke="#3a435a" strokeWidth="2" />
                         </svg>
@@ -865,7 +879,7 @@ export function PlansView() {
 
                       {/* Top pills & stamp */}
                       <div className="absolute top-3.5 left-3.5 rounded-full bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#0e1530] shadow-xs">
-                        {card.loc}
+                        {card.location}
                       </div>
                       <div className="absolute top-3.5 right-3.5 flex h-12 w-10 flex-col items-center justify-center rounded-md border-2 border-dashed border-white bg-white/95 text-[#3451e8] shadow-sm rotate-3">
                         <Plane className="h-3.5 w-3.5" />
@@ -941,7 +955,7 @@ export function PlansView() {
                 <div>
                   <h2 className="dl-label">This week</h2>
                   <p className="text-[12px] text-[var(--dl-ink-2)]">
-                    {weekPlanCount} {weekPlanCount === 1 ? "plan" : "plans"} · drag a chip, or tap it, to move it
+                    {weekPlanCount} {weekPlanCount === 1 ? "plan" : "plans"} · drag a chip to move it, or tap it to change it
                   </p>
                 </div>
               </div>
@@ -1048,13 +1062,18 @@ export function PlansView() {
                           data-chip={item.id}
                           role="button"
                           tabIndex={0}
-                          aria-label={`${item.t}, ${col.day}. Left and right arrow keys move it, Enter lists the days`}
+                          aria-label={`${item.t}, ${col.day}. Left and right arrow keys move it, Enter opens its options, Delete removes it`}
                           aria-expanded={movingChipId === item.id}
                           onClick={() => setMovingChipId(movingChipId === item.id ? null : item.id)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
                               setMovingChipId(movingChipId === item.id ? null : item.id);
+                              return;
+                            }
+                            if (e.key === "Delete" || e.key === "Backspace") {
+                              e.preventDefault();
+                              removeChip(item, col.key);
                               return;
                             }
                             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -1084,28 +1103,50 @@ export function PlansView() {
                           <span className="truncate">{item.t}</span>
                         </div>
                         {movingChipId === item.id && (
-                          <select
-                            aria-label={`Move ${item.t} to`}
-                            value={col.key}
-                            onChange={(e) => {
-                              setMovingChipId(null);
-                              refocusChip.current = { id: item.id, old: document.querySelector(`[data-chip="${CSS.escape(item.id)}"]`) };
-                              moveChip(item.id, item.t, e.target.value);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key !== "Escape") return;
-                              setMovingChipId(null);
-                              // The chip stays put, so focus it straight away
-                              document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(item.id)}"]`)?.focus();
-                            }}
-                            className="dl-input mt-1 h-8 w-full cursor-pointer text-[12px]"
-                          >
-                            {weekPlan.map((d) => (
-                              <option key={d.key} value={d.key}>
-                                {d.day} {d.num}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="mt-1 space-y-1">
+                            <input
+                              aria-label={`Rename ${item.t}`}
+                              defaultValue={item.t}
+                              onBlur={(e) => renameChip(item, col.key, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.currentTarget.blur();
+                              }}
+                              className="dl-input h-8 w-full text-[12px]"
+                            />
+                            <div className="flex items-center gap-1">
+                              <select
+                                aria-label={`Move ${item.t} to`}
+                                value={col.key}
+                                onChange={(e) => {
+                                  setMovingChipId(null);
+                                  refocusChip.current = { id: item.id, old: document.querySelector(`[data-chip="${CSS.escape(item.id)}"]`) };
+                                  moveChip(item.id, item.t, e.target.value);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key !== "Escape") return;
+                                  setMovingChipId(null);
+                                  // The chip stays put, so focus it straight away
+                                  document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(item.id)}"]`)?.focus();
+                                }}
+                                className="dl-input h-8 min-w-0 flex-1 cursor-pointer text-[12px]"
+                              >
+                                {weekPlan.map((d) => (
+                                  <option key={d.key} value={d.key}>
+                                    {d.day} {d.num}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item.t}`}
+                                title="Remove"
+                                onClick={() => removeChip(item, col.key)}
+                                className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-coral)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         )}
                         </div>
                       ))}

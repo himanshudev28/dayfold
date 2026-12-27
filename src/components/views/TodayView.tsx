@@ -43,14 +43,24 @@ import {
 } from "@/lib/schedule";
 import { useLocalFile } from "@/components/books/useLocalFile";
 import { TONE_HEX } from "@/lib/seed";
-import { WEEKDAY_SHORT, addDays, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
+import { WEEKDAY_SHORT, addDays, formatDayMonth, formatWeekday, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
 import { recordFor, weekRecords } from "@/lib/day";
 import { billDue } from "./billDue";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatMoney } from "@/lib/money";
-import { ScheduleBlock, ToneKey, ViewId } from "@/lib/types";
-import { HeroScene } from "./HeroScene";
+import {
+  BillItem,
+  BirthdayItem,
+  ContactBubble,
+  PlantItem,
+  ScheduleBlock,
+  SharedListItem,
+  ToneKey,
+  TripItem,
+  ViewId,
+} from "@/lib/types";
+import { HeroScene, todaysEvents } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { announce } from "@/components/shared/announce";
 
@@ -93,6 +103,14 @@ const DAY_GRADIENT: Record<ToneKey, string> = {
   ink: "linear-gradient(150deg, #3a4370 0%, #0e1530 100%)",
 };
 
+/**
+ * The latest a block may start when it is moved here: it ends with the track,
+ * and 22:00 is the latest start the planner stores. One that is already later
+ * keeps its place, so a move to the right never takes it back.
+ */
+const latestStart = (b: ScheduleBlock) =>
+  Math.max(b.startMin, Math.min(22 * 60, Math.floor((DAY_START_MIN + TRACK_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN));
+
 interface DragPreview {
   id: string;
   startX: number; // pointer x relative to the track, so scrolling mid-drag stays accurate
@@ -107,20 +125,25 @@ interface DragPreview {
  * render per pixel). Local state only changes when the snapped 15-minute slot
  * changes, and the planner store is written once, on drop.
  */
-function DayTimeline({
+export function DayTimeline({
   blocks,
+  events,
   nowMin,
   nowLabel,
   currentId,
   onMove,
   onOpen,
+  onOpenEvent,
 }: {
   blocks: ScheduleBlock[];
+  /** From the Calendar: shown in their place, but not moved here. */
+  events: ScheduleBlock[];
   nowMin: number;
   nowLabel: string;
   currentId?: string;
   onMove: (id: string, startMin: number) => void;
   onOpen: (id: string) => void;
+  onOpenEvent: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -231,8 +254,7 @@ function DayTimeline({
     const dx = e.clientX - rect.left - drag.preview.startX;
     if (!drag.preview.moved && Math.abs(dx) <= DRAG_THRESHOLD_PX) return;
 
-    const latest = Math.floor((DAY_END_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN;
-    const clamp = (min: number) => Math.max(DAY_START_MIN, Math.min(latest, min));
+    const clamp = (min: number) => Math.max(DAY_START_MIN, Math.min(latestStart(b), min));
     const raw = clamp(drag.preview.origStart + (dx / rect.width) * TRACK_MIN);
     const previewStart = clamp(Math.round(raw / SNAP_MIN) * SNAP_MIN);
 
@@ -270,14 +292,14 @@ function DayTimeline({
 
   const laneById: Record<string, number> = {};
   const laneEnds: number[] = [];
-  const laneOrder = [...blocks].sort((a, z) => {
+  const laneOrder = [...blocks, ...events].sort((a, z) => {
     const as = dragPreview?.id === a.id ? dragPreview.previewStart : a.startMin;
     const zs = dragPreview?.id === z.id ? dragPreview.previewStart : z.startMin;
     if (as !== zs) return as - zs;
     return a.id.localeCompare(z.id);
   });
   for (const b of laneOrder) {
-    const start = dragPreview?.id === b.id ? dragPreview.previewStart : b.startMin;
+    const start = dragPreview?.id === b.id ? dragPreview.previewStart : Math.max(b.startMin, DAY_START_MIN);
     const end = start + Math.max(b.durationMin, MIN_BLOCK_MIN);
     let lane = laneEnds.findIndex((le) => le <= start);
     if (lane === -1) {
@@ -379,10 +401,8 @@ function DayTimeline({
                     }
                     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                       e.preventDefault();
-                      const latest = Math.floor((DAY_END_MIN - b.durationMin) / SNAP_MIN) * SNAP_MIN;
                       const step = e.key === "ArrowLeft" ? -SNAP_MIN : SNAP_MIN;
-                      // 22:00 is the latest start the planner stores
-                      const to = Math.max(DAY_START_MIN, Math.min(latest, 22 * 60, b.startMin + step));
+                      const to = Math.max(DAY_START_MIN, Math.min(latestStart(b), b.startMin + step));
                       if (to !== b.startMin) move(b.id, to);
                     }
                   }}
@@ -443,6 +463,32 @@ function DayTimeline({
             </React.Fragment>
           );
         })}
+
+        {events.map((e) => (
+          <button
+            key={e.id}
+            type="button"
+            onClick={onOpenEvent}
+            aria-label={`${e.title}, ${formatClock(e.startMin)}, from the Calendar`}
+            title={`${e.title} (${formatClock(e.startMin)}) · Tap to open the Calendar`}
+            className={`absolute h-[66px] cursor-pointer overflow-hidden rounded-[18px] border px-3 py-2.5 text-left ${
+              e.done || e.startMin + e.durationMin <= nowMin ? "opacity-60" : ""
+            }`}
+            style={{
+              top: `${LANE_TOP + (laneById[e.id] ?? 0) * LANE_STRIDE}px`,
+              // One before 06:00 waits at the start of the track
+              left: pct(Math.max(0, e.startMin - DAY_START_MIN)),
+              width: `max(${MIN_BLOCK_PX}px, calc(${pct(e.durationMin)} - 4px))`,
+              background: `var(--dl-soft-${e.tone})`,
+              borderColor: `color-mix(in srgb, var(--dl-tone-${e.tone}) 30%, transparent)`,
+              color: `var(--dl-tone-${e.tone})`,
+              transition: "top 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          >
+            <span className="line-clamp-2 text-[12px] leading-tight font-semibold">{e.title}</span>
+            <span className="mt-0.5 block truncate text-[10.5px] opacity-80">{formatClock(e.startMin)} · Calendar</span>
+          </button>
+        ))}
 
         {/* Current time: the line marks the exact minute, the pill stays inside the track */}
         {nowMin >= DAY_START_MIN && (
@@ -538,8 +584,15 @@ function BusyHours({ blocks, nowMin }: { blocks: ScheduleBlock[]; nowMin: number
   );
 }
 
+/** How many rows show before the rest goes behind the +N pill. */
+const ATTENTION_ROWS = 5;
+
 interface AttentionRow {
   id: string;
+  /** Whether it waits on you now. */
+  due: boolean;
+  /** Days until it matters; the lowest comes first. */
+  inDays: number;
   title: string;
   sub: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -549,7 +602,7 @@ interface AttentionRow {
   action?: { label: string; run: (e: React.MouseEvent) => void };
 }
 
-function NeedsAttention() {
+export function NeedsAttention() {
   const {
     state,
     waterPlant,
@@ -561,157 +614,152 @@ function NeedsAttention() {
     todayKey,
   } = usePlanner();
   const [expanded, setExpanded] = useState(false);
+  // A row that was ticked here stays, in its place, for as long as the page is open
+  const [ticked, setTicked] = useState<Record<string, number>>({});
 
-  const plantRow = (id: string): AttentionRow[] => {
-    const plant = state.plants.find((p) => p.id === id);
-    if (!plant) return [];
+  const plantRow = (plant: PlantItem): AttentionRow => {
     const due = plant.daysUntilWater;
     const done = due > 0;
     const late = Math.abs(due);
-    return [
-      {
-        id: plant.id,
-        title: `Water ${plant.name}`,
-        sub: done
-          ? `Watered · next in ${due} ${due === 1 ? "day" : "days"}`
-          : late === 0
-          ? "Due today"
-          : `${late} ${late === 1 ? "day" : "days"} late`,
-        icon: Flower2,
-        tone: "green",
-        view: "family",
-        done,
-        action: {
-          label: "Watered",
-          run: (e) => {
-            // Watering can't be undone, so a second tap just reassures
-            if (done) {
-              showToast({
-                title: `${plant.name} is happy`,
-                subtitle: `Next drink in ${due} ${due === 1 ? "day" : "days"}.`,
-                tone: "green",
-                icon: "plant",
-              });
-              return;
-            }
-            waterPlant(plant.id);
-            triggerBurst(e, "Watered! 🌱", 740);
-          },
+    return {
+      id: plant.id,
+      due: !done,
+      inDays: due,
+      title: `Water ${plant.name}`,
+      sub: done
+        ? `Watered · next in ${due} ${due === 1 ? "day" : "days"}`
+        : late === 0
+        ? "Due today"
+        : `${late} ${late === 1 ? "day" : "days"} late`,
+      icon: Flower2,
+      tone: "green",
+      view: "family",
+      done,
+      action: {
+        label: "Watered",
+        run: (e) => {
+          // Watering can't be undone, so a second tap just reassures
+          if (done) {
+            showToast({
+              title: `${plant.name} is happy`,
+              subtitle: `Next drink in ${due} ${due === 1 ? "day" : "days"}.`,
+              tone: "green",
+              icon: "plant",
+            });
+            return;
+          }
+          waterPlant(plant.id);
+          triggerBurst(e, "Watered! 🌱", 740);
         },
       },
-    ];
+    };
   };
 
-  const billRow = (id: string): AttentionRow[] => {
-    const bill = state.bills.find((b) => b.id === id);
-    if (!bill) return [];
-    return [
-      {
-        id: bill.id,
-        title: `${bill.name} · ${formatMoney(bill.amount)}`,
-        sub: bill.paid ? "Paid" : billDue(bill, todayKey).label,
-        icon: ReceiptText,
-        tone: "sun",
-        view: "money",
-        done: bill.paid,
-        action: {
-          label: bill.paid ? "Paid" : "Mark as paid",
-          run: (e) => {
-            payBill(bill.id);
-            if (!bill.paid) triggerBurst(e, "Paid! 💸", 760);
-          },
+  const billRow = (bill: BillItem): AttentionRow => {
+    const { days, label } = billDue(bill, todayKey);
+    return {
+      id: bill.id,
+      due: !bill.paid && days <= 7,
+      inDays: days,
+      title: `${bill.name} · ${formatMoney(bill.amount)}`,
+      sub: bill.paid ? "Paid" : label,
+      icon: ReceiptText,
+      tone: "sun",
+      view: "money",
+      done: bill.paid,
+      action: {
+        label: bill.paid ? "Paid" : "Mark as paid",
+        run: (e) => {
+          payBill(bill.id);
+          if (!bill.paid) triggerBurst(e, "Paid! 💸", 760);
         },
       },
-    ];
+    };
   };
 
-  const chore = state.sharedLists.find((i) => i.id === "sl2");
-  const ana = state.birthdays.find((b) => b.id === "bd1");
-  const mum = state.contacts.find((c) => c.id === "c1");
-  const trip = state.trips[0];
-  const toPack = trip ? trip.packing.filter((p) => !p.done).length : 0;
+  // A chore has no date: it comes after what is due by tomorrow
+  const choreRow = (chore: SharedListItem): AttentionRow => ({
+    id: chore.id,
+    due: !chore.done,
+    inDays: 2,
+    title: chore.text,
+    sub: chore.done ? "Done" : "Your chore",
+    icon: Wrench,
+    tone: "violet",
+    view: "family",
+    done: chore.done,
+    action: {
+      label: "Done",
+      run: (e) => {
+        toggleSharedListItem(chore.id);
+        if (!chore.done) triggerBurst(e, "Done! ✨", 780);
+      },
+    },
+  });
 
-  const main: AttentionRow[] = [
-    ...plantRow("pl1"),
-    ...plantRow("pl3"),
-    ...billRow("bl1"),
-    ...(chore
-      ? [
-          {
-            id: chore.id,
-            title: chore.text,
-            sub: chore.done ? "Done" : "Your chore",
-            icon: Wrench,
-            tone: "violet" as const,
-            view: "family" as const,
-            done: chore.done,
-            action: {
-              label: "Done",
-              run: (e: React.MouseEvent) => {
-                toggleSharedListItem(chore.id);
-                if (!chore.done) triggerBurst(e, "Done! ✨", 780);
-              },
-            },
-          },
-        ]
-      : []),
-    ...(ana
-      ? [
-          {
-            id: ana.id,
-            title: `${ana.name}'s birthday · turns ${ana.turns}`,
-            sub: ana.daysLeft === 0 ? "Today" : `In ${ana.daysLeft} ${ana.daysLeft === 1 ? "day" : "days"}`,
-            icon: Cake,
-            tone: "pink" as const,
-            view: "family" as const,
-            done: false,
-          },
-        ]
-      : []),
-  ];
+  const birthdayRow = (person: BirthdayItem): AttentionRow => ({
+    id: person.id,
+    due: person.daysLeft <= 14,
+    inDays: person.daysLeft,
+    title: `${person.name}'s birthday · turns ${person.turns}`,
+    sub: person.daysLeft === 0 ? "Today" : `In ${person.daysLeft} ${person.daysLeft === 1 ? "day" : "days"}`,
+    icon: Cake,
+    tone: "pink",
+    view: "family",
+    done: false,
+  });
 
-  // Behind the +N pill
-  const more: AttentionRow[] = [
-    ...(mum
-      ? [
-          {
-            id: mum.id,
-            title: `Call ${mum.name}`,
-            sub: mum.daysSince === 0 ? "Caught up today" : `${mum.daysSince} days since you spoke`,
-            icon: Phone,
-            tone: "coral" as const,
-            view: "family" as const,
-            done: mum.daysSince === 0,
-            action: {
-              label: "Called",
-              run: (e: React.MouseEvent) => {
-                callContact(mum.id);
-                triggerBurst(e, "Called! 💕", 760);
-              },
-            },
-          },
-        ]
-      : []),
-    ...(trip
-      ? [
-          {
-            id: trip.id,
-            title: `${trip.title}: ${toPack} to pack`,
-            sub:
-              trip.daysAway > 0
-                ? `In ${trip.daysAway} ${trip.daysAway === 1 ? "day" : "days"}`
-                : trip.daysAway === 0
-                ? "Today"
-                : "Under way or done",
-            icon: Plane,
-            tone: "sky" as const,
-            view: "plans" as const,
-            done: toPack === 0,
-          },
-        ]
-      : []),
-    ...billRow("bl2"),
-  ];
+  const contactRow = (contact: ContactBubble): AttentionRow => ({
+    id: contact.id,
+    due: longSilent.includes(contact),
+    inDays: 10,
+    title: `Call ${contact.name}`,
+    sub: contact.daysSince === 0 ? "Caught up today" : `${contact.daysSince} days since you spoke`,
+    icon: Phone,
+    tone: "coral",
+    view: "family",
+    done: contact.daysSince === 0,
+    action: {
+      label: "Called",
+      run: (e) => {
+        callContact(contact.id);
+        triggerBurst(e, "Called! 💕", 760);
+      },
+    },
+  });
+
+  const tripRow = (trip: TripItem): AttentionRow => {
+    const toPack = trip.packing.filter((p) => !state.packed[p.id]).length;
+    return {
+      id: trip.id,
+      due: toPack > 0 && trip.daysAway <= 28,
+      inDays: trip.daysAway,
+      title: `${trip.title}: ${toPack} to pack`,
+      sub: trip.daysAway === 0 ? "Today" : `In ${trip.daysAway} ${trip.daysAway === 1 ? "day" : "days"}`,
+      icon: Plane,
+      tone: "sky",
+      view: "plans",
+      done: toPack === 0,
+    };
+  };
+
+  const byDays = (a: { daysAway: number }, b: { daysAway: number }) => a.daysAway - b.daysAway;
+  const contacts = [...state.contacts].sort((a, b) => b.daysSince - a.daysSince);
+  // The two you have not spoken to for the longest, from two weeks on
+  const longSilent = contacts.filter((c) => c.daysSince >= 14).slice(0, 2);
+  const place = (row: AttentionRow) => ticked[row.id] ?? row.inDays;
+  const rows = [
+    ...state.plants.map(plantRow),
+    ...state.bills.map(billRow),
+    ...state.sharedLists.filter((i) => i.list === "chores" && i.assigneeId === state.family[0]?.id).map(choreRow),
+    ...state.birthdays.map(birthdayRow),
+    ...contacts.map(contactRow),
+    ...state.trips.filter((t) => t.daysAway >= 0).sort(byDays).slice(0, 1).map(tripRow),
+  ]
+    .filter((row) => row.due || row.id in ticked)
+    .sort((a, b) => place(a) - place(b));
+  const main = rows.slice(0, ATTENTION_ROWS);
+  const more = rows.slice(ATTENTION_ROWS);
 
   const open = (rows: AttentionRow[]) => rows.filter((r) => !r.done).length;
   const total = open(main) + open(more);
@@ -782,7 +830,10 @@ function NeedsAttention() {
                   type="button"
                   aria-pressed={row.done}
                   aria-label={`${row.action.label}: ${row.title}`}
-                  onClick={row.action.run}
+                  onClick={(e) => {
+                    setTicked((t) => ({ [row.id]: row.inDays, ...t }));
+                    row.action?.run(e);
+                  }}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer active:scale-95 ${
                     row.done
                       ? "border-transparent bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]"
@@ -860,6 +911,10 @@ function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: numb
   );
 }
 
+/** Minutes in a length such as "45m", "1h" or "1h 30m"; 0 when it holds none. */
+const lengthMin = (text: string) =>
+  Number(/([\d.]+)\s*h/.exec(text)?.[1] ?? 0) * 60 + Number(/(\d+)\s*m/.exec(text)?.[1] ?? 0);
+
 export function TodayView() {
   const {
     state,
@@ -879,6 +934,9 @@ export function TodayView() {
     updateBookPage,
     moveBlock,
     setSelectedBlockId,
+    toggleCalendarEvent,
+    moveCalendarEvent,
+    setQuickAddOpen,
   } = usePlanner();
 
   const [newTask, setNewTask] = useState("");
@@ -887,16 +945,20 @@ export function TodayView() {
 
   const now = useNow(60 * 1000);
   const liveNowMin = now.getHours() * 60 + now.getMinutes();
-  const day = getDayStatus(state.blocks, liveNowMin);
-  const plannedMin = state.blocks.reduce((sum, b) => sum + b.durationMin, 0);
-  const freeMin =
-    DAY_END_MIN - DAY_START_MIN - coveredMinutes(state.blocks, DAY_START_MIN, DAY_END_MIN);
+  const events = todaysEvents(state.calendarEvents, todayKey);
+  const plan = [...state.blocks, ...events];
+  const day = getDayStatus(plan, liveNowMin);
+  // For the example in an empty day: an hour that is over would be read as tomorrow
+  const nextHour = Math.min(23, now.getHours() + 1);
+  const plannedMin = plan.reduce((sum, b) => sum + b.durationMin, 0);
+  const freeMin = DAY_END_MIN - DAY_START_MIN - coveredMinutes(plan, DAY_START_MIN, DAY_END_MIN);
   const moodColor = state.todayMood !== null ? MOOD_COLORS[state.todayMood] : null;
 
   // One bar per day of this week, from the day records
   const todayIdx = weekdayIndex(todayKey);
   const records = weekRecords(state);
-  const weekFocus = weekKeys(todayKey).map((key, i) => ({
+  const weekDates = weekKeys(todayKey);
+  const weekFocus = weekDates.map((key, i) => ({
     day: WEEKDAY_SHORT[i],
     date: fromKey(key).getDate(),
     hours: (records[i]?.focusMinutes ?? 0) / 60,
@@ -920,8 +982,14 @@ export function TodayView() {
     state.books[0] ?? { id: "", title: "No book yet", status: "want" as const, cover: undefined, fileHash: undefined, pages: 1, currentPage: 0 };
   const localCover = useLocalFile(currentBook.fileHash)?.cover;
   const bookPct = Math.round((currentBook.currentPage / currentBook.pages) * 100);
-  const doneTasksCount = state.tasks.filter((t) => t.done).length;
-  const tasksPct = Math.round((doneTasksCount / Math.max(1, state.tasks.length)) * 100);
+  // Tasks added in the Calendar show on their day; a missed one stays until it is ticked
+  const calendarTasks = state.calendarEvents.filter(
+    (e) => e.kind === "task" && (e.date === todayKey || (e.date < todayKey && !e.done))
+  );
+  const tasksCount = state.tasks.length + calendarTasks.length;
+  const doneTasksCount = [...state.tasks, ...calendarTasks].filter((t) => t.done).length;
+  const workLeft = state.tasks.reduce((sum, t) => sum + (t.done ? 0 : lengthMin(t.duration)), 0);
+  const tasksPct = Math.round((doneTasksCount / Math.max(1, tasksCount)) * 100);
   const habitsDoneCount = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
 
   const nextBill = state.bills
@@ -1175,6 +1243,7 @@ export function TodayView() {
               <h2 className="dl-font-display text-[22px] leading-[1.1] tracking-[-0.015em] text-[var(--dl-ink)]">Your day</h2>
               <p className="mt-0.5 text-[13px] text-[var(--dl-ink-2)]">
                 {state.blocks.length} {state.blocks.length === 1 ? "block" : "blocks"} ·{" "}
+                {events.length > 0 && `${events.length} ${events.length === 1 ? "event" : "events"} · `}
                 {formatDuration(plannedMin)} planned ·{" "}
                 {day.current ? (
                   <>
@@ -1193,23 +1262,44 @@ export function TodayView() {
               </p>
             </div>
           </div>
-          <div className="dl-chip dl-chip-grey">
-            <GripHorizontal className="h-3 w-3" />
-            <span className="pointer-coarse:hidden">Drag to move · tap to open</span>
-            <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {state.blocks.length > 0 && (
+              <div className="dl-chip dl-chip-grey">
+                <GripHorizontal className="h-3 w-3" />
+                <span className="pointer-coarse:hidden">Drag to move · tap to open</span>
+                <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(true)}
+              className="dl-btn-ghost inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold"
+            >
+              <Plus className="h-3 w-3" />
+              Add to today
+            </button>
           </div>
         </div>
 
+        {plan.length === 0 && (
+          <p className="mt-4 rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-4 text-center text-[13px] text-[var(--dl-ink-3)]">
+            Nothing planned yet. Add something with a time, such as &ldquo;Deep work at {nextHour % 12 || 12}
+            {nextHour < 12 ? "am" : "pm"}&rdquo;.
+          </p>
+        )}
+
         <DayTimeline
           blocks={state.blocks}
+          events={events}
           nowMin={liveNowMin}
           nowLabel={formatTimeHHMM(now)}
           currentId={day.current?.id}
           onMove={moveBlock}
           onOpen={setSelectedBlockId}
+          onOpenEvent={() => setActiveView("calendar")}
         />
 
-        <BusyHours blocks={state.blocks} nowMin={liveNowMin} />
+        <BusyHours blocks={plan} nowMin={liveNowMin} />
 
         {/* Bottom 4 summary cards */}
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1219,7 +1309,7 @@ export function TodayView() {
             { label: "Done so far", value: formatDuration(day.doneMin), tone: "violet" },
             {
               label: "Left today",
-              value: `${day.ahead.length} ${day.ahead.length === 1 ? "block" : "blocks"}`,
+              value: `${day.ahead.length} ${events.length > 0 ? "thing" : "block"}${day.ahead.length === 1 ? "" : "s"}`,
               tone: "coral",
             },
           ].map((s) => (
@@ -1251,7 +1341,8 @@ export function TodayView() {
               <div>
                 <h2 className="dl-label">Today&apos;s list</h2>
                 <p className="text-[12px] text-[var(--dl-ink-2)]">
-                  {doneTasksCount} of {state.tasks.length} done · about 2h 20m of work left
+                  {doneTasksCount} of {tasksCount} done
+                  {workLeft > 0 && ` · about ${formatDuration(workLeft)} of work left`}
                 </p>
               </div>
             </div>
@@ -1354,22 +1445,26 @@ export function TodayView() {
                   >
                     <Star className="h-4 w-4 fill-current" />
                   </button>
-                  <button
-                    type="button"
-                    aria-label="Expand task"
-                    onClick={() => setExpandedTask(expandedTask === task.id ? null : task.id)}
-                    className="text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)] p-1 cursor-pointer"
-                  >
-                    <ChevronDown
-                      className={`h-4 w-4 transition-transform ${
-                        expandedTask === task.id ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
+                  {(Boolean(task.subtasks?.length) || task.note) && (
+                    <button
+                      type="button"
+                      aria-label={`Details of ${task.title}`}
+                      aria-expanded={expandedTask === task.id}
+                      onClick={() => setExpandedTask(expandedTask === task.id ? null : task.id)}
+                      className="text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)] p-1 cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          expandedTask === task.id ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  )}
                 </div>
-                {expandedTask === task.id && task.subtasks && (
+                {expandedTask === task.id && (Boolean(task.subtasks?.length) || task.note) && (
                   <div className="mt-2.5 ml-8 space-y-1.5 rounded-xl bg-[var(--dl-surface-2)] p-2.5">
-                    {task.subtasks.map((st) => (
+                    {task.note && <p className="text-[12px] text-[var(--dl-ink-2)]">{task.note}</p>}
+                    {task.subtasks?.map((st) => (
                       <button
                         key={st.id}
                         type="button"
@@ -1432,6 +1527,39 @@ export function TodayView() {
                 >
                   <Star className="h-4 w-4" />
                 </button>
+              </div>
+            ))}
+            {calendarTasks.map((task) => (
+              <div key={task.id} className="flex items-start gap-3 py-3 dl-row">
+                <button
+                  type="button"
+                  aria-label={`Toggle ${task.title}`}
+                  data-on={Boolean(task.done)}
+                  onClick={() => {
+                    // A missed one that is ticked now was finished today
+                    if (task.date < todayKey) moveCalendarEvent(task.id, todayKey);
+                    toggleCalendarEvent(task.id);
+                  }}
+                  className="dl-check mt-0.5"
+                >
+                  {task.done && <Check className="h-3 w-3" strokeWidth={3} />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={`text-[13.5px] font-medium ${
+                      task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
+                    }`}
+                  >
+                    {task.title}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: `var(--dl-tone-${task.tone})` }} />
+                      {task.category}
+                    </span>
+                    <span>{task.date < todayKey ? `since ${formatDayMonth(task.date)}` : (task.time ?? "Calendar")}</span>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
@@ -1532,7 +1660,7 @@ export function TodayView() {
 
       {/* Needs attention + Habits */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <NeedsAttention />
+        <NeedsAttention key={todayKey} />
 
         {/* Habits */}
         <div id="today-habits" className="dl-card p-5 md:p-6 lg:col-span-7">
@@ -1621,12 +1749,16 @@ export function TodayView() {
                   <div className="mt-3 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     {dayLetters.map((letter, idx) => {
                       const on = h.days[idx];
+                      const date = weekDates[idx];
                       return (
                         <button
                           key={idx}
                           type="button"
+                          aria-label={`${h.name}, ${formatWeekday(date)} ${formatDayMonth(date)}`}
+                          aria-pressed={on}
+                          disabled={idx > todayIdx}
                           onClick={() => toggleHabitDay(h.id, idx)}
-                          className={`flex h-5 flex-1 items-center justify-center rounded-full text-[9.5px] font-bold transition-all cursor-pointer ${
+                          className={`flex h-5 flex-1 items-center justify-center rounded-full text-[9.5px] font-bold transition-all cursor-pointer disabled:cursor-default ${
                             idx === todayIdx && !on
                               ? "border-[1.5px] text-[var(--dl-ink)]"
                               : on
