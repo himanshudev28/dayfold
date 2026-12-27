@@ -507,4 +507,35 @@ describe("dark mode", () => {
     expect(bars.filter((b) => has(b, "bg-white"))).toHaveLength(0);
     expect(bars.every((b) => has(b, "bg-[#fff]"))).toBe(true);
   });
+
+  describe("main buttons", () => {
+    const themes = {
+      light: { tokens: rule(".dl,\n.dl .dl-light"), rest: ".dl-btn-primary", hover: ".dl-btn-primary:hover:not(:disabled)" },
+      dark: {
+        tokens: rule('.dl[data-theme="dark"]'),
+        rest: '.dl[data-theme="dark"] .dl-btn-primary:not(.dl-light *)',
+        hover: '.dl[data-theme="dark"] .dl-btn-primary:hover:not(:disabled):not(.dl-light *)',
+      },
+    };
+    /** Contrast of white text on this colour (WCAG). */
+    const underWhite = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05);
+    };
+    for (const [theme, { tokens, rest, hover }] of Object.entries(themes)) {
+      it(`have readable white labels, resting and pressed: ${theme}`, () => {
+        for (const selector of [rest, hover]) {
+          // Without a rule of its own the dark theme takes the light one's
+          const shared = selector.replace(/^\.dl\[.*?\] /, "").replace(":not(.dl-light *)", "");
+          const fill = (rule(selector) || rule(`\n${shared}`)).match(/background: ([^;]+);/)![1];
+          const token = fill.match(/^var\((--[\w-]+)\)$/)?.[1];
+          const hex = token ? tokens.match(new RegExp(`${token}: (#\\w{6});`))![1] : fill;
+          expect(underWhite(hex)).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+    }
+  });
 });

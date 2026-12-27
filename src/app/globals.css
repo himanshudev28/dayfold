@@ -221,6 +221,13 @@ body {
 .dl-btn-primary:hover:not(:disabled) {
   background: var(--dl-primary-2);
 }
+/* The dark theme's --dl-primary pair is made for text: too pale under a white label */
+.dl[data-theme="dark"] .dl-btn-primary:not(.dl-light *) {
+  background: var(--dl-solid);
+}
+.dl[data-theme="dark"] .dl-btn-primary:hover:not(:disabled):not(.dl-light *) {
+  background: #3451e8;
+}
 
 .dl-btn-ai {
   background: var(--dl-ai);
