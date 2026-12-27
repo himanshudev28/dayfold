@@ -11,7 +11,19 @@ import { settle } from "../day";
 import { createEmptyState } from "../seed";
 import type { PlannerState } from "../types";
 import { metaOf, saveUserCopy, saveUserState, userKey, type Cursor, type Note } from "./copy";
-import { countChanges, diffDocs, equal, isCollection, merge3, mergeDocs, type Doc, type DocChange, type Docs } from "./merge";
+import {
+  countChanges,
+  diffDocs,
+  equal,
+  isCollection,
+  merge3,
+  mergeDocs,
+  weave,
+  type Collection,
+  type Doc,
+  type DocChange,
+  type Docs,
+} from "./merge";
 import { fromDocs, toDocs } from "./shape";
 import type { createUsage } from "./usage";
 
@@ -198,7 +210,31 @@ export function createSync(options: {
   const blocked = (name: string, local: Docs) =>
     (refused.has(name) && equal(refused.get(name), local[name] ?? {})) ||
     (repeats.get(name) ?? 0) >= MAX_REPEATS;
-  const sendable = (local = toDocs(host.get())) => pending(local).filter((c) => !blocked(c.doc, local));
+  /**
+   * The documents as they may be sent now. A task that moved into one the server
+   * will not take stays where the server has it: sending only the half that
+   * removes it would leave it nowhere online.
+   */
+  function outgoing(local: Docs): Docs {
+    const tasksIn = (doc: Doc | undefined): Collection =>
+      isCollection(doc?.tasks) ? doc.tasks : { items: {}, order: [] };
+    const stuck = new Set(
+      Object.keys(local).filter((n) => blocked(n, local)).flatMap((n) => Object.keys(tasksIn(local[n]).items)),
+    );
+    if (!stuck.size) return local;
+    const out = { ...local };
+    for (const [name, doc] of Object.entries(meta().base)) {
+      const had = tasksIn(doc);
+      const now = tasksIn(local[name]);
+      const kept = Object.keys(had.items).filter((id) => stuck.has(id) && !(id in now.items));
+      if (!kept.length || blocked(name, local)) continue;
+      const items: Doc = { ...now.items, ...Object.fromEntries(kept.map((id) => [id, had.items[id]])) };
+      out[name] = { ...local[name], tasks: { items, order: weave(now.order, had.order).filter((id) => id in items) } };
+    }
+    return out;
+  }
+  const sendable = (local = toDocs(host.get())) =>
+    pending(outgoing(local)).filter((c) => !blocked(c.doc, local));
 
   function report(local = toDocs(host.get())) {
     if (stopped) return;
@@ -391,7 +427,7 @@ export function createSync(options: {
   /** One transaction: read, merge with what is there, write what differs. */
   async function send(names: string[]) {
     const m = meta();
-    const local = toDocs(host.get());
+    const local = outgoing(toDocs(host.get()));
     const sent: Docs = Object.fromEntries(names.map((n) => [n, local[n] ?? {}]));
     const was = startOf(names);
     const earlier: Record<string, Note[]> = Object.fromEntries(names.map((n) => [n, m.inFlight[n] ?? []]));

@@ -6,7 +6,7 @@ import { toDocs } from "../src/lib/cloud/shape";
 import { firstPlanner, openAccount, PUSH_DELAY, saveUserCopy } from "../src/lib/cloud/sync";
 import { createEmptyState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
-import { createClient, createCloud, createServer, memory, micro, task } from "./helpers/cloud";
+import { addTask, createClient, createCloud, createServer, holding, memory, micro, task, tick } from "./helpers/cloud";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -243,5 +243,62 @@ describe("a second device set up during the first upload", () => {
     for (const { state } of [phone, laptop]) {
       expect([state.level, state.xp, state.waterGoal, state.dailyBudget]).toEqual([9, 87, 6, 4321]);
     }
+  });
+});
+
+describe("a task finished in a day the server refuses", () => {
+  const refuseDays = (names: string[]) =>
+    names.some((n) => n.startsWith("days/")) ? { code: "permission-denied" } : null;
+  const list = ({ state }: { state: PlannerState }) => state.tasks.map((t) => `${t.id}${t.done ? "*" : ""}`).sort();
+
+  it("stays online among the open ones until the day is taken", async () => {
+    const { server, a, b } = pair({ tasks: [task("T")] });
+    await a.pull();
+    server.reject = refuseDays;
+    a.edit(tick("T"));
+    await a.sync();
+    a.edit(addTask("U"));
+    await a.sync();
+    await b.sync();
+    expect(holding(server, "T")).toEqual(["data/tasks"]);
+    expect(list(b)).toEqual(["T", "U"]);
+    expect(list(a)).toEqual(["T*", "U"]);
+    expect(a.report).toMatchObject({ syncStatus: "error" });
+
+    // Nothing is sent again while nothing changes
+    const attempts = server.attempts.length;
+    for (let i = 0; i < 5; i++) await a.sync();
+    expect(server.attempts.length).toBe(attempts);
+
+    // The day is tried again once it changes, and takes the task with it
+    server.reject = null;
+    a.edit((s) => ({ ...s, waterGlasses: 1 }));
+    await a.sync();
+    await b.sync();
+    expect(holding(server, "T")).toEqual([`days/${DAY}`]);
+    expect(list(b)).toEqual(["T*", "U"]);
+    expect(a.report).toMatchObject({ syncStatus: "saved", pendingCount: 0 });
+  });
+
+  it("is not lost either when it is the open list that is refused", async () => {
+    const { server, a, b } = pair({ tasks: [task("T")] });
+    await a.pull();
+    a.edit(tick("T"));
+    await a.sync();
+    expect(holding(server, "T")).toEqual([`days/${DAY}`]);
+    server.reject = (names) => (names.includes("data/tasks") ? { code: "permission-denied" } : null);
+    a.edit((s) => ({ ...s, tasks: s.tasks.map((t) => ({ ...t, done: false })) }));
+    await a.sync();
+    a.edit((s) => ({ ...s, waterGlasses: 1 }));
+    await a.sync();
+    await b.sync();
+    expect(holding(server, "T")).toEqual([`days/${DAY}`]);
+    expect(b.state.waterGlasses).toBe(1);
+    server.reject = null;
+    a.edit(addTask("U"));
+    await a.sync();
+    await b.sync();
+    expect(holding(server, "T")).toEqual(["data/tasks"]);
+    expect(list(b)).toEqual(["T", "U"]);
   });
 });
