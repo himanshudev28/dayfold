@@ -88,7 +88,7 @@ const UNIT = /^\s*(?:x\b|(?:coffees|teas|items?|tickets?|people|persons?|glasses
 
 /** A bare number, with times, dates and counts left out. Only used in Expense mode. */
 function bareAmount(text: string): Found | null {
-  let masked = text;
+  let masked = dropRanges(text, (s) => "#".repeat(s.length));
   for (const pattern of [TIME_ALL, DATE_ALL, DURATION_ALL]) {
     masked = masked.replace(pattern, (s) => "#".repeat(s.length));
   }
@@ -128,7 +128,7 @@ function expense(text: string, found: Found, todayKey: string): QuickAddResult {
     return needs("Spending can only be logged for today. Leave the date out to log it today.");
   }
   const label = tidy(
-    day.rest
+    dropRanges(day.rest, () => " ")
       .replace(TIME_ALL, " ")
       .replace(/^\s*(?:i\s+)?(?:spent|paid)\b/i, "")
       .replace(/^\s*(?:on|for)\b/i, "")
@@ -169,6 +169,17 @@ const TIME_AT = String.raw`(?:\bat|@)\s*(\d{1,2})(?!\d|[.,:]\d)`;
 const TIME_NOON = String.raw`(?:\bat\s+)?\bnoon\b`;
 const TIME_ALL = new RegExp(`${TIME_SUFFIXED}|${TIME_COLON}|${TIME_AT}|${TIME_NOON}`, "gi");
 
+const HOUR = String.raw`(\d{1,2})(?:[.:]([0-5]\d))?\s*(?:([ap])\.?m\b\.?)?`;
+// "6-7pm" · "10:00-11:30" · "from 3 to 5"
+const RANGE = new RegExp(
+  String.raw`(?:(\bfrom|\bat|@)\s*)?(?<![\d.,:/₹$€£-])\b${HOUR}\s*(?:[-–—]|\b(?:to|till|until)\b)\s*${HOUR}(?![\d/:-]|\.\d)`,
+  "gi"
+);
+/** An am, pm or colon makes a pair of numbers a time without looking further. */
+const CLEAR = /\d\s*[ap]\.?m\b|:/i;
+const dropRanges = (text: string, fill: (range: string) => string) =>
+  text.replace(RANGE, (s) => (CLEAR.test(s) ? fill(s) : s));
+
 const DURATION = String.raw`(?<!\bin\s)(?:\bfor\s+)?(?<![\d.,:])\b(?:(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)(?:\s*(\d+)\s*(?:minutes?|mins?|m))?|(\d+)\s*(?:minutes?|mins?|m))(?![a-z\d])`;
 const DURATION_ALL = new RegExp(DURATION, "gi");
 
@@ -193,11 +204,18 @@ function readDate(text: string, todayKey: string): When {
     if (isDateKey(date)) return { rest: cut(m), date };
   }
 
+  // "Meeting 10-11 tomorrow": with the day named elsewhere, a pair with a dash is something else
+  const unpaired = text.replace(new RegExp(NUMERIC, "gi"), (all, lead, _day, separator, _month, year) =>
+    !lead && !year && separator === "-" ? " " : all
+  );
+  const named = unpaired !== text && readDate(unpaired, todayKey).date !== undefined;
+
   for (const m of text.matchAll(new RegExp(NUMERIC, "gi"))) {
     const [all, lead, day, separator, month, year] = m;
     // "24/7" is left out because month 7 of day 24 is a real date
     if (!lead && !year && (all === "24/7" || (separator === "-" && !(day.length > 1 || month.length > 1)))) continue;
     if (!lead && !year && MEASURE.test(text.slice(m.index + all.length))) continue;
+    if (!lead && !year && separator === "-" && Number(day) <= 12 && named) continue;
     const inYear = (y: number) => `${y}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
     const now = Number(todayKey.slice(0, 4));
     let date = inYear(year ? Number(year) : now);
@@ -229,6 +247,61 @@ function readDate(text: string, todayKey: string): When {
   return { rest: text };
 }
 
+// What a bare pair may stand after or before when it means hours, unlike "chapters 3-4" and "10-12 eggs"
+const COUNTED =
+  /\b(?:chapters?|ch|pages?|pgs?|pp?|questions?|qs?|slides?|units?|lessons?|exercises?|problems?|episodes?|eps?|levels?|sections?|parts?|steps?|sets?|verses?|rows?|rooms?|flats?|floors?|ages?|aged|vol(?:ume)?s?|versions?|modules?|rounds?|weeks?|days?|grades?|sizes?|nos?|numbers?|items?|topics?|scored?|won|lost|on|by|due)\.?\s*$/i;
+const JOINED = new RegExp(
+  String.raw`^\s*(?:$|[,.;:!?()]|\d|(?:with|at|in|on|for|and|by|then|this|next|every|the|today|tonight|tomorrow|tmrw|day\s+after|morning|afternoon|evening|night|${SHORT_DAY}|${DAY_NAMES.join("|")})\b)`,
+  "i"
+);
+// "10-12 Jan" and "Jan 10-12" are days; "26 Dec 6-9" is not
+const BEFORE_MONTH = new RegExp(String.raw`^\s*(?:st|nd|rd|th)?\s*${MONTH}\b`, "i");
+const AFTER_MONTH = new RegExp(String.raw`(?<!\d(?:st|nd|rd|th)?\s+)\b${MONTH}\s+$`, "i");
+
+/** Turns "Gym 6-7pm" into "Gym at 6:00pm" and 60 minutes. Null when no pair of numbers means hours. */
+function readRange(text: string, picked: boolean, todayKey: string): { rest: string; minutes: number } | null {
+  for (const m of text.matchAll(RANGE)) {
+    const [all, lead, h1, m1, a1, h2, m2, a2] = m;
+    const [from, to] = [Number(h1), Number(h2)];
+    if (from > (a1 ? 12 : 23) || to > (a2 ? 12 : 23) || (a1 && !from) || (a2 && !to)) continue;
+    const before = text.slice(0, m.index);
+    const after = text.slice(m.index + all.length);
+
+    const at = (hour: number, minute: string | undefined, half?: string) =>
+      (half ? (hour % 12) + (half.toLowerCase() === "p" ? 12 : 0) : hour) * 60 + Number(minute ?? 0);
+    const end = at(to, m2, a2);
+    const full = from > 12 || to > 12 || h1.startsWith("0"); // already on the 24-hour clock
+    let start = a1 || full ? at(from, m1, a1) : undefined;
+    if (start === undefined && a2) {
+      // "6-7pm" starts in the evening too, "11-1pm" in the morning
+      start = at(from, m1, a2);
+      if (start >= end) start = (start + 720) % 1440;
+    }
+    // With only the start known, or neither, the end is the next time that hour comes round
+    const lap = a2 || full ? 1440 : 720;
+    const minutes = (((end - (start ?? at(from, m1))) % lap) + lap) % lap || lap;
+
+    if (!CLEAR.test(all)) {
+      const named =
+        picked || (lead && !/from/i.test(lead)) || EVENING.test(text) || MORNING.test(text) ||
+        readDate(`${before} ${after}`, todayKey).date;
+      const alone = JOINED.test(after) || !readDate(before, todayKey).rest.trim();
+      if (!named || !alone || minutes > 600) continue;
+      if (COUNTED.test(before) || BEFORE_MONTH.test(after) || AFTER_MONTH.test(before)) continue;
+    }
+    // "9-5" is a working day, also when 9 has gone by
+    if (start === undefined && from >= 8 && from < 12 && (to < from || to === 12) && !EVENING.test(text) && !LATE.test(text)) {
+      start = at(from, m1);
+    }
+    const written =
+      start === undefined
+        ? `${from}:${m1 ?? "00"}`
+        : `${Math.floor(start / 60) % 12 || 12}:${String(start % 60).padStart(2, "0")}${start < 720 ? "am" : "pm"}`;
+    return { rest: `${before} at ${written} ${after}`, minutes };
+  }
+  return null;
+}
+
 interface Clock {
   rest: string;
   min?: number;
@@ -239,6 +312,8 @@ interface Clock {
 }
 
 /** Say which half of the day a bare hour is in. Buying breakfast is not having it. */
+const MORNING = /\bmorning\b/i;
+const EVENING = /\b(?:evening|afternoon|tonight|night)\b/i;
 const EARLY = /^(?!buy\b).*\b(?:breakfast|wake|waking|sunrise)\b/i;
 const LATE = /^(?!buy\b).*\b(?:dinner|supper)\b/i;
 
@@ -254,8 +329,8 @@ function readTime(
   date: string | undefined,
   nowMin: number
 ): Clock {
-  const morning = /\bmorning\b/i.test(line);
-  const evening = /\b(?:evening|afternoon|tonight|night)\b/i.test(line);
+  const morning = MORNING.test(line);
+  const evening = EVENING.test(line);
   const tonight = /\btonight\b/i.test(line);
   const night = tonight || /\bnight\b/i.test(line);
   const cut = (m: RegExpExecArray) => text.slice(0, m.index) + " " + text.slice(m.index + m[0].length);
@@ -314,7 +389,10 @@ const clockText = (min: number) =>
 const NO_TITLE = "What is it? Add a few words.";
 
 function planned(text: string, as: "task" | "event" | "auto", todayKey: string, nowMin: number): QuickAddResult {
-  const duration = readDuration(text);
+  // A task keeps its hours in its name
+  const range = as === "task" ? null : readRange(text, as === "event", todayKey);
+  const duration = readDuration(range?.rest ?? text);
+  const minutes = range?.minutes ?? duration.minutes;
   const day = readDate(duration.rest, todayKey);
   const clock = readTime(day.rest, text, todayKey, day.date, nowMin);
   const kind = as === "auto" ? (clock.min === undefined ? "task" : "event") : as;
@@ -327,7 +405,7 @@ function planned(text: string, as: "task" | "event" | "auto", todayKey: string, 
       kind,
       title,
       ...(day.date && { date: day.date }),
-      ...(duration.minutes && { duration: formatMinutes(duration.minutes) }),
+      ...(minutes && { duration: formatMinutes(minutes) }),
     };
   }
 
@@ -342,7 +420,7 @@ function planned(text: string, as: "task" | "event" | "auto", todayKey: string, 
     title,
     date,
     ...(clock.min !== undefined && { time: clockText(clock.min) }),
-    ...(duration.minutes && { durationMin: duration.minutes }),
+    ...(minutes && { durationMin: minutes }),
   };
 }
 
@@ -435,7 +513,8 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
   if (read) return reading(Number(read[1]));
   if (/^(?:i(?:'m| am)?\s+)?(?:feeling|feel|felt)\b|^mood\b/i.test(text)) return mood(text);
   // A minus amount is not a spend, and not worth filing as a task either
-  if (NEGATIVE.test(text)) return needs(NOT_SPEND);
+  // The dash in "10am -1pm" is no minus
+  if (NEGATIVE.test(readRange(text, false, todayKey)?.rest ?? text)) return needs(NOT_SPEND);
   const spent = markedAmount(text);
   if (spent) {
     // Money still to be paid is something to do, not something spent

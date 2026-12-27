@@ -109,3 +109,64 @@ describe("dates that were only half understood", () => {
     expect(spend("Netflix 649 26 Dec 2026")).toBe("649 Netflix");
   });
 });
+
+describe("time ranges", () => {
+  /** "title|date|time|minutes" */
+  const span = (text: string, mode = "Auto", now = 600) => {
+    const r = run(text, mode, now);
+    return r.kind === "event" ? `${r.title}|${r.date}|${r.time ?? ""}|${r.durationMin ?? ""}` : r;
+  };
+  it.each([
+    ["Meeting 10-11 tomorrow", "Meeting|2026-12-27|10:00|60"],
+    ["Lunch 12-1 tomorrow", "Lunch|2026-12-27|12:00|60"],
+    ["Gym 6-7pm", "Gym|2026-12-26|18:00|60"],
+    ["Gym 6 to 7.30pm", "Gym|2026-12-26|18:00|90"],
+    ["Gym from 6 to 7 tomorrow", "Gym|2026-12-27|18:00|60"],
+    ["Lunch 11-1pm", "Lunch|2026-12-26|11:00|120"],
+    ["Class 10:00-11:30 tomorrow", "Class|2026-12-27|10:00|90"],
+    ["Class 14:00–15:30 tomorrow", "Class|2026-12-27|14:00|90"],
+    ["Exam 10am -1pm", "Exam|2026-12-26|10:00|180"],
+    ["Party tonight 11pm-1am", "Party|2026-12-26|23:00|120"],
+    ["Party 9-1 tonight", "Party|2026-12-26|21:00|240"],
+    ["Work 9-5 today", "Work|2026-12-26|09:00|480"],
+    ["Party 26 Dec 6-9", "Party|2026-12-26|18:00|180"],
+    ["Tomorrow 10-11 standup", "standup|2026-12-27|10:00|60"],
+  ])("%s", (text, expected) => {
+    expect(span(text)).toBe(expected);
+  });
+  it("reads a bare pair as hours when Event is picked", () => {
+    expect(span("Meeting 11-12", "Event")).toBe("Meeting|2026-12-26|11:00|60");
+    expect(span("Meeting 10-11 tomorrow", "Event")).toBe("Meeting|2026-12-27|10:00|60");
+  });
+  it("keeps the hours in a task's name, on the right day", () => {
+    expect(run("Meeting 10-11 tomorrow", "Task")).toEqual({ kind: "task", title: "Meeting 10-11", date: "2026-12-27" });
+  });
+  it.each([
+    ["Diwali 8-11", { kind: "task", title: "Diwali", date: "2027-11-08" }],
+    ["Dentist 5-10", { kind: "task", title: "Dentist", date: "2027-10-05" }],
+    ["Dentist on 10-11 at 5pm", { kind: "event", title: "Dentist", date: "2027-11-10", time: "17:00" }],
+    ["Party Thursday 31-12", { kind: "task", title: "Party Thursday", date: "2026-12-31" }],
+  ])("%s is still a date", (text, expected) => {
+    expect(run(text)).toEqual(expected);
+  });
+  it.each(["Read chapters 3-4", "Read pages 10-12", "Buy 10-12 eggs", "Offer 10-15% off", "India won 3-2"])(
+    "%s tomorrow is a count, not a time",
+    (text) => {
+      expect(run(`${text} tomorrow`)).toEqual({ kind: "task", title: text, date: "2026-12-27" });
+    },
+  );
+  it("stays quick on a line full of pairs", () => {
+    const start = performance.now();
+    for (const mode of ["Auto", "Event", "Task", "Expense"]) run("10-11 ".repeat(800), mode);
+    run(`${"10-11 eggs ".repeat(400)}tomorrow`);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+  it("does not take a range of dates for hours", () => {
+    expect(run("Trip 10-12 Jan", "Event")).toMatchObject({ date: "2027-01-12" });
+    expect(run("Trip Jan 10-12", "Event")).toMatchObject({ date: "2027-01-10" });
+  });
+  it("still refuses a minus amount, and ignores a range when looking for the price", () => {
+    expect(run("Coffee 6pm -50").kind).toBe("needs-input");
+    expect(spend("Parking 50 6-7pm")).toBe("50 Parking");
+  });
+});
