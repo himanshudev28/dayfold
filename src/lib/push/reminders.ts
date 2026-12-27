@@ -133,8 +133,10 @@ export function planReminders(
         if (Math.min(Math.max(b.dueDay, 1), daysInMonth(due)) !== fromKey(due).getDate()) continue;
         // `paid` is about this month only
         if (monthKey(due) === monthKey(today) ? b.paid : b.paidMonth === monthKey(due)) continue;
+        // Money marks the bill of the month it is then, so not yet for one due on the 1st
+        const hint = monthKey(due) === monthKey(day) ? " · mark it paid in Money" : "";
         add("bill", day, MORNING, `bill:${b.id}:${day}`, `${name(b.name)} is due ${when}`,
-          `${formatMoney(b.amount)} · ${formatDayMonth(due)} · mark it paid in Money`);
+          `${formatMoney(b.amount)} · ${formatDayMonth(due)}${hint}`);
       }
       for (const p of state.birthdays) {
         if (addDays(today, p.daysLeft) !== due) continue;
