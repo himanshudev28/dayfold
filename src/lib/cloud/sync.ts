@@ -271,12 +271,22 @@ export function createSync(options: {
   }
 
   /**
+   * What these documents are measured from: the copy last agreed, or an empty
+   * planner's, so a default nobody chose never replaces what is online.
+   */
+  function startOf(names: string[]): Docs {
+    const { base } = meta();
+    const blank = names.every((n) => base[n]) ? {} : toDocs(createEmptyState(host.get().currentDate));
+    return Object.fromEntries(names.map((n) => [n, base[n] ?? blank[n] ?? {}]));
+  }
+
+  /**
    * Takes server copies into the planner and into `base`, together. `agreed`
    * replaces the base of documents the server is now known to have had from us.
    */
   function fold(docs: Docs, agreed: Docs) {
     const m = meta();
-    const base = { ...m.base, ...agreed };
+    const base = { ...m.base, ...startOf(Object.keys(docs)), ...agreed };
     const before = host.get();
     const local = toDocs(before);
     const merged = mergeDocs(base, local, docs);
@@ -330,7 +340,7 @@ export function createSync(options: {
       } else if (m.inFlight[name]) {
         /* A write of ours is not there yet. What it will be agreed as takes in
            what arrived meanwhile, or finishing it would forget we have seen this */
-        const from = m.base[name] ?? {};
+        const from = startOf([name])[name];
         m.inFlight[name] = m.inFlight[name].map((n) => ({ ...n, sent: (merge3(from, n.sent, doc) ?? {}) as Doc }));
       }
       docs[name] = doc;
@@ -383,7 +393,7 @@ export function createSync(options: {
     const m = meta();
     const local = toDocs(host.get());
     const sent: Docs = Object.fromEntries(names.map((n) => [n, local[n] ?? {}]));
-    const was: Docs = Object.fromEntries(names.map((n) => [n, m.base[n] ?? {}]));
+    const was = startOf(names);
     const earlier: Record<string, Note[]> = Object.fromEntries(names.map((n) => [n, m.inFlight[n] ?? []]));
     const seq = (lastSeq = Math.max(Date.now(), lastSeq + 1));
     // Noted before it is sent: the answer may never arrive

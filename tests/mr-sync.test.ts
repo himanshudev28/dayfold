@@ -1,9 +1,12 @@
 /* Morning review, cloud sync: one test for each way two devices could lose something. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creditFocus, gainXp, saveGratitudeFor, toggleHabit } from "../src/lib/day";
-import { PUSH_DELAY } from "../src/lib/cloud/sync";
+import { diffDocs } from "../src/lib/cloud/merge";
+import { toDocs } from "../src/lib/cloud/shape";
+import { firstPlanner, openAccount, PUSH_DELAY, saveUserCopy } from "../src/lib/cloud/sync";
+import { createEmptyState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
-import { createCloud } from "./helpers/cloud";
+import { createClient, createCloud, createServer, memory, micro, task } from "./helpers/cloud";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
@@ -172,5 +175,73 @@ describe("streaks", () => {
     phone.edit(tickHabit(3));
     await phone.sync();
     expect(streaks(phone)[0]).toBe(1);
+  });
+});
+
+describe("a second device set up during the first upload", () => {
+  const brought: PlannerState = {
+    ...createEmptyState(DAY), tasks: [task("t")], waterGlasses: 1,
+    level: 9, xp: 77, spanishXp: 555, spanishStreak: 21, dailyBudget: 4321, waterGoal: 11,
+  };
+  const values = ({ state: s }: { state: PlannerState }) =>
+    [s.level, s.xp, s.spanishXp, s.spanishStreak, s.dailyBudget, s.waterGoal, s.waterGlasses, s.tasks.length];
+  const right = values({ state: brought });
+
+  /** The laptop brings its planner; only its first documents are online yet. */
+  async function uploading() {
+    const server = createServer();
+    const store = memory();
+    saveUserCopy(store, "u", brought, {}, null);
+    const laptop = createClient(server, brought, store, advance);
+    laptop.boot();
+    await laptop.pull();
+    await laptop.push();
+    return { server, laptop };
+  }
+  async function finish(laptop: ReturnType<typeof createClient>, phone: ReturnType<typeof createClient>) {
+    await phone.pull();
+    await laptop.ack();
+    for (let i = 0; i < 3; i++) for (const c of [phone, laptop]) await c.sync();
+  }
+
+  it("opens what is there, and its defaults do not replace the rest", async () => {
+    const { server, laptop } = await uploading();
+    laptop.serverGets();
+    expect(Object.keys(server.docs)).toEqual(["data/tasks"]);
+    const store = memory();
+    const remote = { fetchAll: async () => ({ docs: structuredClone(server.docs), newest: { days: server.newest("days"), data: server.newest("data") } }) };
+    const usage = { get: () => ({}) as never, add() {}, exceeded: () => false };
+    const found = await openAccount(remote as never, store, "u", createEmptyState(DAY), usage);
+    if (found.kind !== "cloud") throw new Error("nothing found");
+    const phone = createClient(server, found.state, store, advance);
+    phone.boot();
+    await finish(laptop, phone);
+    for (const c of [phone, laptop]) expect(values(c)).toEqual(right);
+  });
+
+  it("starts empty just before the upload lands, and takes what the other brought", async () => {
+    const { server, laptop } = await uploading();
+    const fresh = firstPlanner("fresh", createEmptyState(DAY));
+    const store = memory();
+    saveUserCopy(store, "u", fresh, {}, null);
+    const phone = createClient(server, fresh, store, advance);
+    phone.boot();
+    await finish(laptop, phone);
+    for (const c of [phone, laptop]) expect(values(c)).toEqual(right);
+    expect(diffDocs(server.docs, toDocs(phone.state))).toEqual([]);
+  });
+
+  it("still keeps what was changed on the phone meanwhile", async () => {
+    const { server, laptop } = await uploading();
+    const fresh = firstPlanner("fresh", createEmptyState(DAY));
+    const store = memory();
+    saveUserCopy(store, "u", fresh, {}, null);
+    const phone = createClient(server, fresh, store, advance);
+    phone.boot();
+    phone.edit((s) => ({ ...gainXp(s, 10), waterGoal: 6 }));
+    await finish(laptop, phone);
+    for (const { state } of [phone, laptop]) {
+      expect([state.level, state.xp, state.waterGoal, state.dailyBudget]).toEqual([9, 87, 6, 4321]);
+    }
   });
 });
