@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { rollTo } from "../src/lib/day";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { BillItem, CalendarEvent, PlannerState } from "../src/lib/types";
-import { buildItems } from "../src/components/views/CalendarView";
+import { buildItems, CalendarView } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
 import { NeedsAttention, TodayView } from "../src/components/views/TodayView";
 
@@ -252,5 +252,30 @@ describe("Needs attention", () => {
     expect(asked[0]).toEqual(["waterPlant", "pl1"]);
     expect(titles(html).slice(0, 2)).toEqual(["Water Monty", "Water Fernanda"]);
     expect(plain(html)).toContain("Watered · next in 4 days");
+  });
+});
+
+describe("The week in the Calendar", () => {
+  const week = (...calendarEvents: CalendarEvent[]) =>
+    drive(CalendarView, { ...createEmptyState(TODAY), calendarEvents }, click(button("week")));
+  const hours = (html: string) => [...html.matchAll(/style="top:\d+(?:px)?">(\d\d):00<\/span>/g)].map((m) => Number(m[1]));
+  const drawn = (html: string, id: string) => new RegExp(`data-item="event-${id}"[^>]*style="[^"]*top:(\\d+)px;height:(\\d+)px`).exec(html);
+
+  it("covers 06 to 22", () => {
+    const html = week(entry("noon", "Lunch", { time: "12:00" }));
+    expect(hours(html)).toEqual(Array.from({ length: 16 }, (_, i) => i + 6));
+    expect(drawn(html, "noon")).not.toBeNull();
+  });
+
+  it("grows for an early or a late event, so none is left out", () => {
+    const html = week(
+      entry("cab", "Airport cab", { time: "05:00" }),
+      entry("film", "Late movie", { time: "22:00" }),
+      entry("last", "Night bus", { time: "23:30", date: "2026-12-26" }),
+    );
+    expect(hours(html)).toEqual(Array.from({ length: 19 }, (_, i) => i + 5));
+    expect(drawn(html, "cab")!.slice(1)).toEqual(["1", "44"]);
+    expect(drawn(html, "film")!.slice(1)).toEqual(["783", "44"]);
+    expect(drawn(html, "last")!.slice(1)).toEqual(["852", "21"]);
   });
 });

@@ -51,7 +51,7 @@ const MAX_PILLS = 3;
 // Calendar events carry a start time but no length, so count each timed one as an hour
 const DEFAULT_EVENT_MIN = 60;
 
-// Week view hour grid
+// Week view hour grid, which grows for a week with something earlier or later
 const WEEK_FIRST_HOUR = 6;
 const WEEK_LAST_HOUR = 22;
 const HOUR_PX = 46;
@@ -270,6 +270,15 @@ export function buildItems(
   // All-day first, then by start time (sort is stable, so insertion order breaks ties)
   for (const list of byDate.values()) list.sort((a, z) => (a.startMin ?? -1) - (z.startMin ?? -1));
   return byDate;
+}
+
+/** The hours a week has to show so that every timed item is on the grid. */
+function weekHours(items: CalItem[]) {
+  const timed = items.flatMap((i) => (i.startMin === undefined ? [] : { start: i.startMin, end: i.startMin + i.durationMin }));
+  return {
+    firstHour: Math.min(WEEK_FIRST_HOUR, ...timed.map((t) => Math.floor(t.start / 60))),
+    lastHour: Math.min(24, Math.max(WEEK_LAST_HOUR, ...timed.map((t) => Math.ceil(t.end / 60)))),
+  };
 }
 
 /** Side-by-side lanes for overlapping timed items (input is already sorted by start). */
@@ -496,8 +505,9 @@ export function CalendarView() {
   const bookedLabel = `${bookedHours.toFixed(1).replace(/\.0$/, "")}h booked`;
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const weekTop = (min: number) => ((min - WEEK_FIRST_HOUR * 60) / 60) * HOUR_PX;
-  const weekHeight = (WEEK_LAST_HOUR - WEEK_FIRST_HOUR) * HOUR_PX;
+  const { firstHour, lastHour } = weekHours(weekDates.flatMap((date) => itemsByDate.get(date) ?? []));
+  const weekTop = (min: number) => ((min - firstHour * 60) / 60) * HOUR_PX;
+  const weekHeight = (lastHour - firstHour) * HOUR_PX;
 
   const focusAddInput = (date: string) => {
     setSelectedDate(date);
@@ -913,13 +923,13 @@ export function CalendarView() {
               ))}
 
               <div className="relative mt-3" style={{ height: weekHeight }}>
-                {Array.from({ length: WEEK_LAST_HOUR - WEEK_FIRST_HOUR }, (_, i) => (
+                {Array.from({ length: lastHour - firstHour }, (_, i) => (
                   <span
                     key={i}
                     className="absolute right-2 -translate-y-1/2 text-[10.5px] tabular-nums text-[var(--dl-ink-3)]"
                     style={{ top: i * HOUR_PX }}
                   >
-                    {pad(i + WEEK_FIRST_HOUR)}:00
+                    {pad(i + firstHour)}:00
                   </span>
                 ))}
               </div>
