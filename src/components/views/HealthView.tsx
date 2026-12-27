@@ -168,7 +168,8 @@ export function HealthView() {
   const doneSets = state.exercises.reduce((s, e) => s + e.sets.filter(Boolean).length, 0);
   // The dial starts from the last times set; they count only once set today
   const sleptToday = state.sleepSetOn === todayKey;
-  const sleepMin = sleptToday ? (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440 : 0;
+  const planMin = (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440;
+  const sleepMin = sleptToday ? planMin : 0;
   const stepFrac = Math.min(1, state.steps / state.stepsGoal);
 
   const todayIdx = weekdayIndex(todayKey);
@@ -939,7 +940,7 @@ export function HealthView() {
                 fill="var(--dl-ink)"
                 style={{ fontFamily: "var(--font-dl-display)" }}
               >
-                {Math.floor(sleepMin / 60)}h {sleepMin % 60}m
+                {Math.floor(planMin / 60)}h {planMin % 60}m
               </text>
               <text x="170" y="166" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--dl-ink-3)">
                 {formatHHMM(state.sleepBedMin)} → {formatHHMM(state.sleepWakeMin)}
@@ -966,9 +967,20 @@ export function HealthView() {
                 <Sun className="h-3 w-3" />
                 Wake {formatHHMM(state.sleepWakeMin)}
               </span>
-              <span className={`dl-chip ${sleepMin >= 420 ? "dl-chip-mint" : "dl-chip-coral"}`}>
-                {sleepMin >= 420 ? "On target" : "A bit short"}
-              </span>
+              {sleptToday ? (
+                <span className={`dl-chip ${planMin >= 420 ? "dl-chip-mint" : "dl-chip-coral"}`}>
+                  {planMin >= 420 ? "On target" : "A bit short"}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  title="Tap to keep these times for tonight"
+                  onClick={() => setSleepTimes(state.sleepBedMin, state.sleepWakeMin)}
+                  className="dl-chip dl-chip-grey cursor-pointer"
+                >
+                  Not set yet
+                </button>
+              )}
             </div>
           </div>
 

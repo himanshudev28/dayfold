@@ -186,3 +186,24 @@ describe("a savings jar's time to go", () => {
     expect(text).not.toContain("mo to go");
   });
 });
+
+describe("the sleep card before tonight's plan is set", () => {
+  const demo = createInitialState(TODAY);
+
+  it("shows the length of the times drawn, and that they are not set yet", () => {
+    for (const state of [rollTo(demo, "2026-12-28"), createEmptyState(TODAY)]) {
+      const text = words(HealthView, state);
+      expect(text).toContain("7h 30m 23:15 → 06:45");
+      expect(text).toContain("Wake 06:45 Not set yet");
+      expect(text).not.toContain("A bit short");
+      // The ring still counts nothing
+      expect(text).toContain("—");
+    }
+  });
+
+  it("judges the plan once it is set", () => {
+    expect(words(HealthView, demo)).toContain("Wake 06:45 On target");
+    expect(words(HealthView, { ...demo, sleepWakeMin: 300 })).toContain("5h 45m 23:15 → 05:00");
+    expect(words(HealthView, { ...demo, sleepWakeMin: 300 })).toContain("Wake 05:00 A bit short");
+  });
+});
