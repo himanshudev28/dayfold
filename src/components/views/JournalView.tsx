@@ -15,7 +15,9 @@ import {
   Sprout,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
-import { addDays, daysInMonth, diffDays, formatDayMonth, fromKey, toKey, weekdayIndex } from "@/lib/dates";
+import { userKey } from "@/lib/cloud/copy";
+import { STORAGE_KEY } from "@/lib/persist";
+import { addDays, daysInMonth, diffDays, formatDayMonth, fromKey, isDateKey, toKey, weekdayIndex } from "@/lib/dates";
 import { useFollowToday } from "./useFollowToday";
 import type { JournalEntry } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -35,7 +37,7 @@ const moodOf = (level: number) => (level ? MOODS[level - 1] : undefined);
 const moodNamed = (name: Mood) => MOODS.find((m) => m.name === name) ?? MOODS[2];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** Demo moods, used only for days of 2026 that have no record. One digit a day: 0 not logged, 1 rough to 5 great. */
+/** Demo moods, used only in the demo, for days of 2026 that have no record. One digit a day: 0 not logged, 1 rough to 5 great. */
 const YEAR = [
   "2455122120513424432323443221433",
   "3320444522245333223334255442",
@@ -72,15 +74,80 @@ const smooth = (pts: { x: number; y: number }[]) =>
 
 const PROMPTS = ["Something that made you smile…", "Someone you're glad for…", "A small win…"];
 
+/* ---------- Half-written text ---------- */
+interface EntryDraft {
+  title: string;
+  body: string;
+  tagText: string;
+  mood: Mood;
+}
+/** `day` is the one the list was begun on. */
+interface GoodDraft {
+  day: string;
+  items: string[];
+}
+interface DraftKind<T> {
+  name: string;
+  ok: (value: Partial<T> | null) => boolean;
+  text: (draft: T) => string;
+}
+const isText = (v: unknown) => typeof v === "string";
+const EMPTY_ENTRY: EntryDraft = { title: "", body: "", tagText: "", mood: "Good" };
+const ENTRY: DraftKind<EntryDraft> = {
+  name: "entry",
+  ok: (v) => [v?.title, v?.body, v?.tagText].every(isText) && MOODS.some((m) => m.name === v?.mood),
+  text: (d) => d.title + d.body + d.tagText,
+};
+const GOOD: DraftKind<GoodDraft> = {
+  name: "good",
+  ok: (v) => isDateKey(v?.day) && Array.isArray(v?.items) && v.items.every(isText),
+  text: (d) => d.items.join(""),
+};
+
+/** Named after the owner's planner, so signing out removes it with the rest. */
+export const draftKey = (owner: string, name: string) =>
+  `${owner === "guest" ? STORAGE_KEY : userKey(owner)}_draft_${name}`;
+
+/** Text kept on this device while it is typed: leaving the page, a reload or midnight costs nothing. */
+function useDraft<T>(owner: string, { name, ok, text }: DraftKind<T>) {
+  const key = draftKey(owner, name);
+  const [draft, setDraft] = useState<T | null>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+      return ok(saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const keep = (next: T | null) => {
+    setDraft(next);
+    try {
+      if (next && text(next).trim()) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+    } catch {
+      // storage is full or blocked: the text is still on screen
+    }
+  };
+  return [draft, keep] as const;
+}
+
+/** How far back the days go: to 1 January of the first year with a day kept, and at least over the mood chart. */
+export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) => {
+  const first = Object.keys(days).reduce((a, b) => (b < a ? b : a), todayKey);
+  return Math.min(1 - DAYS, diffDays(todayKey, `${first.slice(0, 4)}-01-01`));
+};
+
 export function JournalView() {
-  const { state, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
+  const { state, owner, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
   const year = todayKey.slice(0, 4);
-  // Back to 1 January, and always at least the 30 days the mood chart shows
-  const firstOffset = Math.min(1 - DAYS, diffDays(todayKey, `${year}-01-01`));
+  const firstOffset = firstDayOffset(todayKey, state.days);
   const offset = Math.min(0, diffDays(todayKey, shownKey));
+
+  /** Began as the demo: only that has spending known by the month, and nothing in the app removes it. */
+  const demo = Object.keys(state.monthBaseline).length > 0;
 
   /** 0 not logged, 1 rough to 5 great. Records win over the demo pixels. */
   const levelAt = (key: string) => {
@@ -90,7 +157,7 @@ export function JournalView() {
       const mood = record ? record.mood : state.todayMood;
       return mood === null ? 0 : mood + 1;
     }
-    if (key.slice(0, 4) !== DEMO_YEAR) return 0;
+    if (!demo || key.slice(0, 4) !== DEMO_YEAR) return 0;
     const [, month, day] = key.split("-").map(Number);
     return Number(YEAR[month - 1][day - 1] ?? 0);
   };
@@ -121,10 +188,10 @@ export function JournalView() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <div ref={goodThingsRef} className="min-w-0 scroll-mt-4">
           <GoodThings
+            key={owner}
+            owner={owner}
             todayKey={todayKey}
             offset={offset}
-            // A half-typed list belongs to the day it was started on
-            key={todayKey}
             firstOffset={firstOffset}
             level={levelAt(addDays(todayKey, offset))}
             saved={offset === 0 ? state.gratitude : state.days[addDays(todayKey, offset)]?.gratitude ?? []}
@@ -135,8 +202,14 @@ export function JournalView() {
         <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
-      <Entries entries={state.journalEntries} onAdd={addJournalEntry} />
-      <YearInPixels key={year} todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
+      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} />
+      <YearInPixels
+        key={year}
+        todayKey={todayKey}
+        firstYear={Number(addDays(todayKey, firstOffset).slice(0, 4))}
+        levelAt={levelAt}
+        onOpen={openDay}
+      />
       <FocusGarden
         flowers={state.gardenFlowers}
         todayIdx={weekdayIndex(todayKey)}
@@ -148,6 +221,7 @@ export function JournalView() {
 
 /* ---------- Three good things ---------- */
 function GoodThings({
+  owner,
   todayKey,
   offset,
   firstOffset,
@@ -156,6 +230,7 @@ function GoodThings({
   onDay,
   onSave,
 }: {
+  owner: string;
   offset: number;
   todayKey: string;
   firstOffset: number;
@@ -164,15 +239,24 @@ function GoodThings({
   onDay: (offset: number) => void;
   onSave: (items: string[]) => void;
 }) {
-  /** Text being typed today; null when today's kept list is on show. */
-  const [draft, setDraft] = useState<string[] | null>(null);
+  /** Text being typed and not kept yet. */
+  const [draft, setDraft] = useDraft(owner, GOOD);
+  /** The day whose kept list is open for changes. */
+  const [editing, setEditing] = useState("");
   const [direction, setDirection] = useState(1);
   const today = offset === 0;
   const kept = saved.filter((s) => s.trim());
-  const writing = draft !== null || kept.length === 0;
-  const values = draft ?? ["", "", ""];
+  const writing = draft !== null || editing === todayKey || kept.length === 0;
+  const values = draft?.items ?? (editing === todayKey ? [0, 1, 2].map((i) => saved[i] ?? "") : ["", "", ""]);
   const filled = values.some((v) => v.trim());
+  /** The earlier day a list was begun on, when it was never kept. */
+  const begun = draft && filled && draft.day !== todayKey ? draft.day : null;
   const mood = moodOf(level);
+
+  const close = () => {
+    setDraft(null);
+    setEditing("");
+  };
 
   const go = (next: number) => {
     setDirection(next > offset ? 1 : -1);
@@ -243,7 +327,12 @@ function GoodThings({
                 </span>
               )}
             </div>
-            {today && <p className="pl-8 text-[12px] text-[var(--dl-ink-3)]">{longDate(fromKey(todayKey))}</p>}
+            {today && (
+              <p className="pl-8 text-[12px] text-[var(--dl-ink-3)]">
+                {longDate(fromKey(todayKey))}
+                {begun && ` · begun ${formatDayMonth(begun)}, not kept yet`}
+              </p>
+            )}
 
             {!today && kept.length > 0 ? (
               <div className="dl-paper mt-2 min-h-[128px] pl-8">
@@ -266,7 +355,7 @@ function GoodThings({
                   if (!filled) return;
                   triggerBurst(e.currentTarget.querySelector<HTMLElement>("button[type=submit]"), "Kept", 740);
                   onSave(values.map((v) => v.trim()));
-                  setDraft(null);
+                  close();
                 }}
               >
                 {PROMPTS.map((prompt, i) => (
@@ -280,15 +369,15 @@ function GoodThings({
                       onChange={(e) => {
                         const next = [...values];
                         next[i] = e.target.value;
-                        setDraft(next);
+                        setDraft({ day: draft?.day ?? todayKey, items: next });
                       }}
                     />
                   </div>
                 ))}
                 <div className="mt-3 flex justify-end gap-2">
-                  {kept.length > 0 && (
-                    <button type="button" onClick={() => setDraft(null)} className="dl-btn dl-btn-ghost">
-                      Cancel
+                  {(kept.length > 0 || begun) && (
+                    <button type="button" onClick={close} className="dl-btn dl-btn-ghost">
+                      {kept.length > 0 ? "Cancel" : "Clear"}
                     </button>
                   )}
                   <button
@@ -326,7 +415,7 @@ function GoodThings({
                 <div className="mt-3 flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setDraft([0, 1, 2].map((i) => saved[i] ?? ""))}
+                    onClick={() => setEditing(todayKey)}
                     className="dl-btn dl-btn-ghost dl-btn-sm"
                   >
                     <PenLine className="h-3.5 w-3.5" />
@@ -407,7 +496,7 @@ function MoodChart({
           viewBox="0 0 600 190"
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Mood over the last 30 days, average ${average.toFixed(1)} of 5`}
+          aria-label={`Mood over the last 30 days, ${last ? `average ${average.toFixed(1)} of 5` : "nothing logged yet"}`}
           className="block h-[190px] w-full cursor-crosshair touch-pan-y"
           onMouseMove={(e) => setHover(dayUnder(e))}
           onMouseLeave={() => setHover(null)}
@@ -509,23 +598,30 @@ function MoodChart({
 
 /* ---------- Entries ---------- */
 function Entries({
+  owner,
   entries,
   onAdd,
 }: {
+  owner: string;
   entries: JournalEntry[];
   onAdd: (title: string, body: string, mood: Mood, tags: string[]) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [tagText, setTagText] = useState("");
-  const [mood, setMood] = useState<Mood>("Good");
+  const [draft, setDraft] = useDraft(owner, ENTRY);
+  const { title, body, tagText, mood } = draft ?? EMPTY_ENTRY;
+  const write = (part: Partial<EntryDraft>) => setDraft({ ...(draft ?? EMPTY_ENTRY), ...part });
+  // A half-written entry is on show again
+  const [open, setOpen] = useState(draft !== null);
+  /** The entry whose whole text is on show. */
+  const [readId, setReadId] = useState<string | null>(null);
+  const pressed = useRef(false);
   const titleRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (open) titleRef.current?.focus({ preventScroll: true });
+    // Not when the page opens with it: that would bring up a phone's keyboard
+    if (open && pressed.current) titleRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   const tags = [...new Set(entries.flatMap((e) => e.tags))];
@@ -549,10 +645,7 @@ function Entries({
       mood,
       [...new Set(tagText.split(",").map((t) => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean))]
     );
-    setTitle("");
-    setBody("");
-    setTagText("");
-    setMood("Good");
+    setDraft(null);
     setQuery("");
     setOpen(false);
     toggleRef.current?.focus({ preventScroll: true });
@@ -570,7 +663,10 @@ function Entries({
             type="button"
             ref={toggleRef}
             aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
+            onClick={() => {
+              pressed.current = true;
+              setOpen((o) => !o);
+            }}
             className="dl-btn dl-btn-primary dl-btn-sm"
           >
             <PenLine className="h-3.5 w-3.5" />
@@ -598,15 +694,23 @@ function Entries({
                 placeholder="Title"
                 aria-label="Entry title"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                enterKeyHint="next"
+                onChange={(e) => write({ title: e.target.value })}
+                onKeyDown={(e) => {
+                  // On to the text: saving here would file a title with nothing under it
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  bodyRef.current?.focus();
+                }}
               />
               <textarea
+                ref={bodyRef}
                 className="dl-input"
                 rows={3}
                 placeholder="What happened, what you felt…"
                 aria-label="Entry text"
                 value={body}
-                onChange={(e) => setBody(e.target.value)}
+                onChange={(e) => write({ body: e.target.value })}
               />
               <div className="flex flex-wrap items-center gap-1.5">
                 {MOODS.map((m) => (
@@ -614,7 +718,7 @@ function Entries({
                     key={m.name}
                     type="button"
                     aria-pressed={mood === m.name}
-                    onClick={() => setMood(m.name)}
+                    onClick={() => write({ mood: m.name })}
                     className="dl-chip h-7 cursor-pointer px-2.5"
                     style={mood === m.name ? { background: m.color, color: "#fff" } : { background: m.soft, color: m.color }}
                   >
@@ -628,7 +732,7 @@ function Entries({
                   placeholder="Tags, comma separated"
                   aria-label="Tags"
                   value={tagText}
-                  onChange={(e) => setTagText(e.target.value)}
+                  onChange={(e) => write({ tagText: e.target.value })}
                 />
                 <button type="submit" className="dl-btn dl-btn-primary h-9">
                   Save
@@ -672,6 +776,7 @@ function Entries({
         <AnimatePresence initial={false} mode="popLayout">
           {shown.map((entry, i) => {
             const m = moodNamed(entry.mood);
+            const whole = entry.id === readId;
             return (
               <motion.article
                 layout="position"
@@ -688,11 +793,31 @@ function Entries({
                 <span className="w-1.5 shrink-0 rounded-full" style={{ background: m.color }} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="dl-display text-[19px] leading-tight">{entry.title}</p>
+                    {entry.body ? (
+                      <button
+                        type="button"
+                        aria-expanded={whole}
+                        onClick={() => setReadId(whole ? null : entry.id)}
+                        // Closed, the whole card opens it; open, the text can be selected
+                        className={`dl-display min-w-0 cursor-pointer text-left text-[19px] leading-tight ${
+                          whole ? "" : "after:absolute after:inset-0 after:content-['']"
+                        }`}
+                      >
+                        {entry.title}
+                      </button>
+                    ) : (
+                      <p className="dl-display text-[19px] leading-tight">{entry.title}</p>
+                    )}
                     <span className="shrink-0 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">{entry.dateKey ? formatDayMonth(entry.dateKey) : entry.date}</span>
                   </div>
                   {entry.body && (
-                    <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-[var(--dl-ink-2)]">{entry.body}</p>
+                    <p
+                      className={`mt-1 text-[13px] leading-snug text-[var(--dl-ink-2)] ${
+                        whole ? "break-words whitespace-pre-wrap" : "line-clamp-2"
+                      }`}
+                    >
+                      {entry.body}
+                    </p>
                   )}
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <span className="text-[12px] font-semibold" style={{ color: m.color }}>
@@ -711,7 +836,7 @@ function Entries({
         </AnimatePresence>
         {shown.length === 0 && (
           <p className="py-8 text-center text-[13.5px] text-[var(--dl-ink-3)] md:col-span-2">
-            Nothing matches “{query.trim()}”. Try another word or tag.
+            {q ? `Nothing matches “${query.trim()}”. Try another word or tag.` : "No entries yet. Write your first one."}
           </p>
         )}
       </div>
@@ -722,10 +847,12 @@ function Entries({
 /* ---------- 2026 in pixels ---------- */
 function YearInPixels({
   todayKey,
+  firstYear,
   levelAt,
   onOpen,
 }: {
   todayKey: string;
+  firstYear: number;
   levelAt: (key: string) => number;
   onOpen: (offset: number) => void;
 }) {
@@ -734,8 +861,14 @@ function YearInPixels({
   const gridRef = useRef<HTMLDivElement>(null);
   /** The one square Tab lands on; the arrow keys move it (left/right a day, up/down a month). */
   const [picked, setStop] = useState<{ month: number; day: number } | null>(null);
-  const year = Number(todayKey.slice(0, 4));
-  const stop = picked ?? { month: fromKey(todayKey).getMonth(), day: fromKey(todayKey).getDate() };
+  const thisYear = Number(todayKey.slice(0, 4));
+  const [year, setYear] = useState(thisYear);
+  const last = year === thisYear ? fromKey(todayKey) : new Date(year, 11, 31);
+  const stop = picked ?? { month: last.getMonth(), day: last.getDate() };
+  const turn = (step: -1 | 1) => {
+    setYear(year + step);
+    setStop(null);
+  };
   const keyOf = (month: number, day: number) => toKey(new Date(year, month, day));
   const offsetOf = (month: number, day: number) => diffDays(todayKey, keyOf(month, day));
   const rows = MONTHS.map((_, month) =>
@@ -780,6 +913,30 @@ function YearInPixels({
           <>
             <CountUp value={counts.reduce((s, n) => s + n, 0)} /> days logged · one square a day, coloured by mood
           </>
+        }
+        right={
+          firstYear < thisYear && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous year"
+                disabled={year <= firstYear}
+                onClick={() => turn(-1)}
+                className="dl-btn dl-btn-ghost h-8 w-8 px-0"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next year"
+                disabled={year >= thisYear}
+                onClick={() => turn(1)}
+                className="dl-btn dl-btn-ghost h-8 w-8 px-0"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )
         }
       />
       <motion.div
