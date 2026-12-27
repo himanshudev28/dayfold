@@ -80,6 +80,10 @@ function toAmount(digits: string, scale: string | undefined): number | null {
 const NEGATIVE = /(?:^|[\s(])(?:-\s?(?:₹|\$|€|£|rs\.?\s?|inr\s?)\s?|(?:(?:₹|\$|€|£|\brs\.?|\binr)\s?)?-)\.?\d/i;
 const REFUND = /\b(?:refund(?:ed)?|cashback|reimburse(?:d|ment)?)\b/i;
 const NOT_SPEND = "Quick add only logs money spent, so a refund or minus amount is not saved.";
+const INCOME = /\b(?:received|credited|earned|paid me)\b|\bgot\s+(?:rs\.?|inr)?[^a-z]*\bfrom\b/i;
+const NOT_INCOME = "Quick add only logs money spent, so money received is not saved.";
+const SPENT = /^(?:i\s+)?(?:spent|paid)\b/i;
+const GIVEN = /^(?:i\s+)?(?:spent|paid|gave|sent)\b/i;
 
 /** An amount written with a currency mark or word. */
 function markedAmount(text: string): Found | null {
@@ -92,7 +96,7 @@ function markedAmount(text: string): Found | null {
 /** Words after a number that make it a count or a measure, not a price. */
 const UNIT = /^\s*(?:x\b|(?:coffees|teas|items?|tickets?|people|persons?|glasses|glass|pages?|kgs?|g\b|kms?|k\b|litres?|liters?|l\b|ml\b|days?|weeks?|months?|hours?|hrs?|h\b|minutes?|mins?|m\b|pcs|pieces|packs?|bottles?|cups?)(?![a-z]))/i;
 
-/** A bare number, with times, dates and counts left out. Only used in Expense mode. */
+/** A bare number, with times, dates and counts left out. For Expense mode and "spent 300 on lunch". */
 function bareAmount(text: string): Found | null {
   let masked = dropRanges(text, (s) => "#".repeat(s.length));
   for (const pattern of [TIME_ALL, DATE_ALL, DURATION_ALL]) {
@@ -130,8 +134,11 @@ function expense(text: string, found: Found, todayKey: string): QuickAddResult {
   if (NEGATIVE.test(text) || REFUND.test(text)) return needs(NOT_SPEND);
   // The amount is taken out first, so it is never read as part of a date or time
   const without = text.slice(0, found.start) + " " + text.slice(found.end);
+  // "Maid salary" and "Salary to maid" are spending, a salary on its own is not
+  const salary = new RegExp(`^(?:(?:my|monthly|${MONTH})\\s+)*salary(?:\\s+(?:from\\b.*|for\\s+${MONTH}|today))?$`, "i");
+  if (!GIVEN.test(text) && (INCOME.test(text) || salary.test(tidy(without)))) return needs(NOT_INCOME);
   const day = readDate(without, todayKey);
-  if (day.date && day.date !== todayKey) {
+  if (/\b(?:yesterday|last night|ago)\b/i.test(without) || (day.date && day.date !== todayKey)) {
     // A day that has gone by reads as next year's, so say what we can do
     return needs("Spending can only be logged for today. Leave the date out to log it today.");
   }
@@ -139,7 +146,8 @@ function expense(text: string, found: Found, todayKey: string): QuickAddResult {
     dropRanges(day.rest, () => " ")
       .replace(TIME_ALL, " ")
       .replace(new RegExp(TIME_DOT, "gi"), " ")
-      .replace(/^\s*(?:i\s+)?(?:spent|paid)\b/i, "")
+      .trim()
+      .replace(SPENT, "")
       .replace(/^\s*(?:on|for)\b/i, "")
   );
   return { kind: "expense", label: label || "Quick spend", amount: found.amount, category: categoryOf(label) };
@@ -524,7 +532,12 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
   // A minus amount is not a spend, and not worth filing as a task either
   // The dash in "10am -1pm" is no minus
   if (NEGATIVE.test(readRange(text, false, todayKey)?.rest ?? text)) return needs(NOT_SPEND);
-  const spent = markedAmount(text);
+  let spent = markedAmount(text);
+  if (!spent && SPENT.test(text)) {
+    // "spent 5 on chai" is money, "paid 2 bills" and "spent 3 nights in Goa" are not
+    const said = bareAmount(text);
+    if (said && (said.amount >= 20 || JOINED.test(text.slice(said.end)))) spent = said;
+  }
   if (spent) {
     // Money still to be paid is something to do, not something spent
     const toDo = /^(?:pay|send|give|buy|book|collect|return|transfer)\b/i.test(text);

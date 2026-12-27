@@ -218,3 +218,48 @@ describe("the number after \"for\"", () => {
     expect(spend(text)).toBe(expected);
   });
 });
+
+describe("money sentences", () => {
+  it.each([
+    ["spent 300 on groceries", "300 groceries"],
+    ["I paid 500 for petrol", "500 petrol"],
+    ["Paid rent 9000", "9000 rent"],
+    ["paid 500 electricity bill", "500 electricity bill"],
+  ])("%s is logged without a rupee sign", (text, expected) => {
+    expect(spend(text, "Auto")).toBe(expected);
+  });
+  it.each(["Paid 2 bills", "Spent 3 nights in Goa", "Spent 2 hours on the report", "Paid the bill"])(
+    "%s has no amount",
+    (text) => {
+      expect(run(text).kind).toBe("task");
+    },
+  );
+  it.each([
+    "Received ₹500 from Sam",
+    "Got ₹500 from Sam",
+    "Salary ₹50,000",
+    "December salary ₹50,000",
+    "₹50,000 salary credited",
+    "Earned ₹900 tutoring",
+    "Sam paid me ₹500",
+  ])("%s is not spending", (text) => {
+    for (const mode of ["Auto", "Expense"]) {
+      expect(run(text, mode)).toEqual({ kind: "needs-input", message: expect.stringMatching(/received/) });
+    }
+  });
+  it.each([
+    ["Paid maid salary ₹3000", "3000 maid salary"],
+    ["Maid salary ₹3000", "3000 Maid salary"],
+    ["Salary ₹3000 to maid", "3000 Salary to maid"],
+    ["Got shoes ₹900 from Bata", "900 Got shoes from Bata"],
+  ])("%s is spending", (text, expected) => {
+    expect(spend(text, "Auto")).toBe(expected);
+    expect(spend(text)).toBe(expected);
+  });
+  it.each(["Uber ₹250 yesterday", "Cab ₹250 last night", "Uber ₹250 2 days ago", "spent 300 on lunch yesterday"])(
+    "%s is not logged as today's",
+    (text) => {
+      expect(run(text)).toEqual({ kind: "needs-input", message: expect.stringMatching(/only be logged for today/) });
+    },
+  );
+});
