@@ -22,6 +22,9 @@ function tidy(text: string): string {
   return text
     .replace(/\s+/g, " ")
     .trim()
+    // A cut-out date or time can leave its full stop or comma behind
+    .replace(/\s+\.$/, "")
+    .replace(/\s+([,.])(?=\s)/g, "$1")
     .replace(/^[-,;:·]+\s*|\s*[-,;:·]+$/g, "")
     .replace(/\s+(?:at|on|by|for|due|@)$/i, "")
     .trim()
@@ -152,9 +155,12 @@ const NUMERIC = String.raw`(?:\b(on|by|due)\s+)?(?<![\d./₹$-])\b(\d{1,2})([/-]
 const MEASURE = /^\s*(?:cups?|kgs?|g\b|ml\b|l\b|litres?|liters?|hours?|hrs?|price|off\b|portions?|plates?|dozen|glass(?:es)?|tsp|tbsp|inch(?:es)?|km\b|pages?|[ap]\.?m\b)/i;
 const DATE_ALL = new RegExp(`${DAY_MONTH}|${MONTH_DAY}|${NUMERIC}`, "gi");
 
-const TIME_SUFFIXED = String.raw`(?:(?:\bat|@)\s*)?\b(\d{1,2})(?::([0-5]\d))?\s*([ap])\.?m\b\.?`;
+// "5.10pm" is ten past five, so a match never starts at its "10pm"
+const TIME_SUFFIXED = String.raw`(?:(?:\bat|@)\s*)?(?<!\d[.:])\b(\d{1,2})(?:[.:]([0-5]\d))?\s*([ap])\.?m\b\.?`;
 const TIME_COLON = String.raw`(?:(?:\bat|@)\s*)?\b([01]?\d|2[0-3]):([0-5]\d)\b`;
-const TIME_AT = String.raw`(?:\bat|@)\s*(\d{1,2})(?![\d.,:])`;
+// Not in TIME_ALL: in Expense mode "at 4.50" can be the price
+const TIME_DOT = String.raw`(?:\bat|@)\s*([01]?\d|2[0-3])\.([0-5]\d)(?![.,:]?\d)`;
+const TIME_AT = String.raw`(?:\bat|@)\s*(\d{1,2})(?!\d|[.,:]\d)`;
 const TIME_NOON = String.raw`(?:\bat\s+)?\bnoon\b`;
 const TIME_ALL = new RegExp(`${TIME_SUFFIXED}|${TIME_COLON}|${TIME_AT}|${TIME_NOON}`, "gi");
 
@@ -254,7 +260,7 @@ function readTime(
     return { rest: cut(m), min: h * 60 + minute, bare: true };
   };
 
-  const colon = new RegExp(TIME_COLON, "i").exec(text);
+  const colon = new RegExp(TIME_COLON, "i").exec(text) ?? new RegExp(TIME_DOT, "i").exec(text);
   if (colon) return read(colon, Number(colon[1]), Number(colon[2]));
   const at = new RegExp(TIME_AT, "i").exec(text);
   if (at && Number(at[1]) <= 23) return read(at, Number(at[1]), 0);
