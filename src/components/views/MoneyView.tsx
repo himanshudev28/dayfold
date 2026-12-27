@@ -529,7 +529,6 @@ export function MoneyView() {
                     </span>
                     <button
                       type="button"
-                      aria-label={`Edit: ${b.name}`}
                       title="Edit"
                       onClick={() => setEditing({ kind: "bill", id: b.id })}
                       className="group min-w-0 flex-1 cursor-pointer text-left"
@@ -537,6 +536,7 @@ export function MoneyView() {
                       <span
                         className={`flex items-center gap-1.5 text-[13.5px] font-semibold ${b.paid ? "text-[var(--dl-ink-3)] line-through" : ""}`}
                       >
+                        <span className="sr-only">Edit: </span>
                         <span className="truncate">{b.name}</span>
                         <Pencil className="h-3 w-3 shrink-0 text-[var(--dl-ink-3)] group-hover:text-[var(--dl-primary)]" />
                       </span>

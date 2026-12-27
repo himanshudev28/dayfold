@@ -1078,7 +1078,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       setState((s) => ({
         ...s,
         savingsJars: s.savingsJars.map((j) =>
-          j.id === jarId ? { ...j, saved: Math.min(j.target, j.saved + amount) } : j
+          // Whole paise, so sums like 0.1 + 0.2 never reach the screen
+          j.id === jarId ? { ...j, saved: Math.min(j.target, Math.round((j.saved + amount) * 100) / 100) } : j
         ),
       }));
       addXp(8);

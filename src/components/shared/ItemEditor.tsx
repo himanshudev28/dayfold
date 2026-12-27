@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Trash2, X } from "lucide-react";
-import { addDays, fromKey } from "@/lib/dates";
+import { addDays, fromKey, isDateKey } from "@/lib/dates";
 import {
   billLook, CATEGORY_TONE, eventLength, freeStart, itemExists, longestMonth, type Editing, type ItemEdit, type ItemKind,
 } from "@/lib/items";
@@ -21,7 +21,7 @@ const NAME_HINT: Record<ItemKind, string> = {
   task: "What needs doing?", event: "What is it?",
 };
 const NEW_TONE: Record<ItemKind, ToneKey> = {
-  bill: "sun", jar: "sky", birthday: "pink", block: "blue", task: "violet", event: "blue",
+  bill: "coral", jar: "sky", birthday: "pink", block: "blue", task: "violet", event: "blue",
 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const CATEGORIES = Object.keys(CATEGORY_TONE) as (keyof typeof CATEGORY_TONE)[];
@@ -32,7 +32,9 @@ const TASK_LENGTHS = ["5m", "10m", "15m", "30m", "45m", "1h", "1h 30m", "2h"];
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 /** The usual choices, and the one that is set when it is another. */
 const withOwn = <T,>(list: T[], own: T) => (list.includes(own) ? list : [own, ...list]);
-const amountText = (n: number) => (n ? String(n) : "");
+const amountText = (n: number) => (n ? String(Math.round(n * 100) / 100) : "");
+/** The days the planner can store. */
+const isRealDay = (day: string) => isDateKey(day) && day >= "2020-01-01" && day <= "2099-12-31";
 
 /** What the fields start with. Every field is text, as inputs give it. */
 function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Record<string, string> {
@@ -51,7 +53,7 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Reco
     const b = state.birthdays.find((x) => x.id === id);
     const [year, month, day] = addDays(today, b?.daysLeft ?? 0).split("-").map(Number);
     return {
-      name: b?.name ?? "", month: String(month), day: String(day),
+      name: b?.name ?? "", month: b?.leapDay ? "2" : String(month), day: b?.leapDay ? "29" : String(day),
       born: b && !b.ageUnknown ? String(year - b.turns) : "", gifts: b?.gifts.map((g) => g.text).join("\n") ?? "",
     };
   }
@@ -76,7 +78,7 @@ function read({ kind, id }: Editing, f: Record<string, string>, today: string): 
   const name = f.name.trim();
   if (!name) return "Give it a name first.";
   /** An empty amount is 0; one that cannot be read is null. */
-  const amount = (text: string) => (/^[₹\s]*0*\.?0*$/.test(text) ? 0 : parseAmount(text) || null);
+  const amount = (text: string) => (/^[₹\s]*(0+(\.0*)?)?\s*$/.test(text) ? 0 : parseAmount(text) || null);
   if (kind === "bill") {
     const value = amount(f.amount);
     if (!value) return `Write the amount as a number, such as ${CURRENCY}499.`;
@@ -101,12 +103,12 @@ function read({ kind, id }: Editing, f: Record<string, string>, today: string): 
     return { kind, id, values: { name, month, day, born, gifts } };
   }
   if (kind === "task") {
-    if (!f.date || f.date < today) return "Pick today or a later day.";
+    if (!isRealDay(f.date) || f.date < today) return "Pick today or a later day.";
     return { kind, id, values: { title: name, category: f.category, duration: f.duration, date: f.date, note: f.note.trim() } };
   }
   const category = f.category as (typeof CATEGORIES)[number];
   if (kind === "event") {
-    if (!f.date) return "Pick a day.";
+    if (!isRealDay(f.date)) return "Pick a day, with the year in full.";
     return { kind, id, values: { title: name, date: f.date, time: f.time, durationMin: Number(f.durationMin), category } };
   }
   if (!f.time) return "Pick a start time.";
@@ -146,10 +148,13 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const { state, saveItem, deleteOwn, deleteTask, deleteCalendarEvent, todayKey } = usePlanner();
   const { kind, id } = editing;
-  const [fields, setFields] = useState(() => {
+  const [first] = useState(() => {
     const now = new Date();
     return start(state, editing, now.getHours() * 60 + now.getMinutes());
   });
+  const [fields, setFields] = useState(first);
+  /** The form stays on screen while it slides away: a second click must not add a second one. */
+  const sent = useRef(false);
   const [problem, setProblem] = useState("");
   const event = kind === "event" ? state.calendarEvents.find((e) => e.id === id) : undefined;
   const isTask = event?.kind === "task";
@@ -197,9 +202,16 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
       className="flex min-h-full flex-1 flex-col"
       onSubmit={(e) => {
         e.preventDefault();
-        const edit = read(editing, fields, todayKey);
-        if (typeof edit === "string") setProblem(edit);
-        else saveItem(edit);
+        if (sent.current) return;
+        // Fields left alone take what is there now: another tab or device may have changed it meanwhile
+        const now = id && itemExists(state, editing) ? start(state, editing, 0) : first;
+        const latest = Object.fromEntries(
+          Object.entries(fields).map(([key, value]) => [key, value === first[key] ? (now[key] ?? value) : value]),
+        );
+        const edit = read(editing, latest, todayKey);
+        if (typeof edit === "string") return setProblem(edit);
+        sent.current = true;
+        saveItem(edit);
       }}
     >
       <div className="relative shrink-0 overflow-hidden px-6 pt-6 pb-5 text-white" style={{ background: toneGradient(NEW_TONE[kind]) }}>
@@ -224,7 +236,7 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
           <>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Amount a month">{money("amount")}</Field>
-              <Field label="Due every month on day">
+              <Field label="Day it is due">
                 <select className="dl-input cursor-pointer" {...bind("dueDay")}>
                   {Array.from({ length: 31 }, (_, i) => <option key={i}>{i + 1}</option>)}
                 </select>

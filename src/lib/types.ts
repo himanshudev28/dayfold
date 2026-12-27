@@ -208,6 +208,8 @@ export interface BirthdayItem {
   turns: number;
   /** The year is not known, so `turns` is not shown. */
   ageUnknown?: boolean;
+  /** Born on 29 Feb, which is 1 Mar in a common year. */
+  leapDay?: boolean;
   daysLeft: number;
   tone: ToneKey;
   /** `doneFor` is the year of the birthday a ticked gift was for. */

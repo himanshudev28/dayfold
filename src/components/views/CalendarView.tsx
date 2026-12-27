@@ -23,7 +23,8 @@ import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
 import { DeleteButton } from "@/components/shared/DeleteButton";
-import { canDeleteEvent } from "@/lib/remove";
+import { canDeleteEvent, mirrorsBill, mirrorsBirthday } from "@/lib/remove";
+import { birthdayIn } from "@/lib/day";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import {
   addDays,
@@ -220,12 +221,11 @@ export function buildItems(
     if (month < monthKey(todayKey)) continue;
     for (const bill of bills) {
       const hasEvent = calendarEvents.some(
-        (e) =>
-          monthKey(e.date) === month &&
-          (e.billId === bill.id || (e.kind === "bill" && e.title.startsWith(bill.name)))
+        (e) => monthKey(e.date) === month && mirrorsBill(e, bill)
       );
-      if (hasEvent) continue;
       const date = dueIn(bill, month);
+      // Nothing was due before the bill was added
+      if (hasEvent || date < (bill.since ?? "")) continue;
       const tickable = tapMonth(bill, todayKey) === month;
       push(date, {
         key: `bill-${bill.id}-${month}`,
@@ -243,9 +243,9 @@ export function buildItems(
     }
     for (const person of birthdays) {
       const next = addDays(todayKey, person.daysLeft);
-      const date = `${month}${next.slice(7)}`;
-      if (monthKey(next).slice(5) !== month.slice(5) || date < next) continue;
-      if (calendarEvents.some((e) => e.kind === "birthday" && e.date === date && e.title.startsWith(person.name))) {
+      const date = birthdayIn(person, Number(month.slice(0, 4)), next);
+      if (monthKey(date) !== month || date < next) continue;
+      if (calendarEvents.some((e) => e.date === date && mirrorsBirthday(e, person))) {
         continue;
       }
       const turns = person.turns + Number(date.slice(0, 4)) - Number(next.slice(0, 4));

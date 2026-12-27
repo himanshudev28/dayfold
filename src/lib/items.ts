@@ -2,7 +2,7 @@
  * Adding and changing one's own bills, savings jars, birthdays and time blocks,
  * and changing tasks and calendar events. No React, no storage.
  */
-import { billDue, billOn, paidUpTo } from "./bills";
+import { billOn, paidUpTo } from "./bills";
 import { daysInMonth, diffDays, monthKey } from "./dates";
 import { birthdayLabel, nextBirthday, splitByDate } from "./day";
 import { mirrorsBill, mirrorsBirthday } from "./remove";
@@ -56,13 +56,12 @@ const DEMO_LOOK: Record<string, { tone: ToneKey; sub?: boolean }> = {
 export const billLook = (b: BillItem): { tone: ToneKey; sub?: boolean } =>
   (!b.edited && DEMO_LOOK[b.id]) || { tone: b.tone, sub: b.isSub };
 
-/** Another due day must neither make a bill late that was not, nor count a month as paid that was not. */
+/** Another due day changes neither what is paid nor what is still owed. */
 function withDueDay(bill: BillItem, dueDay: number, today: string): BillItem {
   if (dueDay === bill.dueDay) return bill;
   const paidMonth = paidUpTo(bill, today);
   const next: BillItem = { ...bill, dueDay, paidMonth };
   if (bill.since && paidUpTo(next, today) !== paidMonth) next.since = `${monthKey(bill.since)}-01`;
-  if (billDue(bill, today).days >= 0 && billDue(next, today).days < 0) next.since = today;
   return billOn(next, today);
 }
 
@@ -80,8 +79,10 @@ function saveBill(state: PlannerState, id: string, v: ItemValues["bill"]): Plann
   return {
     ...state,
     bills: state.bills.map((b) => (b === old ? bill : b)),
-    // The Calendar works out this month's and later ones from the bill itself
-    calendarEvents: state.calendarEvents.filter((e) => !mirrorsBill(e, old) || monthKey(e.date) < monthKey(today)),
+    // The Calendar works these out from the bill itself, except those from before it was kept
+    calendarEvents: state.calendarEvents.filter(
+      (e) => !mirrorsBill(e, old) || monthKey(e.date) < monthKey(today) || e.date < (old.since ?? ""),
+    ),
   };
 }
 
@@ -110,14 +111,15 @@ function saveBirthday(state: PlannerState, id: string, v: ItemValues["birthday"]
     const at = left.findIndex((g) => g.text === text);
     return at < 0 ? { id: newId(), text, done: false } : left.splice(at, 1)[0];
   });
-  const { ageUnknown, ...rest } = old ?? { id, tone: nextTone(state.birthdays) };
-  void ageUnknown;
+  const { ageUnknown, leapDay, ...rest } = old ?? { id, tone: nextTone(state.birthdays) };
+  void [ageUnknown, leapDay];
   const next: BirthdayItem = {
     ...rest,
     name: v.name,
     turns,
     daysLeft: diffDays(state.currentDate, date),
     ...(v.born === null && { ageUnknown: true }),
+    ...(v.month === 2 && v.day === 29 && { leapDay: true }),
     dateLabel: "",
     gifts,
   };

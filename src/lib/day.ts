@@ -144,17 +144,21 @@ export const turnsLabel = ({ turns, ageUnknown }: Pick<BirthdayItem, "turns" | "
 export const birthdayLabel = (date: string, b: Pick<BirthdayItem, "turns" | "ageUnknown">) =>
   formatDayMonth(date) + turnsLabel(b);
 
+/** This person's birthday in `year`, when the next one is on `next`. */
+export const birthdayIn = (b: Pick<BirthdayItem, "leapDay">, year: number, next: string) =>
+  inYear(year, b.leapDay ? "2028-02-29" : next);
+
 /** Works in both directions: a clock that is put back undoes the year it added. */
 export function rollBirthday(b: BirthdayItem, from: string, to: string): BirthdayItem {
   const old = addDays(from, b.daysLeft);
   let date = old;
   let turns = b.turns;
   while (date < to) {
-    date = inYear(Number(date.slice(0, 4)) + 1, date);
+    date = birthdayIn(b, Number(date.slice(0, 4)) + 1, date);
     turns += 1;
   }
   for (;;) {
-    const earlier = inYear(Number(date.slice(0, 4)) - 1, date);
+    const earlier = birthdayIn(b, Number(date.slice(0, 4)) - 1, date);
     if (earlier < to) break;
     date = earlier;
     turns -= 1;

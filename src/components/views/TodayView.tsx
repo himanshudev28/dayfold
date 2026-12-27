@@ -481,7 +481,7 @@ export function DayTimeline({
               top: `${LANE_TOP + (laneById[e.id] ?? 0) * LANE_STRIDE}px`,
               // One before 06:00 waits at the start of the track
               left: pct(Math.max(0, e.startMin - DAY_START_MIN)),
-              width: `max(${MIN_BLOCK_PX}px, calc(${pct(e.durationMin)} - 4px))`,
+              width: `max(${MIN_BLOCK_PX}px, calc(${pct(e.durationMin - Math.max(0, DAY_START_MIN - e.startMin))} - 4px))`,
               background: `var(--dl-soft-${e.tone})`,
               borderColor: `color-mix(in srgb, var(--dl-tone-${e.tone}) 30%, transparent)`,
               color: `var(--dl-tone-${e.tone})`,

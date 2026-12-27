@@ -63,9 +63,13 @@ describe("every place says the same about a bill", () => {
         const upTo = paidUpTo(state.bills[0], today);
         expect(state.bills[0].paid, at).toBe(upTo >= monthKey(today));
 
-        const { drawn, saved } = entries(state);
+        const { saved, ...read } = entries(state);
+        // None is drawn for a date from before the bill was added
+        const before = (e: { month: string }) => dueIn(state.bills[0], e.month) < (kind.since ?? "");
+        expect(read.drawn.filter(before).every((e) => e.done === null), at).toBe(true);
+        const drawn = read.drawn.filter((e) => !before(e));
         for (const e of [...drawn, ...saved]) expect(e.done, `${at} ${e.month}`).toBe(e.month <= upTo);
-        expect(drawn, at).toEqual(saved.slice(1));
+        expect(drawn, at).toEqual(saved.slice(1).filter((e) => !before(e)));
 
         // A pop-up or an alert is only ever about a date the Calendar shows as open
         const open = [0, 1, 2, 3].map((d) => addDays(today, d)).filter((d) => dueIn(state.bills[0], monthKey(d)) === d && monthKey(d) > upTo);

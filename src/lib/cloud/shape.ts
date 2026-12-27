@@ -246,13 +246,13 @@ export function toDocs(state: PlannerState): Docs {
     family: encode(state.family, "family"),
     chores: encode(state.turnChores, "chores"),
     birthdays: encode(
-      state.birthdays.map(({ daysLeft, turns, dateLabel, gifts, ...b }) => {
+      state.birthdays.map(({ daysLeft, turns, dateLabel, gifts, leapDay, ...b }) => {
         void dateLabel;
         const next = addDays(today, daysLeft);
         const year = Number(next.slice(0, 4));
         return {
           ...b,
-          on: next.slice(5),
+          on: leapDay ? "02-29" : next.slice(5),
           born: year - turns,
           gifts: gifts.map(({ done, doneFor, ...g }) => ({
             ...g,
@@ -465,6 +465,7 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
         return {
           ...b,
           turns: year - born,
+          ...(on === "02-29" && { leapDay: true }),
           daysLeft: diffDays(today, date),
           dateLabel: birthdayLabel(date, { turns: year - born, ageUnknown: b.ageUnknown as boolean | undefined }),
           gifts: (gifts ?? []).map((g) => ({ ...g, done: g.doneFor === year })),

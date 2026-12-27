@@ -33,9 +33,12 @@ describe("bills", () => {
   const start = () => save(empty(), { kind: "bill", values: bill() });
   const edit = (s: PlannerState, dueDay: number) => save(s, { kind: "bill", id: s.bills[0].id, values: bill({ dueDay }) });
 
-  it("another due day does not make it overdue, and does not skip a month", () => {
-    const b = edit(start(), 5).bills[0];
-    expect(billDue(b, DAY).date).toBe("2027-04-05");
+  it("another due day keeps this month owed, unless the bill was only added after that day", () => {
+    expect(billDue(edit(start(), 5).bills[0], DAY).date).toBe("2027-04-05"); // added today
+    const older = rollTo(start(), "2027-04-27");
+    const paid = { ...older, bills: [togglePaid(older.bills[0], older.currentDate)] }; // March, late
+    expect(billDue(paid.bills[0], "2027-04-27").date).toBe("2027-04-28");
+    expect(billDue(edit(paid, 5).bills[0], "2027-04-27").date).toBe("2027-04-05");
   });
   it("a paid bill stays paid for the same month, whatever its new day", () => {
     let s = start();
@@ -56,11 +59,40 @@ describe("bills", () => {
     const next = save(s, { kind: "bill", id: "bl2", values: bill({ name: "Flat rent", dueDay: 1, sub: false }) });
     expect(next.calendarEvents.some((e) => e.billId === "bl2")).toBe(false);
     const items = buildItems(next, "2026-12-26", ["2026-12", "2027-01"]);
-    for (const date of ["2026-12-01", "2027-01-01"]) {
-      const rent = items.get(date)!.filter((i) => /rent/i.test(i.title)).map((i) => i.title);
-      expect(rent).toEqual(["Flat rent · ₹12,000"]); // once, with its new name
-    }
+    const rent = (date: string) => items.get(date)!.filter((i) => /rent/i.test(i.title)).map((i) => i.title);
+    expect(rent("2026-12-01")).toEqual(["Rent · ₹1250"]); // the past stays as it was
+    expect(rent("2027-01-01")).toEqual(["Flat rent · ₹12,000"]);
     expect(next.bills.find((b) => b.id === "bl2")).toMatchObject({ name: "Flat rent", tone: "ink", edited: true });
+  });
+});
+
+describe("the Calendar", () => {
+  const titles = (s: PlannerState, date: string) =>
+    (buildItems(s, s.currentDate, [date.slice(0, 7)]).get(date) ?? []).map((i) => i.title);
+  it("shows a bill or a birthday whose name starts like another one", () => {
+    let s = createInitialState("2026-12-26");
+    s = save(s, { kind: "bill", values: bill({ name: "Re", amount: 5, dueDay: 5 }) });
+    s = save(s, { kind: "bill", values: bill({ name: "Gym", amount: 7, dueDay: 20 }) });
+    s = save(s, { kind: "birthday", values: { name: "A", month: 12, day: 29, born: null, gifts: [] } });
+    expect(titles(s, "2027-01-05")).toContain("Re · ₹5");
+    expect(titles(s, "2027-01-20")).toContain("Gym · ₹7");
+    expect(titles(s, "2026-12-29")).toContain("A's birthday");
+  });
+  it("does not ask for a bill from before it was added", () => {
+    const s = save(empty(), { kind: "bill", values: bill({ dueDay: 5 }) });
+    expect(titles(s, "2027-03-05")).toEqual([]);
+    expect(titles(s, "2027-04-05")).toEqual(["Rent · ₹12,000"]);
+  });
+  it("a birthday on 29 February is on 1 March only in common years", () => {
+    const s = save(empty(), { kind: "birthday", values: { name: "Leap", month: 2, day: 29, born: 2000, gifts: [] } });
+    for (const x of [s, fromDocs(toDocs(s), empty())]) {
+      expect(titles(x, "2028-02-29")).toEqual(["Leap's birthday · 28"]);
+      expect(titles(x, "2029-03-01")).toEqual(["Leap's birthday · 29"]);
+      const rolled = rollTo(rollTo(x, "2028-03-05"), "2032-02-01");
+      expect(rolled.birthdays[0]).toMatchObject({ daysLeft: 28, turns: 32, dateLabel: "29 Feb · turns 32" });
+    }
+    const moved = save(s, { kind: "birthday", id: s.birthdays[0].id, values: { name: "Leap", month: 3, day: 1, born: 2000, gifts: [] } });
+    expect("leapDay" in moved.birthdays[0]).toBe(false);
   });
 });
 

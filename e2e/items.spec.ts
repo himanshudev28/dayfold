@@ -44,6 +44,17 @@ test("a fresh planner: my own bill, jar and birthday, changed, deleted and broug
   await expect(page.getByText("₹5,000 of ₹20,000")).toBeVisible();
   await expect(page.getByText("/ month")).toHaveCount(0);
 
+  // Money added in another tab while the form is open is kept
+  await page.getByRole("button", { name: "Edit: Cycle" }).click();
+  const other = await page.context().newPage();
+  await other.goto("/#money");
+  await other.getByRole("button", { name: "+₹100" }).click();
+  await settle(other);
+  await other.close();
+  await form(page).getByLabel("Name").fill("New cycle");
+  await add(page, "Save");
+  await expect(page.getByText("₹5,100 of ₹20,000")).toBeVisible();
+
   await goTo(page, "Family");
   await page.getByRole("button", { name: "Add", exact: true }).first().click();
   await form(page).getByLabel("Name").fill("Asha");
@@ -60,7 +71,7 @@ test("a fresh planner: my own bill, jar and birthday, changed, deleted and broug
   await settle(page);
   const state = await saved(page);
   expect(state.bills).toHaveLength(1);
-  expect(state.savingsJars[0]).toMatchObject({ name: "Cycle", target: 20000, saved: 5000 });
+  expect(state.savingsJars[0]).toMatchObject({ name: "New cycle", target: 20000, saved: 5100 });
   expect(state.birthdays[0].gifts).toHaveLength(2);
   await page.reload();
   await expect(page.getByRole("button", { name: "Edit: Asha's birthday" })).toBeVisible();
@@ -81,8 +92,9 @@ test("a time block, a task and an event can be added or changed", async ({ page 
   await expect(form(page).getByRole("alert")).toContainText("06:00 to 22:00");
   await form(page).getByLabel("Starts").fill("20:00");
   await form(page).getByLabel("Length").selectOption("90");
-  await add(page, "Add time block");
+  await form(page).getByRole("button", { name: "Add time block" }).dblclick();
   await settle(page);
+  expect((await saved(page)).blocks).toHaveLength(state.blocks.length + 1);
   expect((await saved(page)).blocks.at(-1)).toMatchObject({ title: "Swim", startMin: 1200, durationMin: 90 });
 
   const task = state.tasks.find((t) => !t.done)!;
@@ -95,6 +107,10 @@ test("a time block, a task and an event can be added or changed", async ({ page 
   await page.getByRole("button", { name: "Edit: Work (until 17:00)" }).click();
   await expect(form(page).getByLabel("Title")).toHaveValue("Work");
   await expect(form(page).getByLabel("Length")).toHaveValue("480");
+  await form(page).getByLabel("Day", { exact: true }).fill("0026-12-28");
+  await add(page, "Save");
+  await expect(form(page).getByRole("alert")).toHaveText("Pick a day, with the year in full.");
+  await form(page).getByLabel("Day", { exact: true }).fill(today);
   await form(page).getByLabel("Time").fill("10:00");
   await add(page, "Save");
   await expect(page.getByText("until 18:00")).toBeVisible();
