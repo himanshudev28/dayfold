@@ -521,7 +521,7 @@ export function CloseDayModal() {
         onClick={() => setCloseDayOpen(false)}
         className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
       />
-      <div className="relative z-10 w-full max-w-[680px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
+      <div className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
         {/* Landscape Winding-down header */}
         <div className="dl-light relative h-[220px] sm:h-[260px] overflow-hidden">
           <svg viewBox="0 0 900 320" preserveAspectRatio="xMidYMax slice" className="h-full w-full block">

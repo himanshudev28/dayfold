@@ -82,7 +82,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
   return createPortal(
     <div
       data-theme={state.theme}
-      className="dl fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6"
+      className="dl fixed inset-0 z-[100] flex items-center justify-center p-3 pt-[calc(12px+env(safe-area-inset-top))] pb-[calc(12px+env(safe-area-inset-bottom))] sm:p-6"
       style={{ backgroundColor: "transparent" }}
     >
       <button
@@ -91,10 +91,10 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
         onClick={onClose}
         className="absolute inset-0 bg-[#0e1530]/55 backdrop-blur-sm"
       />
-      <div className="relative z-10 w-full max-w-[700px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
+      <div className="relative z-10 flex max-h-full w-full max-w-[700px] flex-col overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
         {/* Vibrant Gradient Header */}
         <div
-          className="relative overflow-hidden px-6 pt-5 pb-5 text-white"
+          className="relative shrink-0 overflow-hidden px-6 pt-5 pb-5 text-white"
           style={{
             background: "linear-gradient(120deg, #3b58f2 0%, #8659f5 52%, #ef6ab4 100%)",
           }}
@@ -158,143 +158,145 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
           </div>
         </div>
 
-        {/* Body */}
-        <div className="p-6 min-h-[260px]">
-          {step === 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-              {[
-                { label: "Tasks done", value: `${tasksDone}/${tasksTotal}`, sub: tasksTotal ? `${Math.round((tasksDone / tasksTotal) * 100)}% of the list` : "nothing listed", icon: CheckCircle2, bg: "var(--dl-soft-violet)", c: "var(--dl-tone-violet)" },
-                { label: "Focus", value: `${focus.toFixed(1)}h`, sub: versus(focus, focusHours(lastWeek), `${focusHours(lastWeek).toFixed(1)}h`), icon: Timer, bg: "var(--dl-soft-green)", c: "var(--dl-mint)" },
-                { label: "Habits kept", value: `${habitsKeptPct}%`, sub: versus(habitsKeptPct, habitsKept(lastWeek), `${habitsKept(lastWeek)}%`), icon: Flame, bg: "var(--dl-soft-coral)", c: "var(--dl-coral)" },
-                { label: "Steps a day", value: walked.length ? String(Math.round(average(walked.map((r) => r.steps)))) : "—", sub: `goal ${state.stepsGoal.toLocaleString("en-US")}`, icon: Footprints, bg: "var(--dl-soft-sky)", c: "var(--dl-sky)" },
-                { label: "Sleep", value: slept.length ? `${(average(slept) / 60).toFixed(1)}h` : "—", sub: "average a night", icon: Moon, bg: "var(--dl-surface-2)", c: "var(--dl-ink-2)" },
-                { label: "Spent", value: formatMoney(spent, { round: true }), sub: "this week so far", icon: Wallet, bg: "var(--dl-soft-sun)", c: "var(--dl-amber)" },
-              ].map((stat) => {
-                const Icon = stat.icon;
-                return (
-                  <div
-                    key={stat.label}
-                    className="rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4"
-                  >
-                    <span
-                      className="flex h-8 w-8 items-center justify-center rounded-xl mb-3"
-                      style={{ background: stat.bg, color: stat.c }}
+        {/* Body: scrolls when the screen is too short, from the top at every step */}
+        <div key={step} className="min-h-0 overflow-y-auto">
+          <div className="p-6 min-h-[260px]">
+            {step === 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                {[
+                  { label: "Tasks done", value: `${tasksDone}/${tasksTotal}`, sub: tasksTotal ? `${Math.round((tasksDone / tasksTotal) * 100)}% of the list` : "nothing listed", icon: CheckCircle2, bg: "var(--dl-soft-violet)", c: "var(--dl-tone-violet)" },
+                  { label: "Focus", value: `${focus.toFixed(1)}h`, sub: versus(focus, focusHours(lastWeek), `${focusHours(lastWeek).toFixed(1)}h`), icon: Timer, bg: "var(--dl-soft-green)", c: "var(--dl-mint)" },
+                  { label: "Habits kept", value: `${habitsKeptPct}%`, sub: versus(habitsKeptPct, habitsKept(lastWeek), `${habitsKept(lastWeek)}%`), icon: Flame, bg: "var(--dl-soft-coral)", c: "var(--dl-coral)" },
+                  { label: "Steps a day", value: walked.length ? String(Math.round(average(walked.map((r) => r.steps)))) : "—", sub: `goal ${state.stepsGoal.toLocaleString("en-US")}`, icon: Footprints, bg: "var(--dl-soft-sky)", c: "var(--dl-sky)" },
+                  { label: "Sleep", value: slept.length ? `${(average(slept) / 60).toFixed(1)}h` : "—", sub: "average a night", icon: Moon, bg: "var(--dl-surface-2)", c: "var(--dl-ink-2)" },
+                  { label: "Spent", value: formatMoney(spent, { round: true }), sub: "this week so far", icon: Wallet, bg: "var(--dl-soft-sun)", c: "var(--dl-amber)" },
+                ].map((stat) => {
+                  const Icon = stat.icon;
+                  return (
+                    <div
+                      key={stat.label}
+                      className="rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4"
                     >
-                      <Icon className="h-4 w-4" />
-                    </span>
-                    <div className="text-[11.5px] text-[var(--dl-ink-2)]">{stat.label}</div>
-                    <div className="dl-font-display text-[30px] leading-tight text-[var(--dl-ink)] mt-0.5">
-                      {stat.value}
-                    </div>
-                    <div className="text-[11px] text-[var(--dl-ink-3)] mt-0.5">{stat.sub}</div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {step === 1 && (
-            <div className="space-y-3">
-              {state.habits.map((h) => (
-                <div
-                  key={h.id}
-                  className="flex items-center justify-between rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)]/60 px-4 py-3"
-                >
-                  <div>
-                    <div className="text-[13.5px] font-semibold text-[var(--dl-ink)]">{h.name}</div>
-                    <div className="text-[11.5px] text-[var(--dl-ink-3)]">
-                      {h.days.filter(Boolean).length} of 7 days · 🔥 {h.streak}d streak
-                    </div>
-                  </div>
-                  <div className="flex gap-1.5">
-                    {h.days.map((on, i) => (
                       <span
-                        key={i}
-                        className="h-3.5 w-3.5 rounded-full"
-                        style={{ background: on ? "var(--dl-mint)" : "var(--dl-line)" }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                        className="flex h-8 w-8 items-center justify-center rounded-xl mb-3"
+                        style={{ background: stat.bg, color: stat.c }}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <div className="text-[11.5px] text-[var(--dl-ink-2)]">{stat.label}</div>
+                      <div className="dl-font-display text-[30px] leading-tight text-[var(--dl-ink)] mt-0.5">
+                        {stat.value}
+                      </div>
+                      <div className="text-[11px] text-[var(--dl-ink-3)] mt-0.5">{stat.sub}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
-          {step === 2 && (
-            <div className="space-y-3">
-              <p className="text-[13.5px] text-[var(--dl-ink-2)]">
-                Write down one win or small moment from Week {weekNo} worth keeping.
-              </p>
-              <textarea
-                rows={5}
-                value={review.highlight}
-                onChange={(e) => patchReview({ highlight: e.target.value })}
-                aria-label="Highlight of the week"
-                placeholder="Opening the pitch deck with the customer quote clicked everything into place…"
-                className="w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-4 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
-              />
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="space-y-3">
-              {state.goals.map((g) => {
-                const nextMs = g.milestones.find((m) => !m.done);
-                const pct = Math.round(
-                  (g.milestones.filter((m) => m.done).length / Math.max(1, g.milestones.length)) *
-                    100
-                );
-                return (
+            {step === 1 && (
+              <div className="space-y-3">
+                {state.habits.map((h) => (
                   <div
-                    key={g.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)]/60 p-4"
+                    key={h.id}
+                    className="flex items-center justify-between rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)]/60 px-4 py-3"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <Target className="h-4 w-4 text-[var(--dl-primary)] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-[13.5px] font-semibold text-[var(--dl-ink)] truncate">
-                          {g.title} ({pct}%)
-                        </div>
-                        <div className="text-[11.5px] text-[var(--dl-ink-3)] truncate">
-                          {nextMs ? `Next: ${nextMs.text}` : "All milestones done!"}
-                        </div>
+                    <div>
+                      <div className="text-[13.5px] font-semibold text-[var(--dl-ink)]">{h.name}</div>
+                      <div className="text-[11.5px] text-[var(--dl-ink-3)]">
+                        {h.days.filter(Boolean).length} of 7 days · 🔥 {h.streak}d streak
                       </div>
                     </div>
-                    {nextMs && (
-                      <button
-                        type="button"
-                        onClick={() => toggleMilestone(g.id, nextMs.id)}
-                        className="dl-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-semibold cursor-pointer"
-                      >
-                        <Check className="h-3 w-3" />
-                        Tick next
-                      </button>
-                    )}
+                    <div className="flex gap-1.5">
+                      {h.days.map((on, i) => (
+                        <span
+                          key={i}
+                          className="h-3.5 w-3.5 rounded-full"
+                          style={{ background: on ? "var(--dl-mint)" : "var(--dl-line)" }}
+                        />
+                      ))}
+                    </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
 
-          {step === 4 && (
-            <div className="space-y-3">
-              <p className="text-[13.5px] text-[var(--dl-ink-2)]">
-                What would make next week feel calm and successful?
-              </p>
-              <textarea
-                rows={5}
-                value={review.nextFocus}
-                onChange={(e) => patchReview({ nextFocus: e.target.value })}
-                aria-label="Focus for next week"
-                placeholder="Finish Chapter 3, book the Goa flights, and keep mornings screen-free until 08:30."
-                className="w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-4 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
-              />
-            </div>
-          )}
+            {step === 2 && (
+              <div className="space-y-3">
+                <p className="text-[13.5px] text-[var(--dl-ink-2)]">
+                  Write down one win or small moment from Week {weekNo} worth keeping.
+                </p>
+                <textarea
+                  rows={5}
+                  value={review.highlight}
+                  onChange={(e) => patchReview({ highlight: e.target.value })}
+                  aria-label="Highlight of the week"
+                  placeholder="Opening the pitch deck with the customer quote clicked everything into place…"
+                  className="w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-4 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
+                />
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-3">
+                {state.goals.map((g) => {
+                  const nextMs = g.milestones.find((m) => !m.done);
+                  const pct = Math.round(
+                    (g.milestones.filter((m) => m.done).length / Math.max(1, g.milestones.length)) *
+                      100
+                  );
+                  return (
+                    <div
+                      key={g.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)]/60 p-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Target className="h-4 w-4 text-[var(--dl-primary)] shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[13.5px] font-semibold text-[var(--dl-ink)] truncate">
+                            {g.title} ({pct}%)
+                          </div>
+                          <div className="text-[11.5px] text-[var(--dl-ink-3)] truncate">
+                            {nextMs ? `Next: ${nextMs.text}` : "All milestones done!"}
+                          </div>
+                        </div>
+                      </div>
+                      {nextMs && (
+                        <button
+                          type="button"
+                          onClick={() => toggleMilestone(g.id, nextMs.id)}
+                          className="dl-btn-ghost inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-semibold cursor-pointer"
+                        >
+                          <Check className="h-3 w-3" />
+                          Tick next
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="space-y-3">
+                <p className="text-[13.5px] text-[var(--dl-ink-2)]">
+                  What would make next week feel calm and successful?
+                </p>
+                <textarea
+                  rows={5}
+                  value={review.nextFocus}
+                  onChange={(e) => patchReview({ nextFocus: e.target.value })}
+                  aria-label="Focus for next week"
+                  placeholder="Finish Chapter 3, book the Goa flights, and keep mornings screen-free until 08:30."
+                  className="w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-4 text-[14px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-[var(--dl-line)] px-6 py-4 bg-[var(--dl-surface-2)]/40">
+        <div className="flex shrink-0 items-center justify-between border-t border-[var(--dl-line)] px-6 py-4 bg-[var(--dl-surface-2)]/40">
           <button
             type="button"
             disabled={step === 0}
