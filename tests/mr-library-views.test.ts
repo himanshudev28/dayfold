@@ -1,4 +1,5 @@
 /* Library, books and Journal: one group per bug from the morning review. */
+import { readFileSync } from "node:fs";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -103,5 +104,17 @@ describe("days further back", async () => {
     expect(firstDayOffset("2026-12-31", {})).toBe(-364);
     expect(firstDayOffset("2027-01-01", {})).toBe(-29);
     expect(firstDayOffset("2027-01-01", only("2026-12-31"))).toBe(-29);
+  });
+});
+
+describe("a window opened from the book drawer", async () => {
+  const { Dialog } = await import("../src/components/books/Dialog");
+
+  it("lies above the drawer", () => {
+    const layer = (html: string) => Number(/fixed inset-0 z-\[(\d+)\]/.exec(html)?.[1]);
+    const drawer = layer(readFileSync("src/components/shared/Drawers.tsx", "utf8"));
+    const question = layer(show(Dialog, createEmptyState(TODAY), { label: "This is a different file", onClose: () => {}, children: "" }));
+    expect(drawer).toBeGreaterThan(0);
+    expect(question).toBeGreaterThan(drawer);
   });
 });
