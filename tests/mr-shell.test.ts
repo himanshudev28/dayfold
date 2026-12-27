@@ -93,7 +93,7 @@ vi.mock("@/lib/books/db", () => ({
 import React from "react";
 import { WeeklyReviewModal } from "../src/components/shell/WeeklyReviewModal";
 import { FirstSignInDialog } from "../src/components/shell/Account";
-import { CloseDayModal, LiveToast } from "../src/components/shell/Modals";
+import { CloseDayModal, CommandPalette, LiveToast, QuickAddModal } from "../src/components/shell/Modals";
 import { createInitialState } from "../src/lib/seed";
 
 /* ---------- the page ---------- */
@@ -435,4 +435,46 @@ describe("the first sign-in question", () => {
     await wait();
     expect(files.copies).toBe(2);
   });
+});
+
+describe("Quick add and the command palette by keyboard", () => {
+  const cases = [
+    { name: "Quick add", component: QuickAddModal, open: "quickAddOpen", set: "setQuickAddOpen" },
+    { name: "Search and commands", component: CommandPalette, open: "commandOpen", set: "setCommandOpen" },
+  ];
+  for (const { name, component, open, set } of cases) {
+    const start = () => {
+      const close = vi.fn();
+      planner.now = { ...planner.now, syncStatus: "off", account: null, [open]: true, [set]: close };
+      showFromButton(component);
+      return close;
+    };
+
+    it(`${name}: Tab stays inside, starting in the text box`, () => {
+      start();
+      expect(dialog().props["aria-label"]).toBe(name);
+      expect(focused().tag).toBe("input");
+      const stops = Array.from({ length: 40 }, () => (press("Tab"), focused()));
+      expect(stops.every((b) => inside(dialog()).includes(b))).toBe(true);
+      expect(new Set(stops).size).toBeGreaterThan(1);
+      // Results are reached with the arrow keys
+      expect(stops.some((b) => b.props.role === "option")).toBe(false);
+    });
+
+    it(`${name}: Escape closes it alone and gives the focus back`, () => {
+      const close = start();
+      press("Escape");
+      expect(close).toHaveBeenCalledWith(false);
+      expect(shortcuts).toEqual([]);
+      planner.now = { ...planner.now, [open]: false };
+      draw();
+      expect(focused().props.id).toBe("opener");
+    });
+
+    it(`${name}: Cmd+K still reaches the planner, which swaps the two windows`, () => {
+      start();
+      press("k", { metaKey: true });
+      expect(shortcuts).toEqual(["k"]);
+    });
+  }
 });

@@ -65,16 +65,13 @@ export function QuickAddModal() {
   const [problem, setProblem] = useState("");
   const [mode, setMode] = useState("Auto");
   const [input, setInput] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
+  const ref = useDialog<HTMLDivElement>(quickAddOpen, () => setQuickAddOpen(false), "", true);
 
   useEffect(() => {
-    if (quickAddOpen) {
-      setTimeout(() => inputRef.current?.focus(), 60);
-    } else {
-      setInput("");
-      setMode("Auto");
-      setProblem("");
-    }
+    if (quickAddOpen) return;
+    setInput("");
+    setMode("Auto");
+    setProblem("");
   }, [quickAddOpen]);
 
   if (!quickAddOpen) return null;
@@ -100,6 +97,7 @@ export function QuickAddModal() {
         className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
       />
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Quick add"
@@ -163,7 +161,7 @@ export function QuickAddModal() {
           className="mt-5 flex items-center gap-2 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1.5 pl-4 focus-within:border-[var(--dl-primary)] focus-within:ring-4 focus-within:ring-[var(--dl-primary-soft)]"
         >
           <input
-            ref={inputRef}
+            data-autofocus
             type="text"
             placeholder='Try "Call mum tomorrow at 6" or "Coffee ₹4.50"'
             value={input}
@@ -242,15 +240,12 @@ export function CommandPalette() {
   } = usePlanner();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const ref = useDialog<HTMLDivElement>(commandOpen, () => setCommandOpen(false), "", true);
 
   useEffect(() => {
-    if (commandOpen) {
-      setTimeout(() => inputRef.current?.focus(), 60);
-    } else {
-      setQuery("");
-      setPicked(0);
-    }
+    if (commandOpen) return;
+    setQuery("");
+    setPicked(0);
   }, [commandOpen]);
 
   if (!commandOpen) return null;
@@ -374,6 +369,7 @@ export function CommandPalette() {
         className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
       />
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Search and commands"
@@ -382,7 +378,7 @@ export function CommandPalette() {
         <div className="flex items-center gap-3 border-b border-[var(--dl-line)] px-4 py-3.5">
           <Search className="h-[18px] w-[18px] text-[var(--dl-ink-3)] shrink-0" />
           <input
-            ref={inputRef}
+            data-autofocus
             type="text"
             role="combobox"
             aria-label="Search and commands"

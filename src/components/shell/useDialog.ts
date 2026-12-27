@@ -8,8 +8,9 @@ const FOCUSABLE = ["button", "[href]", 'input:not([type="file"])', "textarea", "
  * Dialog keyboard behaviour: focus moves in (to [data-autofocus] if there is
  * one), Tab stays inside, Escape closes, and focus returns to the opener.
  * `view` re-places focus when the dialog's content is swapped.
+ * `paletteKey` leaves Cmd+K to the planner, for the windows it swaps or closes.
  */
-export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => void, view = "") {
+export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => void, view = "", paletteKey = false) {
   const ref = useRef<T>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -36,7 +37,7 @@ export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => v
       // Planner shortcuts would open windows behind this dialog
       const command = e.metaKey || e.ctrlKey;
       const typing = (e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
-      if ((command && e.key.toLowerCase() === "k") || (!command && !typing && e.key.toLowerCase() === "n")) {
+      if ((command && !paletteKey && e.key.toLowerCase() === "k") || (!command && !typing && e.key.toLowerCase() === "n")) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -46,7 +47,7 @@ export function useDialog<T extends HTMLElement>(open: boolean, onClose: () => v
       window.removeEventListener("keydown", onKey, true);
       opener?.focus?.({ preventScroll: true });
     };
-  }, [open]);
+  }, [open, paletteKey]);
 
   useEffect(() => {
     if (!open) return;
