@@ -259,11 +259,24 @@ describe("Needs attention", () => {
     expect(rows[0]).toBe("Water Monty");
   });
 
+  it("asks for a call as often as the contact's form says", () => {
+    const person = (id: string, daysSince: number, everyDays?: number) => ({ id, name: id, daysSince, tone: "sky" as const, ...(everyDays && { everyDays }) });
+    const contacts = [person("Rare", 20, 90), person("Often", 10, 3), person("Usual", 14)];
+    expect(titles(markup(NeedsAttention, { ...createEmptyState(TODAY), contacts }))).toEqual(["Call Often", "Call Usual"]);
+  });
+
   it("lists the chores you add yourself, and only yours", () => {
     const chore = (id: string, text: string, assigneeId: string) => ({ id, text, assigneeId, list: "chores" as const, done: false });
     const fresh = createEmptyState(TODAY);
-    const state = { ...fresh, sharedLists: [chore("x1", "Buy light bulbs", fresh.family[0].id), chore("x2", "Mow the lawn", "sam")] };
+    const sam = { ...fresh.family[0], id: "sam", name: "Sam" };
+    const state = {
+      ...fresh,
+      family: [...fresh.family, sam],
+      sharedLists: [chore("x1", "Buy light bulbs", fresh.family[0].id), chore("x2", "Mow the lawn", "sam")],
+    };
     expect(titles(markup(NeedsAttention, state))).toEqual(["Buy light bulbs"]);
+    // Sam's come to you once Sam is no longer in the family
+    expect(titles(markup(NeedsAttention, { ...state, family: fresh.family }))).toEqual(["Buy light bulbs", "Mow the lawn"]);
     expect(page(NeedsAttention, fresh)).toContain("All clear.");
   });
 

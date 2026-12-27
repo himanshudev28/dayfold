@@ -2,12 +2,13 @@
 
 import React, { useRef, useState } from "react";
 import { Trash2, X } from "lucide-react";
-import { addDays, fromKey, isDateKey } from "@/lib/dates";
+import { addDays, daysInMonth, fromKey, isDateKey } from "@/lib/dates";
 import {
-  billLook, CATEGORY_TONE, eventLength, freeStart, itemExists, longestMonth, type Editing, type ItemEdit, type ItemKind,
+  billLook, callEvery, CATEGORY_TONE, eventLength, freeStart, itemExists, longestMonth, readTags,
+  type Editing, type ItemEdit, type ItemKind, type ItemValues,
 } from "@/lib/items";
-import { CURRENCY, parseAmount } from "@/lib/money";
-import { canDeleteEvent } from "@/lib/remove";
+import { CURRENCY, formatMoney, monthBudget, parseAmount } from "@/lib/money";
+import { canDeleteEvent, canDeleteMember } from "@/lib/remove";
 import { DAY_END_MIN, DAY_START_MIN, formatClock, formatDuration, todaysEvents } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import type { PlannerState, ToneKey } from "@/lib/types";
@@ -15,18 +16,32 @@ import { DrawerShell, toneGradient } from "./Drawers";
 
 const NAME: Record<ItemKind, string> = {
   bill: "bill", jar: "savings jar", birthday: "birthday", block: "time block", task: "task", event: "event",
+  budget: "budget", member: "family member", contact: "contact", plant: "plant", goal: "goal", entry: "entry",
 };
 const NAME_HINT: Record<ItemKind, string> = {
   bill: "Rent, phone, gym…", jar: "New bike, holiday…", birthday: "Whose birthday?", block: "Deep work, gym, lunch…",
-  task: "What needs doing?", event: "What is it?",
+  task: "What needs doing?", event: "What is it?", budget: "", member: "Their name", contact: "Who do you want to call?",
+  plant: "Give it a name", goal: "What do you want to reach?", entry: "Title",
 };
 const NEW_TONE: Record<ItemKind, ToneKey> = {
   bill: "coral", jar: "sky", birthday: "pink", block: "blue", task: "violet", event: "blue",
+  budget: "coral", member: "coral", contact: "green", plant: "green", goal: "blue", entry: "pink",
 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const CATEGORIES = Object.keys(CATEGORY_TONE) as (keyof typeof CATEGORY_TONE)[];
 const TASK_CATEGORIES = ["Work", "Life", "Home", "Health", "Money"];
 const LENGTHS = [15, 30, 45, 60, 90, 120, 180, 240];
+const TITLED: ItemKind[] = ["task", "event", "block", "goal", "entry"];
+const PLANTS: [ItemValues["plant"]["kind"], string][] = [
+  ["monstera", "Leafy"], ["fern", "Fern"], ["snake", "Tall leaves"], ["cactus", "Cactus"],
+];
+const GOAL_TONES: [ToneKey, string][] = [
+  ["blue", "Blue"], ["violet", "Violet"], ["coral", "Coral"], ["green", "Green"], ["sky", "Sky"], ["sun", "Yellow"], ["pink", "Pink"],
+];
+const MOODS: ItemValues["entry"]["mood"][] = ["Rough", "Low", "Okay", "Good", "Great"];
+const CALLS = [3, 7, 14, 21, 30, 60, 90];
+const WATERINGS = [1, 2, 3, 4, 5, 7, 10, 14, 21, 30];
+const everyText = (n: number) => (n === 1 ? "Every day" : n === 7 ? "Every week" : n % 7 === 0 && n < 30 ? `Every ${n / 7} weeks` : `Every ${n} days`);
 const TASK_LENGTHS = ["5m", "10m", "15m", "30m", "45m", "1h", "1h 30m", "2h"];
 
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
@@ -69,16 +84,62 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Reco
     const { title, durationMin } = e ? eventLength(e) : { title: "", durationMin: 60 };
     return { name: title, category: e?.category ?? "Me", date: e?.date ?? today, time: e?.time ?? "", durationMin: String(durationMin) };
   }
+  if (kind === "budget") return { name: "", month: amountText(monthBudget(state)), day: amountText(state.dailyBudget) };
+  if (kind === "member") {
+    const m = state.family.find((x) => x.id === id);
+    return { name: m?.name ?? "", role: m?.role ?? "" };
+  }
+  if (kind === "contact") {
+    const c = state.contacts.find((x) => x.id === id);
+    return { name: c?.name ?? "", everyDays: String(c ? callEvery(c) : 14), last: addDays(today, -(c?.daysSince ?? 0)) };
+  }
+  if (kind === "plant") {
+    const p = state.plants.find((x) => x.id === id);
+    return {
+      name: p?.name ?? "", plant: p?.kind ?? "monstera", everyDays: String(p?.everyDays ?? 7),
+      last: p ? addDays(today, p.daysUntilWater - p.everyDays) : today,
+    };
+  }
+  if (kind === "goal") {
+    const g = state.goals.find((x) => x.id === id);
+    return { name: g?.title ?? "", tagline: g?.tagline ?? "", tone: g?.tone ?? "blue" };
+  }
+  if (kind === "entry") {
+    const e = state.journalEntries.find((x) => x.id === id);
+    return { name: e?.title ?? "", body: e?.body ?? "", mood: e?.mood ?? "Good", tags: e?.tags.join(", ") ?? "" };
+  }
   const at = freeStart([...state.blocks, ...todaysEvents(state.calendarEvents, today)], nowMin);
   return { name: "", category: "Work", time: formatClock(at), durationMin: "60", place: "" };
 }
 
 /** The fields as one edit, or what is wrong with them. */
 function read({ kind, id }: Editing, f: Record<string, string>, today: string): ItemEdit | string {
-  const name = f.name.trim();
-  if (!name) return "Give it a name first.";
   /** An empty amount is 0; one that cannot be read is null. */
   const amount = (text: string) => (/^[₹\s]*(0+(\.0*)?)?\s*$/.test(text) ? 0 : parseAmount(text) || null);
+  if (kind === "budget") {
+    const [month, day] = [amount(f.month), amount(f.day)];
+    if (!month || !day) return `Write both as numbers, such as ${CURRENCY}30,000 and ${CURRENCY}500.`;
+    if (day > month) return "The budget for a day is more than the one for the month.";
+    return { kind, id, values: { month, day } };
+  }
+  const name = f.name.trim();
+  if (kind === "entry") {
+    const body = f.body.trim();
+    if (!name && !body) return "Write a title or some text first.";
+    return { kind, id, values: { title: name || "Untitled note", body, mood: f.mood as ItemValues["entry"]["mood"], tags: readTags(f.tags) } };
+  }
+  if (!name) return "Give it a name first.";
+  if (kind === "member") return { kind, id, values: { name, role: f.role.trim() } };
+  if (kind === "goal") {
+    return { kind, id, values: { title: name, tagline: f.tagline.trim(), tone: f.tone as ToneKey } };
+  }
+  if (kind === "contact" || kind === "plant") {
+    const [last, everyDays] = [f.last, Number(f.everyDays)];
+    if (!isRealDay(last) || last > today) return "Pick today or an earlier day.";
+    return kind === "contact"
+      ? { kind, id, values: { name, everyDays, last } }
+      : { kind, id, values: { name, everyDays, last, kind: f.plant as ItemValues["plant"]["kind"] } };
+  }
   if (kind === "bill") {
     const value = amount(f.amount);
     if (!value) return `Write the amount as a number, such as ${CURRENCY}499.`;
@@ -119,14 +180,14 @@ function read({ kind, id }: Editing, f: Record<string, string>, today: string): 
   return { kind, values: { title: name, startMin, durationMin: Number(f.durationMin), place: f.place.trim(), category } };
 }
 
-/** One form for adding or changing a bill, a jar, a birthday, a task or an event, and for adding a time block. */
+/** One form for adding or changing any of these. */
 export function ItemEditor() {
   const { editing, setEditing } = usePlanner();
   const close = () => setEditing(null);
   return (
     <DrawerShell
       open={editing !== null}
-      label={editing ? `${editing.id ? "Edit" : "New"} ${NAME[editing.kind]}` : ""}
+      label={editing ? `${editing.id || editing.kind === "budget" ? "Edit" : "New"} ${NAME[editing.kind]}` : ""}
       width={440}
       onClose={close}
     >
@@ -146,7 +207,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
-  const { state, saveItem, deleteOwn, deleteTask, deleteCalendarEvent, todayKey } = usePlanner();
+  const { state, saveItem, deleteOwn, deleteTask, deleteCalendarEvent, deleteJournalEntry, todayKey } = usePlanner();
   const { kind, id } = editing;
   const [first] = useState(() => {
     const now = new Date();
@@ -158,6 +219,9 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const [problem, setProblem] = useState("");
   const event = kind === "event" ? state.calendarEvents.find((e) => e.id === id) : undefined;
   const isTask = event?.kind === "task";
+  const isNew = !id && kind !== "budget";
+  const canDelete =
+    !!id && itemExists(state, editing) && (!event || canDeleteEvent(event)) && (kind !== "member" || canDeleteMember(state, id));
 
   /** `value` and `onChange` of the field with this name. */
   const bind = (key: string) => ({
@@ -171,6 +235,12 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
   const money = (key: string, hint = `${CURRENCY}0`) => (
     <input className="dl-input" inputMode="decimal" maxLength={14} autoComplete="off" placeholder={hint} {...bind(key)} />
   );
+  const every = (days: number[]) => (
+    <select className="dl-input cursor-pointer" {...bind("everyDays")}>
+      {withOwn(days, Number(fields.everyDays)).map((n) => <option key={n} value={n}>{everyText(n)}</option>)}
+    </select>
+  );
+  const perDay = kind === "budget" ? Math.round(parseAmount(fields.month) / daysInMonth(todayKey)) : 0;
   const lengths = (
     <Field label="Length">
       <select className="dl-input cursor-pointer" {...bind("durationMin")}>
@@ -192,7 +262,8 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
     onClose();
     if (kind === "task") deleteTask(id!);
     else if (kind === "event") deleteCalendarEvent(id!);
-    else if (kind !== "block") deleteOwn(kind, id!);
+    else if (kind === "entry") deleteJournalEntry(id!);
+    else if (kind !== "block" && kind !== "budget") deleteOwn(kind, id!);
   };
   const what = isTask ? "task" : NAME[kind];
 
@@ -204,7 +275,7 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
         e.preventDefault();
         if (sent.current) return;
         // Fields left alone take what is there now: another tab or device may have changed it meanwhile
-        const now = id && itemExists(state, editing) ? start(state, editing, 0) : first;
+        const now = !isNew && itemExists(state, editing) ? start(state, editing, 0) : first;
         const latest = Object.fromEntries(
           Object.entries(fields).map(([key, value]) => [key, value === first[key] ? (now[key] ?? value) : value]),
         );
@@ -224,13 +295,78 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
         >
           <X className="h-4 w-4" />
         </button>
-        <h2 className="dl-display pr-10 text-[30px] leading-tight text-white">{id ? "Edit" : "New"} {what}</h2>
+        <h2 className="dl-display pr-10 text-[30px] leading-tight text-white">{isNew ? "New" : "Edit"} {what}</h2>
       </div>
 
       <div className="flex flex-1 flex-col gap-5 p-6">
-        <Field label={kind === "task" || kind === "event" || kind === "block" ? "Title" : "Name"}>
-          <input data-autofocus className="dl-input" maxLength={120} autoComplete="off" placeholder={NAME_HINT[kind]} {...bind("name")} />
-        </Field>
+        {kind !== "budget" && (
+          <Field label={TITLED.includes(kind) ? "Title" : "Name"}>
+            <input data-autofocus className="dl-input" maxLength={120} autoComplete="off" placeholder={NAME_HINT[kind]} {...bind("name")} />
+          </Field>
+        )}
+
+        {kind === "budget" && (
+          <>
+            <Field label="For the month" hint="Everything you log, rent and food included.">
+              <input data-autofocus className="dl-input" inputMode="decimal" maxLength={14} autoComplete="off" {...bind("month")} />
+            </Field>
+            <Field label="For a day" hint={perDay ? `The month's budget comes to about ${formatMoney(perDay)} a day.` : undefined}>{money("day")}</Field>
+          </>
+        )}
+
+        {kind === "member" && (
+          <Field label="Who they are">
+            <input className="dl-input" maxLength={60} autoComplete="off" placeholder="Optional: Dad, sister, flatmate…" {...bind("role")} />
+          </Field>
+        )}
+
+        {kind === "contact" && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Call">{every(CALLS)}</Field>
+            <Field label="Last call"><input type="date" className="dl-input" max={todayKey} {...bind("last")} /></Field>
+          </div>
+        )}
+
+        {kind === "plant" && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Water">{every(WATERINGS)}</Field>
+              <Field label="Last watered"><input type="date" className="dl-input" max={todayKey} {...bind("last")} /></Field>
+            </div>
+            <Field label="Looks like">
+              <select className="dl-input cursor-pointer" {...bind("plant")}>
+                {PLANTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </Field>
+          </>
+        )}
+
+        {kind === "goal" && (
+          <>
+            <Field label="In a few words">
+              <input className="dl-input" maxLength={160} autoComplete="off" placeholder="Optional: why it matters" {...bind("tagline")} />
+            </Field>
+            <Field label="Colour">
+              <select className="dl-input cursor-pointer" {...bind("tone")}>
+                {withOwn(GOAL_TONES.map(([value]) => value), fields.tone as ToneKey).map((value) => (
+                  <option key={value} value={value}>{GOAL_TONES.find(([t]) => t === value)?.[1] ?? "Dark"}</option>
+                ))}
+              </select>
+            </Field>
+          </>
+        )}
+
+        {kind === "entry" && (
+          <>
+            <Field label="Text"><textarea className="dl-input min-h-[220px]" {...bind("body")} /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Mood">
+                <select className="dl-input cursor-pointer" {...bind("mood")}>{MOODS.map((m) => <option key={m}>{m}</option>)}</select>
+              </Field>
+              <Field label="Tags"><input className="dl-input" autoComplete="off" placeholder="Comma separated" {...bind("tags")} /></Field>
+            </div>
+          </>
+        )}
 
         {kind === "bill" && (
           <>
@@ -332,8 +468,8 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
           {/* Always there, so that a screen reader hears it when it fills */}
           <p role="alert" className="mb-2 min-h-[20px] text-[13px] font-medium text-[var(--dl-coral)]">{problem}</p>
           <div className="flex gap-2">
-            <button type="submit" className="dl-btn dl-btn-primary flex-1">{id ? "Save" : `Add ${what}`}</button>
-            {id && itemExists(state, editing) && (!event || canDeleteEvent(event)) && (
+            <button type="submit" className="dl-btn dl-btn-primary flex-1">{isNew ? `Add ${what}` : "Save"}</button>
+            {canDelete && (
               <button
                 type="button"
                 aria-label={`Delete ${what}`}

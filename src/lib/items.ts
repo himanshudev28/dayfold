@@ -1,13 +1,16 @@
 /**
- * Adding and changing one's own bills, savings jars, birthdays and time blocks,
- * and changing tasks and calendar events. No React, no storage.
+ * Adding and changing one's own bills, savings jars, birthdays, time blocks,
+ * family members, contacts and plants, and changing tasks, calendar events,
+ * goals, journal entries and the budget. No React, no storage.
  */
 import { billOn, paidUpTo } from "./bills";
 import { daysInMonth, diffDays, monthKey } from "./dates";
 import { birthdayLabel, nextBirthday, splitByDate } from "./day";
 import { mirrorsBill, mirrorsBirthday } from "./remove";
 import { coveredMinutes, DAY_END_MIN, DAY_START_MIN } from "./schedule";
-import type { BillItem, BirthdayItem, CalendarEvent, PlannerState, ScheduleBlock, ToneKey } from "./types";
+import type {
+  BillItem, BirthdayItem, CalendarEvent, ContactBubble, JournalEntry, PlannerState, PlantItem, SavingsJar, ScheduleBlock, ToneKey,
+} from "./types";
 
 type Category = CalendarEvent["category"];
 
@@ -20,6 +23,14 @@ export interface ItemValues {
   block: { title: string; startMin: number; durationMin: number; place: string; category: Category };
   task: { title: string; category: string; duration: string; date: string; note: string };
   event: { title: string; date: string; time: string; durationMin: number; category: Category };
+  budget: { month: number; day: number };
+  member: { name: string; role: string };
+  /** `last` is the day of the last call. */
+  contact: { name: string; everyDays: number; last: string };
+  /** `last` is the day it was last watered. */
+  plant: { name: string; kind: PlantItem["kind"]; everyDays: number; last: string };
+  goal: { title: string; tagline: string; tone: ToneKey };
+  entry: { title: string; body: string; mood: JournalEntry["mood"]; tags: string[] };
 }
 export type ItemKind = keyof ItemValues;
 
@@ -87,6 +98,18 @@ function saveBill(state: PlannerState, id: string, v: ItemValues["bill"]): Plann
 }
 
 /* ---------- Savings jars ---------- */
+
+/** 1, 2.5 or 5 with zeros behind it, the nearest to `n`; never below 5. */
+function roundAmount(n: number) {
+  const ten = 10 ** Math.floor(Math.log10(Math.max(n, 1)));
+  const near = [1, 2.5, 5, 10].reduce((a, b) => (Math.abs(Math.log(n / (b * ten))) < Math.abs(Math.log(n / (a * ten))) ? b : a));
+  return Math.max(5, near * ten);
+}
+/** What the two quick buttons of a jar add: about 1% and 4% of its goal. The demo's jars keep theirs. */
+export function jarSteps(jar: SavingsJar): number[] {
+  if (/^j\d$/.test(jar.id)) return jar.presets.slice(0, 2);
+  return [...new Set([roundAmount(jar.target * 0.01), roundAmount(jar.target * 0.04)])];
+}
 
 function saveJar(state: PlannerState, id: string, v: ItemValues["jar"]): PlannerState {
   const own = { ...v, saved: Math.min(v.saved, v.target), presets: [25, 100, v.monthly] };
@@ -211,10 +234,60 @@ function saveEvent(state: PlannerState, id: string, v: ItemValues["event"]): Pla
   };
 }
 
-const LIST = { bill: "bills", jar: "savingsJars", birthday: "birthdays", event: "calendarEvents" } as const;
+/* ---------- Family, contacts and plants ---------- */
+
+function saveMember(state: PlannerState, id: string, v: ItemValues["member"]): PlannerState {
+  return state.family.some((m) => m.id === id)
+    ? { ...state, family: state.family.map((m) => (m.id === id ? { ...m, ...v, edited: true } : m)) }
+    : { ...state, family: [...state.family, { id, ...v, avatar: "", tone: nextTone(state.family), helpedCount: 0 }] };
+}
+
+/** How often the demo's people like a call; anyone else says so in the form, or gets two weeks. */
+const DEMO_CALLS: Record<string, number> = { c1: 4, c2: 14, c3: 30, c4: 21, c5: 7 };
+export const callEvery = (c: ContactBubble) => c.everyDays ?? DEMO_CALLS[c.id] ?? 14;
+
+function saveContact(state: PlannerState, id: string, { last, ...v }: ItemValues["contact"]): PlannerState {
+  const own = { ...v, daysSince: diffDays(last, state.currentDate) };
+  return state.contacts.some((c) => c.id === id)
+    ? { ...state, contacts: state.contacts.map((c) => (c.id === id ? { ...c, ...own } : c)) }
+    : { ...state, contacts: [...state.contacts, { id, tone: nextTone(state.contacts), ...own }] };
+}
+
+function savePlant(state: PlannerState, id: string, { last, ...v }: ItemValues["plant"]): PlannerState {
+  const plant: PlantItem = { id, ...v, daysUntilWater: v.everyDays - diffDays(last, state.currentDate) };
+  return state.plants.some((p) => p.id === id)
+    ? { ...state, plants: state.plants.map((p) => (p.id === id ? { ...p, ...plant } : p)) }
+    : { ...state, plants: [...state.plants, plant] };
+}
+
+/* ---------- Goals and journal entries ---------- */
+
+/** The short name on the mountain follows the title, unless that has not changed. */
+const saveGoal = (state: PlannerState, id: string, v: ItemValues["goal"]): PlannerState => ({
+  ...state,
+  goals: state.goals.map((g) =>
+    g.id === id ? { ...g, ...v, shortTitle: v.title === g.title ? g.shortTitle : v.title.slice(0, 14) } : g,
+  ),
+});
+
+const saveEntry = (state: PlannerState, id: string, v: ItemValues["entry"]): PlannerState => ({
+  ...state,
+  journalEntries: state.journalEntries.map((e) => (e.id === id ? { ...e, ...v } : e)),
+});
+
+/** "Work, #Home" as tags: small letters, each once. */
+export const readTags = (text: string) => [
+  ...new Set(text.split(",").map((t) => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean)),
+];
+
+const LIST = {
+  member: "family", contact: "contacts", plant: "plants", goal: "goals", entry: "journalEntries",
+  bill: "bills", jar: "savingsJars", birthday: "birthdays", event: "calendarEvents",
+} as const;
 
 /** The item a form is for, if it is still there. */
 export function itemExists(state: PlannerState, { kind, id }: { kind: ItemKind; id?: string }) {
+  if (kind === "budget") return true;
   if (!id || kind === "block") return false;
   const list: { id: string }[] = kind === "task" ? [...state.tasks, ...state.laterTasks] : state[LIST[kind]];
   return list.some((x) => x.id === id);
@@ -231,5 +304,11 @@ export function saveItem(state: PlannerState, edit: ItemEdit, newId: () => strin
     case "block": return saveBlock(state, id, edit.values);
     case "task": return saveTask(state, id, edit.values);
     case "event": return saveEvent(state, id, edit.values);
+    case "budget": return { ...state, monthBudget: edit.values.month, dailyBudget: edit.values.day };
+    case "member": return saveMember(state, id, edit.values);
+    case "contact": return saveContact(state, id, edit.values);
+    case "plant": return savePlant(state, id, edit.values);
+    case "goal": return saveGoal(state, id, edit.values);
+    case "entry": return saveEntry(state, id, edit.values);
   }
 }

@@ -100,6 +100,9 @@ describe("rules", () => {
       ["data/plans", { goals: "x" }],
       ["data/health", { waterGoal: "8" }],
       ["data/money", { budget: {} }],
+      ["data/money", { monthBudget: 5 }],
+      ["data/budget", { month: "lots" }],
+      ["data/budget", {}],
       ["data/home", { family: [] }],
       ["data/library", { spanishXp: "1" }],
       ["data/journal-2027", { entries: "x" }],
@@ -260,6 +263,19 @@ describe("the planner in Firestore", () => {
     await write(remote, diffDocs({}, toDocs(state)));
     const back = fromDocs((await remote.fetchAll()).docs, createEmptyState(TODAY));
     expect(back.removedBookIds).toEqual([gone]);
+  });
+
+  it("stores the month's budget, and an older app that hears of it cannot take it away", async () => {
+    const phone = await device("ivy", "eleven");
+    const state = { ...createEmptyState(TODAY), monthBudget: 45000 };
+    await write(phone, diffDocs({}, toDocs(state)));
+    const { docs } = await phone.fetchAll();
+    expect(fromDocs(docs, createEmptyState(TODAY)).monthBudget).toBe(45000);
+    const { ["data/budget"]: unknown, ...known } = docs;
+    expect(unknown).toEqual({ month: 45000 });
+    await expect(write(await device("ivy", "twelve"), diffDocs(docs, known))).rejects.toMatchObject({ code: "permission-denied" });
+    await write(phone, diffDocs(docs, { ...docs, "data/budget": { month: 50000 } }));
+    expect((await phone.fetchAll()).docs["data/budget"]).toEqual({ month: 50000 });
   });
 
   it("stores the Sticky list, and an older app that hears of it cannot empty it", async () => {

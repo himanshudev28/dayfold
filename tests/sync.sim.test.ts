@@ -135,7 +135,7 @@ async function live(seed: number, mix: Mix, plain = false) {
     const kind = pick([
       "task", "task", "tick", "tick", "star", "rename", "note", "expense", "journal", "event",
       "shared", "msadd", "msadd", "msdel", "msdone", "msname", "budget", "water",
-      ...(plain ? [] : ["untick", "stardone", "budget"]),
+      ...(plain ? [] : ["untick", "stardone", "budget", "del"]),
     ]);
     if (kind === "task") adds("t", (key) => ({ ...s, tasks: [...s.tasks, task(key)] }));
     else if (kind === "note") adds("n", (key) => ({ ...s, notes: [...s.notes, { id: key, time: "10:00", text: key }] }));
@@ -166,6 +166,12 @@ async function live(seed: number, mix: Mix, plain = false) {
         record = () => note(d, `${t.id}.starred`, !t.starred);
       }
       say(`${d.name} ${kind}s ${t.id} on ${s.currentDate}`);
+    } else if (kind === "del") {
+      if (!open.length) return;
+      const t = pick(open);
+      next = { ...s, tasks: s.tasks.filter((y) => y.id !== t.id) };
+      record = () => void deleted.set(t.id, d.name);
+      say(`${d.name} deletes ${t.id} on ${s.currentDate}`);
     } else if (kind === "tick" || kind === "star" || kind === "rename") {
       if (!open.length) return;
       const t = pick(open);
@@ -353,11 +359,8 @@ async function live(seed: number, mix: Mix, plain = false) {
   for (const id of added) {
     const found = copies[id] ?? [];
     if (deleted.has(id)) {
-      // Changed on another device while being deleted: the change is kept, by design
-      const edited = ["done", "text"].some((key) =>
-        [...(changed[`${id}.${key}`]?.by ?? [])].some((name) => name !== deleted.get(id)),
-      );
-      if (found.length && !edited) problems.push(`deleted item came back: ${id}`);
+      // Also when it was changed elsewhere meanwhile. One finished elsewhere stays in that day's record
+      if (found.length && !ticked.has(id)) problems.push(`deleted item came back: ${id}`);
     } else if (!found.length) problems.push(`lost item: ${id}`);
     else if (found.length > 1) problems.push(`two copies: ${id} in ${found.map((f) => f.doc)}`);
     else if (ticked.has(id) && !unticked.has(id) && found[0].doc === "data/tasks") problems.push(`tick lost: ${id}`);

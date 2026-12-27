@@ -151,10 +151,16 @@ describe("merge", () => {
     expect([task(ab, "t1")?.title, task(ba, "t1")?.title]).toEqual(["B", "A"]);
   });
 
-  it("an edit meeting a delete keeps what the last device did", () => {
-    const { ab, ba } = both(remove("t1"), retitle("t1", "kept"));
-    expect(task(ab, "t1")?.title).toBe("kept");
-    expect(task(ba, "t1")).toBeUndefined();
+  it("a delete wins over an edit made elsewhere, whoever syncs first", () => {
+    const { ab, ba } = both(remove("t1"), retitle("t1", "edited"));
+    for (const s of [ab, ba]) expect(task(s, "t1")).toBeUndefined();
+    const paid = (s: PlannerState) => ({ ...s, bills: s.bills.map((b) => ({ ...b, amount: b.amount + 1 })) });
+    const noBill = (s: PlannerState) => ({ ...s, bills: s.bills.filter((b) => b.id !== "bl1") });
+    const bills = both(noBill, paid);
+    for (const s of [bills.ab, bills.ba]) {
+      expect(s.bills.some((b) => b.id === "bl1")).toBe(false);
+      expect(s.bills).toHaveLength(createInitialState(TODAY).bills.length - 1);
+    }
   });
 
   it("additions on both sides are all kept", () => {

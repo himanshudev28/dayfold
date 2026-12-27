@@ -71,7 +71,7 @@ export function weave(primary: string[], secondary: string[]): string[] {
   return out;
 }
 
-function mergeCollection(base: Collection, local: Collection, server: Collection): Doc {
+function mergeCollection(base: Collection, local: Collection, server: Collection, key: string): Doc {
   const items: Doc = {};
   for (const id of new Set([...Object.keys(local.items), ...Object.keys(server.items)])) {
     const b = base.items[id];
@@ -79,7 +79,10 @@ function mergeCollection(base: Collection, local: Collection, server: Collection
     const s = server.items[id];
     let value: Json | undefined;
     if (equal(l, b)) value = s;
-    else if (equal(s, b) || l === undefined || s === undefined) value = l;
+    else if (equal(s, b)) value = l;
+    // Deleted there and changed here: deleted. A task may only have moved, see dropDeleted
+    else if (s === undefined) value = b === undefined || key === "tasks" ? l : undefined;
+    else if (l === undefined) value = undefined;
     else value = merge3(b, l, s);
     if (value !== undefined) items[id] = value;
   }
@@ -151,7 +154,7 @@ export function merge3(
   if (equal(local, server) && !isMap(local)) return local;
   if (all.some(isCollection) && all.every(isMap)) {
     const as = (v: Json | undefined) => (isCollection(v) ? v : { items: {}, order: [] });
-    return mergeCollection(as(base), as(local), as(server));
+    return mergeCollection(as(base), as(local), as(server), key);
   }
   if ((key === "run" || key === "gratitudeRun") && isRun(local) && isRun(server)) return mergeRun(local, server);
   if (all.every(isMap)) {
@@ -250,6 +253,26 @@ function gatherFinished(base: Docs, out: Docs, incoming: Docs) {
 }
 
 /**
+ * A task changed here that is gone from the server's list. If no list has it any
+ * more it was deleted; if another has it, it was ticked or put back over there.
+ */
+function dropDeleted(base: Docs, out: Docs, incoming: Docs, known: Docs) {
+  const has = (doc: Doc | undefined, id: string) => isCollection(doc?.tasks) && id in doc.tasks.items;
+  for (const name of Object.keys(incoming)) {
+    const list = out[name].tasks;
+    if (!isCollection(list)) continue;
+    const gone = Object.keys(list.items).filter(
+      (id) =>
+        has(base[name], id) && !has(incoming[name], id) &&
+        ![incoming, out, known].some((docs) => Object.keys(docs).some((other) => other !== name && has(docs[other], id))),
+    );
+    if (!gone.length) continue;
+    const items = Object.fromEntries(Object.entries(list.items).filter(([id]) => !gone.includes(id)));
+    out[name] = { ...out[name], tasks: { items, order: list.order.filter((id) => !gone.includes(id)) } };
+  }
+}
+
+/**
  * `base` of a day, completed for tasks both sides have finished since: what they
  * started from is the open copy, or the copy agreed for another day, so each
  * side's edits to it are still edits.
@@ -292,6 +315,7 @@ export function mergeDocs(base: Docs, local: Docs, incoming: Docs, known = local
       out[name] = { ...out[name], focusSessions: planned };
     }
   }
+  dropDeleted(base, out, incoming, known);
   gatherFinished(base, out, incoming);
   return out;
 }

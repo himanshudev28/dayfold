@@ -21,6 +21,7 @@ import {
   Link2,
   MapPin,
   Minus,
+  Pencil,
   Plus,
   Star,
   Trash2,
@@ -629,9 +630,10 @@ export function GoalDetailDrawer({
   goal: GoalItem | null;
   onClose: () => void;
 }) {
+  const { setEditing } = usePlanner();
   return (
     <DrawerShell open={!!goal} label={goal?.title ?? "Goal"} width={480} onClose={onClose}>
-      {goal && <GoalDrawerBody key={goal.id} goal={goal} />}
+      {goal && <GoalDrawerBody key={goal.id} goal={goal} onEdit={() => { onClose(); setEditing({ kind: "goal", id: goal.id }); }} />}
       {goal && (
         <button
           type="button"
@@ -715,7 +717,7 @@ function MilestoneRow({
   );
 }
 
-function GoalDrawerBody({ goal }: { goal: GoalItem }) {
+function GoalDrawerBody({ goal, onEdit }: { goal: GoalItem; onEdit: () => void }) {
   const { state, todayKey, saveGoalExtras, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday } =
     usePlanner();
   const [draft, setDraft] = useState("");
@@ -791,6 +793,16 @@ function GoalDrawerBody({ goal }: { goal: GoalItem }) {
           <div className="min-w-0 flex-1">
             <h2 className="dl-display text-[30px] leading-tight text-white">{live.title}</h2>
             <p className="mt-0.5 text-[14px] text-white/85">{live.tagline}</p>
+            {live.id && (
+              <button
+                type="button"
+                onClick={onEdit}
+                className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-[12.5px] font-semibold text-white transition-colors hover:bg-white/30"
+              >
+                <Pencil className="h-3 w-3" />
+                Edit goal
+              </button>
+            )}
           </div>
           <div className="relative mr-8 shrink-0">
             <svg width="84" height="84" className="-rotate-90" aria-hidden="true">
