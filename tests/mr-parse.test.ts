@@ -44,3 +44,34 @@ describe("times written with a dot", () => {
     expect(run("Call Dr.")).toEqual({ kind: "task", title: "Call Dr." });
   });
 });
+
+describe("an hour without am or pm", () => {
+  const NYE = "2026-12-31";
+  it("puts dinner in the evening and breakfast in the morning", () => {
+    expect(event("Dinner with Ana tomorrow at 8")).toBe("Dinner with Ana|2026-12-27|20:00");
+    expect(event("Dinner at 8", 7 * 60)).toBe("Dinner|2026-12-26|20:00");
+    expect(event("Breakfast tomorrow at 7")).toBe("Breakfast|2026-12-27|07:00");
+    expect(event("Wake up at 6")).toBe("Wake up|2026-12-27|06:00");
+  });
+  it("keeps noon, late morning and shopping where they were", () => {
+    expect(event("Breakfast at 12")).toBe("Breakfast|2026-12-26|12:00");
+    expect(event("Buy dinner ingredients tomorrow at 11")).toBe("Buy dinner ingredients|2026-12-27|11:00");
+    expect(event("Buy breakfast cereal tomorrow at 6")).toBe("Buy breakfast cereal|2026-12-27|18:00");
+    expect(event("Breakfast for dinner tonight at 7")).toBe("Breakfast for dinner|2026-12-26|19:00");
+  });
+  it("puts the small hours of a night on the next day", () => {
+    expect(event("Party tonight at 12", 600, NYE)).toBe("Party|2027-01-01|00:00");
+    expect(event("Party tonight at 12", 22 * 60, NYE)).toBe("Party|2027-01-01|00:00");
+    expect(event("Flight tonight at 1:30", 600, NYE)).toBe("Flight|2027-01-01|01:30");
+    expect(event("Flight tonight at 1.30am", 600, NYE)).toBe("Flight|2027-01-01|01:30");
+    expect(event("Party tomorrow night at 12")).toBe("Party|2026-12-28|00:00");
+    // Already past midnight: the same night
+    expect(event("Flight tonight at 1:30", 30, NYE)).toBe("Flight|2026-12-31|01:30");
+    // An "am" with its own day is already exact
+    expect(event("Night bus tomorrow 4am")).toBe("Night bus|2026-12-27|04:00");
+  });
+  it("takes the next 9 o'clock", () => {
+    expect(event("Standup at 9", 22 * 60 + 30)).toBe("Standup|2026-12-27|09:00");
+    expect(event("Standup at 9", 20 * 60)).toBe("Standup|2026-12-26|21:00");
+  });
+});

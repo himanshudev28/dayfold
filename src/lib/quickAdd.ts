@@ -223,11 +223,18 @@ interface Clock {
   min?: number;
   /** "at 6" with no am or pm: the hour was our reading of it. */
   bare?: boolean;
+  /** "tonight at 1": after midnight, so the day after the one named. */
+  small?: boolean;
 }
+
+/** Say which half of the day a bare hour is in. Buying breakfast is not having it. */
+const EARLY = /^(?!buy\b).*\b(?:breakfast|wake|waking|sunrise)\b/i;
+const LATE = /^(?!buy\b).*\b(?:dinner|supper)\b/i;
 
 /**
  * A bare hour means the next sensible one: 1–7 is the afternoon or evening,
- * 8–11 the morning (evening if that has already gone by today), 12 is noon.
+ * 8–11 the morning (evening if only that is still ahead today), 12 is noon.
+ * At night, 12 and 1–4 are the small hours.
  */
 function readTime(
   text: string,
@@ -238,6 +245,8 @@ function readTime(
 ): Clock {
   const morning = /\bmorning\b/i.test(line);
   const evening = /\b(?:evening|afternoon|tonight|night)\b/i.test(line);
+  const tonight = /\btonight\b/i.test(line);
+  const night = tonight || /\bnight\b/i.test(line);
   const cut = (m: RegExpExecArray) => text.slice(0, m.index) + " " + text.slice(m.index + m[0].length);
 
   const suffixed = new RegExp(TIME_SUFFIXED, "i").exec(text);
@@ -245,19 +254,25 @@ function readTime(
     const hour = Number(suffixed[1]);
     if (hour >= 1 && hour <= 12) {
       const pm = suffixed[3].toLowerCase() === "p";
-      return { rest: cut(suffixed), min: ((hour % 12) + (pm ? 12 : 0)) * 60 + Number(suffixed[2] ?? 0) };
+      const min = ((hour % 12) + (pm ? 12 : 0)) * 60 + Number(suffixed[2] ?? 0);
+      return { rest: cut(suffixed), min, small: tonight && min < 5 * 60 };
     }
   }
 
   const read = (m: RegExpExecArray, hour: number, minute: number): Clock => {
     // 0, 13–23 and "06:30" are already on the 24-hour clock
-    if (hour === 0 || hour > 12 || m[1].startsWith("0")) return { rest: cut(m), min: hour * 60 + minute };
+    if (hour === 0 || hour > 12 || m[1].startsWith("0")) {
+      return { rest: cut(m), min: hour * 60 + minute, small: tonight && hour < 5 };
+    }
+    const small = !morning && night && (hour === 12 || hour <= 4);
+    const passed = (h: number) => (date ?? todayKey) === todayKey && h * 60 + minute <= nowMin;
     let h = hour;
-    if (morning) h = hour % 12;
+    if (morning || small) h = hour % 12;
     else if (evening) h = hour === 12 ? 12 : hour + 12;
-    else if (hour <= 7) h = hour + 12;
-    else if (hour < 12 && (date ?? todayKey) === todayKey && hour * 60 + minute <= nowMin) h = hour + 12;
-    return { rest: cut(m), min: h * 60 + minute, bare: true };
+    else if (hour < 12 && EARLY.test(line)) h = hour;
+    else if (hour <= 7 || (hour <= 10 && LATE.test(line))) h = hour + 12;
+    else if (hour < 12 && passed(hour) && !passed(hour + 12)) h = hour + 12;
+    return { rest: cut(m), min: h * 60 + minute, bare: true, small };
   };
 
   const colon = new RegExp(TIME_COLON, "i").exec(text) ?? new RegExp(TIME_DOT, "i").exec(text);
@@ -308,8 +323,9 @@ function planned(text: string, as: "task" | "event" | "auto", todayKey: string, 
   const title = tidy(clock.rest);
   if (!title) return needs(NO_TITLE);
   let date = day.date ?? todayKey;
+  const passed = date === todayKey && clock.min !== undefined && clock.min < nowMin;
   // A time that has passed, with no day named, means tomorrow
-  if (!day.date && clock.min !== undefined && clock.min < nowMin) date = addDays(todayKey, 1);
+  if (clock.small ? passed || date !== todayKey : passed && !day.date) date = addDays(date, 1);
   return {
     kind,
     title,
