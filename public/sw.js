@@ -25,6 +25,16 @@
   const isPublic = (path) => /^\/(covers|family|icons|pdfjs)\//.test(path) || path === "/manifest.webmanifest";
   const isHashed = (path) => path.startsWith("/_next/static/");
 
+  const PDF_WORKER = "/pdfjs/pdf.worker.min.mjs";
+  // The first page of a book seldom asks for these, and a later one may first be opened offline.
+  // Without its decoder a scanned page stays blank. The cmaps are large: stored only once used.
+  const PDF_PARTS = [
+    "/pdfjs/wasm/jbig2_nowasm_fallback.js",
+    "/pdfjs/wasm/openjpeg_nowasm_fallback.js",
+    "/pdfjs/standard_fonts/FoxitSymbol.pfb",
+    "/pdfjs/standard_fonts/FoxitDingbats.pfb",
+  ];
+
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
 
   /** Storage can fail or hang. For somebody who is online that must never matter: it counts as "not stored". */
@@ -127,6 +137,7 @@
   async function greet(paths) {
     if (!(await isComplete(CACHE))) await fill(BUILD, "default");
     await keep(paths);
+    if ((await usedSoFar()).extras.has("pdf")) await keep([PDF_WORKER, ...PDF_PARTS]);
     await prune();
   }
 
@@ -200,6 +211,7 @@
       if (response.status === 200) await (await caches.open(CACHE)).put(path, response);
     };
     event.waitUntil(live.then((response) => store(response.clone())).catch(() => {}));
+    if (path === PDF_WORKER) event.waitUntil(keep(PDF_PARTS).catch(() => {}));
     return networkFirst(live, async () => (await caches.open(CACHE)).match(path, { ignoreVary: true }));
   }
 

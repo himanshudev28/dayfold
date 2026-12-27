@@ -194,6 +194,41 @@ describe("public/sw.js", () => {
     expect([...stores.get("dayfold-b")!.keys()]).toEqual(expect.arrayContaining([secret("b"), "/pdfjs/pdf.worker.min.mjs"]));
   });
 
+  describe("a kept PDF", () => {
+    const code = "/_next/static/chunks/pdf.js";
+    const reader = "/pdfjs/pdf.worker.min.mjs";
+    // What only a later page may ask for, by then perhaps offline
+    const later = [
+      "/pdfjs/wasm/jbig2_nowasm_fallback.js",
+      "/pdfjs/wasm/openjpeg_nowasm_fallback.js",
+      "/pdfjs/standard_fonts/FoxitSymbol.pfb",
+      "/pdfjs/standard_fonts/FoxitDingbats.pfb",
+    ];
+    const withPdf = (path: string) => {
+      if (path.endsWith("/app-files.json")) return Response.json({ files: [chunk("a")], extras: { account: [], pdf: [code] } });
+      return path === code || path.startsWith("/pdfjs/") ? new Response(path) : site("a")(path);
+    };
+    const paths = () => [...stores.get("dayfold-a")!.keys()];
+
+    it("brings the decoders for its scanned pages along as soon as it is added, and not before", async () => {
+      const sw = worker("a", stores, withPdf);
+      await sw.send("install");
+      await sw.send("message", { data: { type: "HELLO", files: [chunk("a")] } });
+      expect(paths().filter((path) => path.startsWith("/pdfjs/"))).toEqual([]);
+      await sw.request(reader);
+      expect(paths()).toEqual(expect.arrayContaining([reader, ...later]));
+      const offline = worker("a", stores, down);
+      for (const path of later) expect((await offline.request(path))!.status, path).toBe(200);
+    });
+
+    it("gets what is missing at the next start, when it was added before", async () => {
+      const sw = worker("a", stores, withPdf);
+      await sw.send("install");
+      await sw.send("message", { data: { type: "HELLO", files: [code] } });
+      expect(paths()).toEqual(expect.arrayContaining([reader, ...later]));
+    });
+  });
+
   it("removes old builds on activate, but not one a tab still runs, nor another app's cache", async () => {
     for (const build of ["a", "b"]) await worker(build, stores, site(build)).send("install");
     stores.set("other-app", new Map());
