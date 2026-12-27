@@ -610,10 +610,10 @@ export function createSync(options: {
         repeats.clear();
         expected = local;
       }
+      if (!stopListening) listen(); // a new day may have lifted a pause
       report(local);
       const changes = sendable(local);
       if (!changes.length) return;
-      if (!stopListening) listen(); // a new day may have lifted a pause
       // Changes to device-only things (theme, timer) must not put off saving an edit
       const edits = JSON.stringify(changes);
       if (edits !== scheduled || !timer) {

@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { creditFocus, gainXp, saveGratitudeFor, toggleHabit } from "../src/lib/day";
 import { diffDocs } from "../src/lib/cloud/merge";
 import { toDocs } from "../src/lib/cloud/shape";
-import { firstPlanner, openAccount, PUSH_DELAY, saveUserCopy } from "../src/lib/cloud/sync";
+import { createSync, firstPlanner, openAccount, PUSH_DELAY, saveUserCopy, type SyncReport } from "../src/lib/cloud/sync";
 import { createEmptyState } from "../src/lib/seed";
+import { createUsage, DAILY_LIMIT } from "../src/lib/cloud/usage";
 import type { PlannerState } from "../src/lib/types";
 import { addTask, createClient, createCloud, createServer, holding, memory, micro, task, tick } from "./helpers/cloud";
 
@@ -358,5 +359,31 @@ describe("opened, changed once and closed before the first answer", () => {
     await a.sync();
     await b.sync();
     expect(b.state.tasks.map((t) => t.id)).toEqual(["quick"]);
+  });
+});
+
+describe("the day after a daily-limit pause", () => {
+  it("listens again although nothing is waiting to be sent", () => {
+    const { first, server } = pair();
+    const store = memory();
+    saveUserCopy(store, "u", first, structuredClone(server.docs), null);
+    let day = DAY;
+    let listeners = 0;
+    let report: SyncReport | null = null;
+    const usage = createUsage(memory(), "usage", () => day);
+    const engine = createSync({
+      uid: "u", store, usage,
+      remote: { listen: () => { listeners += 1; return () => void (listeners -= 1); } } as never,
+      host: { get: () => first, set() {}, online: () => true, visible: () => true, report: (r) => { report = r; } },
+    });
+    usage.add(DAILY_LIMIT, 1);
+    engine.start();
+    engine.changed();
+    expect(listeners).toBe(0);
+    expect(report).toMatchObject({ syncStatus: "paused" });
+    day = "2027-03-11";
+    engine.changed();
+    expect(listeners).toBe(1);
+    engine.stop();
   });
 });
