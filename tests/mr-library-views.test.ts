@@ -73,3 +73,19 @@ describe("half-written Journal text", async () => {
     }
   });
 });
+
+describe("a saved entry", async () => {
+  const { JournalView } = await import("../src/components/views/JournalView");
+
+  it("has a button that opens all of it", () => {
+    const state = createEmptyState(TODAY);
+    state.journalEntries = [
+      { id: "e1", date: "27 Dec", dateKey: TODAY, title: "A long day", body: "One.\nTwo.\nThree.", mood: "Good", tags: [] },
+      { id: "e2", date: "27 Dec", dateKey: TODAY, title: "Only a title", body: "", mood: "Good", tags: [] },
+    ];
+    const page = show(JournalView, state);
+    expect(page).toMatch(/<button[^>]*aria-expanded="false"[^>]*>A long day<\/button>/);
+    expect(page).toContain("Only a title");
+    expect(page).not.toMatch(/<button[^>]*>Only a title<\/button>/);
+  });
+});

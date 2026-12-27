@@ -598,8 +598,11 @@ function Entries({
   const write = (part: Partial<EntryDraft>) => setDraft({ ...(draft ?? EMPTY_ENTRY), ...part });
   // A half-written entry is on show again
   const [open, setOpen] = useState(draft !== null);
+  /** The entry whose whole text is on show. */
+  const [readId, setReadId] = useState<string | null>(null);
   const pressed = useRef(false);
   const titleRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -677,9 +680,17 @@ function Entries({
                 placeholder="Title"
                 aria-label="Entry title"
                 value={title}
+                enterKeyHint="next"
                 onChange={(e) => write({ title: e.target.value })}
+                onKeyDown={(e) => {
+                  // On to the text: saving here would file a title with nothing under it
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  bodyRef.current?.focus();
+                }}
               />
               <textarea
+                ref={bodyRef}
                 className="dl-input"
                 rows={3}
                 placeholder="What happened, what you felt…"
@@ -751,6 +762,7 @@ function Entries({
         <AnimatePresence initial={false} mode="popLayout">
           {shown.map((entry, i) => {
             const m = moodNamed(entry.mood);
+            const whole = entry.id === readId;
             return (
               <motion.article
                 layout="position"
@@ -767,11 +779,31 @@ function Entries({
                 <span className="w-1.5 shrink-0 rounded-full" style={{ background: m.color }} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="dl-display text-[19px] leading-tight">{entry.title}</p>
+                    {entry.body ? (
+                      <button
+                        type="button"
+                        aria-expanded={whole}
+                        onClick={() => setReadId(whole ? null : entry.id)}
+                        // Closed, the whole card opens it; open, the text can be selected
+                        className={`dl-display min-w-0 cursor-pointer text-left text-[19px] leading-tight ${
+                          whole ? "" : "after:absolute after:inset-0 after:content-['']"
+                        }`}
+                      >
+                        {entry.title}
+                      </button>
+                    ) : (
+                      <p className="dl-display text-[19px] leading-tight">{entry.title}</p>
+                    )}
                     <span className="shrink-0 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">{entry.dateKey ? formatDayMonth(entry.dateKey) : entry.date}</span>
                   </div>
                   {entry.body && (
-                    <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-[var(--dl-ink-2)]">{entry.body}</p>
+                    <p
+                      className={`mt-1 text-[13px] leading-snug text-[var(--dl-ink-2)] ${
+                        whole ? "break-words whitespace-pre-wrap" : "line-clamp-2"
+                      }`}
+                    >
+                      {entry.body}
+                    </p>
                   )}
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <span className="text-[12px] font-semibold" style={{ color: m.color }}>
