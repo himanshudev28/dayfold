@@ -263,3 +263,29 @@ describe("money sentences", () => {
     },
   );
 });
+
+describe("moods with \"not\"", () => {
+  const LOW = { kind: "mood", mood: 1 };
+  const OKAY = { kind: "mood", mood: 2 };
+  it.each([
+    "not feeling great", "not happy", "not feeling good", "not very happy", "not fine", "not really good",
+    "not that great", "not great", "not so good", "not feeling well", "don't feel great", "I don’t feel so good",
+  ])("%s is low", (text) => {
+    expect(run(text, "Mood")).toEqual(LOW);
+  });
+  it.each(["not bad", "not too bad", "not feeling that bad", "not feeling low"])("%s is okay", (text) => {
+    expect(run(text, "Mood")).toEqual(OKAY);
+  });
+  it("is a mood in Auto too", () => {
+    expect(run("Feeling not bad")).toEqual(OKAY);
+    for (const text of ["Not feeling great", "I'm not feeling great", "I’m not feeling great", "I don't feel good"]) {
+      expect(run(text), text).toEqual(LOW);
+    }
+    expect(run("I’m feeling great")).toEqual({ kind: "mood", mood: 4 });
+    expect(run("Do not disturb Sam")).toEqual({ kind: "task", title: "Do not disturb Sam" });
+  });
+  it("leaves the other moods as they were", () => {
+    const moods = ["rough", "low", "okay", "good", "great"].map((text) => run(text, "Mood"));
+    expect(moods).toEqual([0, 1, 2, 3, 4].map((mood) => ({ kind: "mood", mood })));
+  });
+});

@@ -463,9 +463,13 @@ function reading(pages: number): QuickAddResult {
   return pages >= 1 && pages <= 5000 ? { kind: "reading", pages } : needs("How many pages did you read?");
 }
 
+// "not", "not feeling very", "don't feel that"
+const NOT = String.raw`(?:\bnot|n['’]t)\s+(?:(?:feel(?:ing)?|so|too|very|that|really|all)\s+)*`;
 const MOODS: [0 | 1 | 2 | 3 | 4, RegExp][] = [
-  // "not great" is checked before "great"
-  [1, /\b(?:not (?:so |very |too )?(?:great|good|okay|ok)|low|sad|meh|tired|down)\b/i],
+  // "not bad" and "not great" are checked before "bad" and "great"
+  [2, new RegExp(`${NOT}(?:bad|low|sad|down|tired|rough|awful|terrible|horrible)\\b`, "i")],
+  [1, new RegExp(`${NOT}(?:great|amazing|good|happy|nice|fine|well|okay|ok|alright)\\b`, "i")],
+  [1, /\b(?:low|sad|meh|tired|down)\b/i],
   [0, /\b(?:rough|awful|terrible|bad|horrible)\b/i],
   [4, /\b(?:great|amazing|fantastic|awesome|wonderful)\b/i],
   [3, /\b(?:good|happy|nice|fine)\b/i],
@@ -528,7 +532,7 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
   if (DRANK_WATER.test(text)) return water(1);
   const read = READ_LINE.exec(text);
   if (read) return reading(Number(read[1]));
-  if (/^(?:i(?:'m| am)?\s+)?(?:feeling|feel|felt)\b|^mood\b/i.test(text)) return mood(text);
+  if (/^(?:i(?:['’]m| am)?\s+)?(?:(?:not|do not|don['’]t)\s+)?(?:feeling|feel|felt)\b|^mood\b/i.test(text)) return mood(text);
   // A minus amount is not a spend, and not worth filing as a task either
   // The dash in "10am -1pm" is no minus
   if (NEGATIVE.test(readRange(text, false, todayKey)?.rest ?? text)) return needs(NOT_SPEND);
