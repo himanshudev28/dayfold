@@ -81,6 +81,8 @@ export const PUSH_DELAY = 2500;
 const OVERLAP = 2 * 60 * 1000;
 const FIRST_WAIT = 60 * 1000;
 const MAX_WAIT = 15 * 60 * 1000;
+/** How long a hidden page still waits for the server's first answer, to send what is waiting. */
+const LAST_CALL = 10 * 1000;
 /** Days sent along with the open tasks in one transaction, well under Firestore's 500. */
 const GROUP_DAYS = 400;
 /** Times a document may be sent with no edit here in between. */
@@ -186,6 +188,7 @@ export function createSync(options: {
   let pushing: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let leaving: ReturnType<typeof setTimeout> | null = null;
   let failure: string | null = null;
   let full = false; // the device copy could not be saved
   let wait = FIRST_WAIT;
@@ -279,7 +282,13 @@ export function createSync(options: {
     done.forEach((f) => f());
   };
 
+  function stay() {
+    if (leaving) clearTimeout(leaving);
+    leaving = null;
+  }
+
   function detach() {
+    stay();
     stopListening?.();
     stopListening = null;
     pulled = false; // pull again before the next push
@@ -394,7 +403,8 @@ export function createSync(options: {
     if (batch.synced && !pulled && stopListening) {
       pulled = true;
       lastSyncedAt = Date.now();
-      schedule();
+      if (host.visible()) schedule();
+      else leave();
       settleWaiting();
     }
     if (usage.exceeded()) detach();
@@ -561,15 +571,23 @@ export function createSync(options: {
     timer = setTimeout(() => void push(), PUSH_DELAY);
   }
 
+  /** Sends what is waiting before the page goes. */
+  function leave() {
+    void push();
+    detach();
+  }
+
   /** Call when the page is shown or hidden, or the connection changes. */
   function wake() {
     if (stopped) return;
     if (!host.visible()) {
-      void push(); // send what is waiting before the page goes
-      detach();
+      // Nothing can be sent before the server has answered: wait for that, but not for long
+      if (stopListening && !pulled && host.online() && sendable().length) leaving ??= setTimeout(leave, LAST_CALL);
+      else leave();
     } else if (!host.online() || usage.exceeded()) {
       detach();
     } else {
+      stay();
       listen();
     }
     report();
@@ -579,6 +597,8 @@ export function createSync(options: {
     start() {
       stopped = false;
       expected = toDocs(host.get());
+      // Hidden before this was even loaded: the same last call
+      if (!host.visible() && host.online() && !usage.exceeded() && sendable().length) subscribe();
       wake();
     },
     wake,

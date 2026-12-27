@@ -302,3 +302,61 @@ describe("a task finished in a day the server refuses", () => {
     expect(list(b)).toEqual(["T", "U"]);
   });
 });
+
+describe("opened, changed once and closed before the first answer", () => {
+  const alive = (c: ReturnType<typeof createClient>) => c.listeners.filter((l) => l.alive).length;
+
+  it("sends the change as soon as the answer comes, then stops listening", async () => {
+    const { a: phone, b: laptop } = pair();
+    phone.edit(addTask("quick"));
+    await phone.hide();
+    await phone.snap("days");
+    expect(phone.ops).toHaveLength(0);
+    await phone.snap("data");
+    expect(phone.ops.length).toBeGreaterThan(0);
+    expect(alive(phone)).toBe(0);
+    await phone.ack();
+    await laptop.pull();
+    expect(laptop.state.tasks.map((t) => t.id)).toEqual(["quick"]);
+  });
+
+  it("does not listen for long, nor at all with nothing to send", async () => {
+    const { a, b } = pair();
+    await b.hide();
+    expect(alive(b)).toBe(0);
+    a.edit(addTask("quick"));
+    await a.hide();
+    expect(alive(a)).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(alive(a)).toBe(0);
+    a.show();
+    await a.sync();
+    expect(a.report).toMatchObject({ syncStatus: "saved", pendingCount: 0 });
+  });
+
+  it("sends it when the page was hidden before sync had even loaded", async () => {
+    const { a, b } = pair();
+    a.engine.stop();
+    a.edit(addTask("quick"));
+    a.visible = false;
+    a.boot();
+    expect(alive(a)).toBe(1);
+    await a.pull();
+    await a.ack();
+    expect(alive(a)).toBe(0);
+    await b.pull();
+    expect(b.state.tasks.map((t) => t.id)).toEqual(["quick"]);
+  });
+
+  it("keeps listening when shown again in that time", async () => {
+    const { a, b } = pair();
+    a.edit(addTask("quick"));
+    await a.hide();
+    a.show();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(alive(a)).toBe(1);
+    await a.sync();
+    await b.sync();
+    expect(b.state.tasks.map((t) => t.id)).toEqual(["quick"]);
+  });
+});
