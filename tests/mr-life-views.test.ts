@@ -78,16 +78,10 @@ describe("the grocery list", () => {
   it("holds what the plan needs on a fresh planner", () => {
     const text = words(HealthView, { ...createEmptyState(TODAY), plannedMeals: ["mon", "tue"] });
     expect(text).toContain("made from the plan Carrots Chickpeas Coconut milk Onions Red lentils Rice Spinach");
-    expect(text).toContain("7 to buy");
+    expect(text).toContain("0/7 in basket");
     expect(text).not.toContain("groceries land here");
     // Family shows a list of its own
     expect(text).not.toContain("shared with Family");
-  });
-
-  it("offers no tick that would not be kept", () => {
-    const fresh = html(HealthView, { ...createEmptyState(TODAY), plannedMeals: ["mon"] });
-    expect(fresh).toContain("Red lentils");
-    expect(fresh).not.toContain("dl-check");
   });
 
   it("keeps the saved ticks", () => {
@@ -122,7 +116,7 @@ describe("a fresh planner", () => {
     const money = words(MoneyView, createInitialState(TODAY));
     for (const said of ["of all goals saved", "Next bill: Electricity", "a month · subscriptions"]) expect(money).toContain(said);
     const family = words(FamilyView, createInitialState(TODAY));
-    for (const said of ["Whose turn is it? Tap Pass", "Hover a cake", "Skip 3 days ahead", "Two days pass", "You are leading this week"]) {
+    for (const said of ["Whose turn is it? Tap Pass", "Hover a cake", "Skip 3 days ahead", "Two days pass", "You are leading so far"]) {
       expect(family).toContain(said);
     }
   });

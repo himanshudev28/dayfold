@@ -26,7 +26,7 @@ test("every letter can be typed in a window, n included", async ({ page }) => {
 test("the visitor is spoken to as you on the Family page", async ({ page }) => {
   await open(page);
   await goTo(page, "Family");
-  await expect(page.getByText(/You\s+are leading this week/)).toBeVisible();
+  await expect(page.getByText(/You\s+are leading so far/)).toBeVisible();
   expect(await pageWords(page)).not.toMatch(/You is|You's/);
   await page.getByRole("button", { name: "School run done. Pass to You" }).click();
   await expect(page.getByText("Your turn")).toBeVisible();

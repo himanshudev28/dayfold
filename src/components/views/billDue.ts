@@ -1,1 +1,1 @@
-export { addMonths, billDue, dueIn, paidUpTo } from "@/lib/bills";
+export { billDue } from "@/lib/bills";
