@@ -121,7 +121,6 @@ const nextConfig: NextConfig = {
       { source: "/:path*", headers: SECURITY_HEADERS },
       { source: "/", headers: [BUILD_HEADER] },
       { source: "/sw.js", headers: [ALWAYS_ASK] },
-      { source: "/push-sw.js", headers: [ALWAYS_ASK] },
       {
         source: "/clear-cache.txt",
         // "cache" only: "storage" or "*" would delete the planner and the PDFs

@@ -1,5 +1,5 @@
 /* This device's subscription and its documents, against a stand-in browser and Firestore. */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Doc = Record<string, unknown>;
 const cloud = vi.hoisted(() => ({
@@ -117,6 +117,8 @@ const pushManager = {
   },
 };
 
+// Loaded once beforehand: two first imports of a stand-in at the same time can get the real module
+beforeAll(async () => void (await import("firebase/firestore")));
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   Object.assign(cloud, { docs: {}, user: "alice", loads: 0, reads: 0, writes: [], offline: false, meanwhile: null, transactions: 0, hang: null });

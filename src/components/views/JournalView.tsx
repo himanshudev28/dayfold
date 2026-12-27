@@ -108,6 +108,18 @@ const GOOD: DraftKind<GoodDraft> = {
 export const draftKey = (owner: string, name: string) =>
   `${owner === "guest" ? STORAGE_KEY : userKey(owner)}_draft_${name}`;
 
+/** Typed lines added to those already kept today, which may have come from another device meanwhile. */
+export function addLines(kept: string[], typed: string[]): string[] {
+  const lines = [0, 1, 2].map((i) => (kept[i] ?? "").trim());
+  typed.forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || lines.includes(line)) return;
+    const free = lines[i] ? lines.indexOf("") : i;
+    lines[free < 0 ? i : free] = line;
+  });
+  return lines;
+}
+
 /** Text kept on this device while it is typed: leaving the page, a reload or midnight costs nothing. */
 function useDraft<T>(owner: string, { name, ok, text }: DraftKind<T>) {
   const key = draftKey(owner, name);
@@ -354,7 +366,8 @@ function GoodThings({
                   e.preventDefault();
                   if (!filled) return;
                   triggerBurst(e.currentTarget.querySelector<HTMLElement>("button[type=submit]"), "Kept", 740);
-                  onSave(values.map((v) => v.trim()));
+                  // Only in the opened list is an emptied line meant to go
+                  onSave(editing === todayKey ? values.map((v) => v.trim()) : addLines(saved, values));
                   close();
                 }}
               >
