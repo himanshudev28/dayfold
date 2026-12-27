@@ -92,7 +92,7 @@ export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: n
       id: `birthday:${person.id}`,
       kind: "birthday",
       title: `${person.name}'s birthday ${inDays(person.daysLeft)}`,
-      body: person.gifts.length ? `${done} of ${person.gifts.length} gift ideas done` : `Turns ${person.turns}`,
+      body: person.gifts.length ? `${done} of ${person.gifts.length} gift ideas done` : person.ageUnknown ? "Something nice to plan?" : `Turns ${person.turns}`,
     });
   }
 

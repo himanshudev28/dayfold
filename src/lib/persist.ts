@@ -281,6 +281,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     tone,
     kind: oneOf(["event", "bill", "task", "birthday", "trip"] as const),
     time: optional(str),
+    durationMin: optional(num),
   }),
   unscheduled: strings,
   dailyBudget: num,

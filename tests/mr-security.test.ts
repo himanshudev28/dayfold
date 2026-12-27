@@ -1,6 +1,7 @@
 /* New alert keys: the real sender and the real app on one pretend Firestore, with a push service that knows the key of each address. */
 import { createECDH, generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { standInFirestore } from "./helpers/firestore";
 import { generateVAPIDKeys } from "web-push";
 import { readConfig, sendDue, type PushConfig } from "@/lib/push/server";
 import { createInitialState } from "@/lib/seed";
@@ -9,7 +10,7 @@ import { memory } from "./helpers/cloud";
 type Doc = Record<string, unknown>;
 const cloud = vi.hoisted(() => ({ docs: {} as Record<string, Doc> }));
 vi.mock("../src/lib/cloud/client", () => ({ cloudConfigured: () => true, getCloud: async () => ({ db: {} }) }));
-vi.mock("firebase/firestore", () => {
+standInFirestore(() => {
   const snap = (id: string) => ({ id, data: () => structuredClone(cloud.docs[id]) });
   return {
     doc: (_db: unknown, _folder: string, id: string) => id,

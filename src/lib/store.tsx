@@ -42,9 +42,9 @@ import {
   tickTask,
   toggleHabit,
 } from "./day";
-import { withEnd } from "./schedule";
+import { CATEGORY_TONE, saveItem as save, type Editing, type ItemEdit } from "./items";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
-import { removeEntry, removeEvent, removeTask, restoreItem, type RemovedItem } from "./remove";
+import { removeEntry, removeEvent, removeOwn, removeTask, restoreItem, type RemovedItem } from "./remove";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
   addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
@@ -89,6 +89,13 @@ interface PlannerContextValue {
   setNotesDrawerOpen: (v: boolean) => void;
   selectedBlockId: string | null;
   setSelectedBlockId: (id: string | null) => void;
+  /** The open form for adding or changing one item. */
+  editing: Editing | null;
+  setEditing: (e: Editing | null) => void;
+  /** Saves a form and closes it. */
+  saveItem: (edit: ItemEdit) => void;
+  /** Deletes a bill, a savings jar or a birthday, with Undo. */
+  deleteOwn: (kind: "bill" | "jar" | "birthday", id: string) => void;
   toggleTheme: () => void;
   cycleWeather: () => void;
   resetDemo: () => void;
@@ -179,7 +186,8 @@ interface PlannerContextValue {
     date: string,
     category: PlannerState["calendarEvents"][number]["category"],
     kind: "event" | "task",
-    time?: string
+    time?: string,
+    durationMin?: number
   ) => void;
   /** Does nothing for an event that mirrors a bill or a birthday. */
   deleteCalendarEvent: (eventId: string) => void;
@@ -216,18 +224,6 @@ const VALID_VIEWS: ViewId[] = [
   "settings",
 ];
 
-const CATEGORY_TONE: Record<
-  PlannerState["calendarEvents"][number]["category"],
-  PlannerState["calendarEvents"][number]["tone"]
-> = {
-  Work: "blue",
-  Me: "violet",
-  Family: "pink",
-  Health: "green",
-  Money: "sun",
-  Trips: "coral",
-};
-
 const PlannerContext = createContext<ReturnType<typeof createStore<PlannerContextValue>> | null>(null);
 
 export function formatTimeHHMM(date: Date) {
@@ -257,6 +253,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const [closeDayOpen, setCloseDayOpen] = useState(false);
   const [notesDrawerOpen, setNotesDrawerOpen] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
@@ -672,7 +669,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       setState(result.state);
       showToast({
         title,
-        subtitle: result.removed.item.title,
+        subtitle: "title" in result.removed.item ? result.removed.item.title : result.removed.item.name,
         tone: "coral",
         icon: "heart",
         action: {
@@ -699,6 +696,24 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const deleteJournalEntry = useCallback((id: string) => {
     deleteItem("Entry deleted", removeEntry(stateRef.current, id));
   }, [deleteItem]);
+
+  const deleteOwn = useCallback((kind: "bill" | "jar" | "birthday", id: string) => {
+    const title = { bill: "Bill deleted", jar: "Savings jar deleted", birthday: "Birthday deleted" }[kind];
+    deleteItem(title, removeOwn(stateRef.current, kind, id));
+  }, [deleteItem]);
+
+  const saveItem = useCallback((edit: ItemEdit) => {
+    const next = save(stateRef.current, edit, () => newId(edit.kind));
+    setEditing(null);
+    if (next) setState(next);
+    const v = edit.values;
+    showToast({
+      title: next ? (edit.id ? "Changes saved" : "Added") : "Not saved",
+      subtitle: next ? ("title" in v ? v.title : v.name) : "It was deleted in another window or on another device.",
+      tone: next ? "green" : "coral",
+      icon: next ? "check" : "heart",
+    });
+  }, [setState, showToast]);
 
   const moveBlock = useCallback((id: string, newStartMin: number) => {
     const clamped = Math.max(6 * 60, Math.min(22 * 60, Math.round(newStartMin / 15) * 15));
@@ -1063,7 +1078,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       setState((s) => ({
         ...s,
         savingsJars: s.savingsJars.map((j) =>
-          j.id === jarId ? { ...j, saved: Math.min(j.target, j.saved + amount) } : j
+          // Whole paise, so sums like 0.1 + 0.2 never reach the screen
+          j.id === jarId ? { ...j, saved: Math.min(j.target, Math.round((j.saved + amount) * 100) / 100) } : j
         ),
       }));
       addXp(8);
@@ -1346,7 +1362,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       date: string,
       category: PlannerState["calendarEvents"][number]["category"],
       kind: "event" | "task",
-      time?: string
+      time?: string,
+      durationMin?: number
     ) => {
       const id = newId("ce");
       setState((s) => ({
@@ -1361,6 +1378,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
             tone: CATEGORY_TONE[category],
             kind,
             ...(time ? { time } : {}),
+            ...(time && durationMin && durationMin !== 60 ? { durationMin } : {}),
           },
         ],
       }));
@@ -1433,8 +1451,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           addTask(r.title, "Work", r.duration ?? "15m", r.date);
           break;
         case "event":
-          // Events have no length of their own, so an unusual one is kept in the title
-          addCalendarEvent(withEnd(r.title, r.time, r.durationMin), r.date, "Me", "event", r.time);
+          addCalendarEvent(r.title, r.date, "Me", "event", r.time, r.durationMin);
           break;
         case "expense":
           addExpense(r.label, r.amount, r.category);
@@ -1515,6 +1532,10 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     toggleSubtask,
     addTask,
     deleteTask,
+    editing,
+    setEditing,
+    saveItem,
+    deleteOwn,
     moveBlock,
     updateBlock,
     deleteBlock,

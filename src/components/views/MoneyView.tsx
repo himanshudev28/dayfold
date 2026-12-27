@@ -2,12 +2,13 @@
 
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat, Trash2, TrendingDown } from "lucide-react";
+import { BellRing, Check, Pencil, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat, Trash2, TrendingDown } from "lucide-react";
 import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
 import { addMonths, billDue, dueIn, paidUpTo } from "@/lib/bills";
-import { CURRENCY, formatMoney } from "@/lib/money";
+import { billLook } from "@/lib/items";
+import { CURRENCY, formatMoney, parseAmount } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -33,18 +34,6 @@ const CATEGORY: Record<Category, { hex: string; tone: ToneKey }> = {
   Shopping: { hex: "#e0559b", tone: "pink" },
 };
 const CATEGORIES = Object.keys(CATEGORY) as Category[];
-
-/** Colour of each bill, and whether it is a subscription (shown with a repeat icon). */
-const BILL_LOOK: Record<string, { tone: ToneKey; sub?: boolean }> = {
-  bl1: { tone: "sun" },
-  bl2: { tone: "ink" },
-  bl3: { tone: "coral", sub: true },
-  bl4: { tone: "violet", sub: true },
-  bl5: { tone: "blue" },
-  bl6: { tone: "sky" },
-  bl7: { tone: "green", sub: true },
-};
-const billLook = (id: string) => BILL_LOOK[id] ?? { tone: "blue" as ToneKey };
 
 const MONTH_BUDGET = 2400;
 
@@ -130,16 +119,8 @@ function timeToGo(jar: SavingsJar, todayKey: string) {
   return `${months} mo to go · ${formatMonth(full).slice(0, 3)} ${full.slice(0, 4)}`;
 }
 
-/** Reads "4.5", "₹1,20,000", "Rs. 250", "250 rupees" or "1,50" (decimal comma). A typed $ still counts. Anything else is 0, which keeps Log disabled. */
-function parseAmount(text: string) {
-  let t = text.trim().replace(/^(₹|rs\.?|inr|\$)\s*/i, "").replace(/\s*rupees?$/i, "");
-  if (/^(\d{1,3}(,\d{3})+|\d{1,2}(,\d{2})*,\d{3})(\.\d*)?$/.test(t)) t = t.replace(/,/g, "");
-  else if (/^\d*,\d{1,2}$/.test(t)) t = t.replace(",", ".");
-  return /^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t) ? parseFloat(t) : 0;
-}
-
 export function MoneyView() {
-  const { state, addExpense, removeExpense, payBill, depositJar, setActiveView, todayKey } = usePlanner();
+  const { state, addExpense, removeExpense, payBill, depositJar, setActiveView, setEditing, todayKey } = usePlanner();
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
   const [cat, setCat] = useState<Category>("Food");
@@ -171,7 +152,7 @@ export function MoneyView() {
   const nextBill = [...unpaid].sort((a, b) => daysUntil(a) - daysUntil(b))[0];
   const dueSoon = unpaid.filter((b) => daysUntil(b) >= 0 && daysUntil(b) <= 3).length;
   const billsTotal = state.bills.reduce((s, b) => s + b.amount, 0);
-  const subsTotal = state.bills.filter((b) => billLook(b.id).sub).reduce((s, b) => s + b.amount, 0);
+  const subsTotal = state.bills.filter((b) => billLook(b).sub).reduce((s, b) => s + b.amount, 0);
   // Paid bills sink to the end of the list
   const billRows = [...unpaid, ...state.bills.filter((b) => b.paid)];
 
@@ -447,12 +428,18 @@ export function MoneyView() {
               : "No bills yet."
           }
           right={
-            dueSoon > 0 && (
-              <span className="dl-chip dl-chip-coral h-7 px-3 text-[12px]">
-                <span className="dl-live" />
-                {dueSoon} due in 3 days
-              </span>
-            )
+            <>
+              {dueSoon > 0 && (
+                <span className="dl-chip dl-chip-coral hidden h-7 px-3 text-[12px] sm:inline-flex">
+                  <span className="dl-live" />
+                  {dueSoon} due in 3 days
+                </span>
+              )}
+              <button type="button" onClick={() => setEditing({ kind: "bill" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Plus className="h-3.5 w-3.5" />
+                Add bill
+              </button>
+            </>
           }
         />
         {state.bills.length > 0 && (
@@ -483,7 +470,7 @@ export function MoneyView() {
                               scale: { type: "spring", stiffness: 420, damping: 15 },
                             }}
                             className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-sm"
-                            style={{ background: toneGradient(billLook(b.id).tone) }}
+                            style={{ background: toneGradient(billLook(b).tone) }}
                           >
                             {b.paid ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : b.initial}
                           </motion.span>
@@ -521,7 +508,7 @@ export function MoneyView() {
 
             <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-x-6 border-t border-[var(--dl-line)] sm:grid-cols-2 lg:grid-cols-3">
               {billRows.map((b) => {
-                const look = billLook(b.id);
+                const look = billLook(b);
                 return (
                   <motion.div
                     layout="position"
@@ -540,19 +527,26 @@ export function MoneyView() {
                     >
                       {look.sub ? <Repeat className="h-4 w-4" /> : <span className="text-[13px] font-bold">{b.initial}</span>}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`truncate text-[13.5px] font-semibold ${b.paid ? "text-[var(--dl-ink-3)] line-through" : ""}`}
+                    <button
+                      type="button"
+                      title="Edit"
+                      onClick={() => setEditing({ kind: "bill", id: b.id })}
+                      className="group min-w-0 flex-1 cursor-pointer text-left"
+                    >
+                      <span
+                        className={`flex items-center gap-1.5 text-[13.5px] font-semibold ${b.paid ? "text-[var(--dl-ink-3)] line-through" : ""}`}
                       >
-                        {b.name}
-                      </p>
-                      <p
-                        className="truncate text-[12px]"
+                        <span className="sr-only">Edit: </span>
+                        <span className="truncate">{b.name}</span>
+                        <Pencil className="h-3 w-3 shrink-0 text-[var(--dl-ink-3)] group-hover:text-[var(--dl-primary)]" />
+                      </span>
+                      <span
+                        className="block truncate text-[12px]"
                         style={{ color: !b.paid && daysUntil(b) <= 3 ? "var(--dl-coral)" : "var(--dl-ink-3)" }}
                       >
                         {b.paid ? "Paid for this cycle" : billDue(b, todayKey).label} · {formatMoney(b.amount)}
-                      </p>
-                    </div>
+                      </span>
+                    </button>
                     <AnimatePresence initial={false}>
                       {b.paid && (
                         <motion.span
@@ -610,10 +604,19 @@ export function MoneyView() {
               note={timeToGo(jar, todayKey)}
               onDeposit={(n) => depositJar(jar.id, n)}
               onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
+              onEdit={() => setEditing({ kind: "jar", id: jar.id })}
             />
           ))}
         </div>
       )}
+      <button
+        type="button"
+        onClick={() => setEditing({ kind: "jar" })}
+        className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-[22px] border border-dashed border-[var(--dl-line-2)] py-3.5 text-[13px] font-semibold text-[var(--dl-ink-2)] transition-colors hover:border-[var(--dl-primary)] hover:text-[var(--dl-primary)]"
+      >
+        <PiggyBank className="h-4 w-4" />
+        Add a savings jar
+      </button>
 
       {/* Six months of spending */}
       <div className={CARD}>
@@ -774,11 +777,13 @@ function Jar({
   note,
   onDeposit,
   onOpenPlans,
+  onEdit,
 }: {
   jar: SavingsJar;
   note: string;
   onDeposit: (amount: number) => void;
   onOpenPlans?: () => void;
+  onEdit: () => void;
 }) {
   const [drops, setDrops] = useState(0);
   const pct = Math.min(100, (jar.saved / jar.target) * 100);
@@ -823,9 +828,20 @@ function Jar({
           </>
         }
         right={
-          <span className="text-[13px] font-semibold tabular-nums" style={{ color: `var(--dl-tone-${jar.tone})` }}>
-            <CountUp value={pct} />%
-          </span>
+          <>
+            <span className="text-[13px] font-semibold tabular-nums" style={{ color: `var(--dl-tone-${jar.tone})` }}>
+              <CountUp value={pct} />%
+            </span>
+            <button
+              type="button"
+              aria-label={`Edit: ${jar.name}`}
+              title="Edit"
+              onClick={onEdit}
+              className="cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </>
         }
       />
       <div
@@ -930,7 +946,7 @@ function Jar({
           <span>
             <b className="font-semibold text-[var(--dl-ink)]">{formatMoney(jar.saved)}</b> of {formatMoney(jar.target)}
           </span>
-          <span>{formatMoney(jar.monthly)} / month</span>
+          {jar.monthly > 0 && <span>{formatMoney(jar.monthly)} / month</span>}
         </p>
       </div>
       <div className="mt-auto flex gap-2 pt-4">
@@ -945,7 +961,7 @@ function Jar({
             +{formatMoney(n)}
           </button>
         ))}
-        <button
+        {jar.monthly > 0 && <button
           type="button"
           disabled={full}
           title="Add this month's saving"
@@ -955,7 +971,7 @@ function Jar({
         >
           <Plus className="dl-hop-icon h-4 w-4" />
           {formatMoney(jar.monthly)}
-        </button>
+        </button>}
       </div>
     </div>
   );

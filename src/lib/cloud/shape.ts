@@ -12,6 +12,7 @@ import {
   habitRun,
   rollTo,
   runLength,
+  nextBirthday,
   splitByDate,
 } from "../day";
 import { createInitialState } from "../seed";
@@ -127,15 +128,6 @@ function decodeDay(date: string, doc: Doc): DayRecord {
     plate: { ...blank.plate, ...(d.plate as Obj) },
     exerciseSets: (d.exerciseSets as DayRecord["exerciseSets"]) ?? {},
   };
-}
-
-/** The year a birthday's next date falls in, and that date. */
-function nextBirthday(monthDay: string, today: string) {
-  const [m, d] = monthDay.split("-").map(Number);
-  // Day 1 plus d - 1 turns 29 Feb into 1 Mar in a common year
-  const inYear = (y: number) => addDays(`${y}-${String(m).padStart(2, "0")}-01`, d - 1);
-  const year = Number(today.slice(0, 4));
-  return inYear(year) < today ? inYear(year + 1) : inYear(year);
 }
 
 /** The Sticky list in its document. A deleted item stays deleted, even if another device changed it meanwhile. */
@@ -254,13 +246,13 @@ export function toDocs(state: PlannerState): Docs {
     family: encode(state.family, "family"),
     chores: encode(state.turnChores, "chores"),
     birthdays: encode(
-      state.birthdays.map(({ daysLeft, turns, dateLabel, gifts, ...b }) => {
+      state.birthdays.map(({ daysLeft, turns, dateLabel, gifts, leapDay, ...b }) => {
         void dateLabel;
         const next = addDays(today, daysLeft);
         const year = Number(next.slice(0, 4));
         return {
           ...b,
-          on: next.slice(5),
+          on: leapDay ? "02-29" : next.slice(5),
           born: year - turns,
           gifts: gifts.map(({ done, doneFor, ...g }) => ({
             ...g,
@@ -473,8 +465,9 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
         return {
           ...b,
           turns: year - born,
+          ...(on === "02-29" && { leapDay: true }),
           daysLeft: diffDays(today, date),
-          dateLabel: birthdayLabel(date, year - born),
+          dateLabel: birthdayLabel(date, { turns: year - born, ageUnknown: b.ageUnknown as boolean | undefined }),
           gifts: (gifts ?? []).map((g) => ({ ...g, done: g.doneFor === year })),
         };
       },

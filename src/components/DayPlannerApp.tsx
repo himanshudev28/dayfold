@@ -20,6 +20,7 @@ import { PwaLayer } from "@/components/shell/Pwa";
 import { PushSync } from "@/lib/push/client";
 import { ConfettiLayer } from "@/components/shared/ConfettiBurst";
 import { BlockDetailDrawer } from "@/components/shared/Drawers";
+import { ItemEditor } from "@/components/shared/ItemEditor";
 import { ScrollRevealObserver } from "@/components/shared/ScrollReveal";
 import { TodayView } from "@/components/views/TodayView";
 import { VIEW_LOADERS, preloadView } from "@/components/views/loaders";
@@ -114,6 +115,7 @@ function WorkspaceShell() {
         block={selectedBlock}
         onClose={() => setSelectedBlockId(null)}
       />
+      <ItemEditor />
       <ScrollRevealObserver containerRef={mainRef} activeView={shownView} />
     </div>
   );

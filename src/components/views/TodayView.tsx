@@ -23,6 +23,7 @@ import {
   Phone,
   Plane,
   Play,
+  CalendarClock,
   Plus,
   ReceiptText,
   RotateCcw,
@@ -45,7 +46,7 @@ import {
 import { useLocalFile } from "@/components/books/useLocalFile";
 import { TONE_HEX } from "@/lib/seed";
 import { WEEKDAY_SHORT, addDays, formatDayMonth, formatWeekday, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
-import { recordFor, weekRecords } from "@/lib/day";
+import { recordFor, turnsLabel, weekRecords } from "@/lib/day";
 import { billDue } from "./billDue";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
@@ -480,7 +481,7 @@ export function DayTimeline({
               top: `${LANE_TOP + (laneById[e.id] ?? 0) * LANE_STRIDE}px`,
               // One before 06:00 waits at the start of the track
               left: pct(Math.max(0, e.startMin - DAY_START_MIN)),
-              width: `max(${MIN_BLOCK_PX}px, calc(${pct(e.durationMin)} - 4px))`,
+              width: `max(${MIN_BLOCK_PX}px, calc(${pct(e.durationMin - Math.max(0, DAY_START_MIN - e.startMin))} - 4px))`,
               background: `var(--dl-soft-${e.tone})`,
               borderColor: `color-mix(in srgb, var(--dl-tone-${e.tone}) 30%, transparent)`,
               color: `var(--dl-tone-${e.tone})`,
@@ -703,7 +704,7 @@ export function NeedsAttention() {
     id: person.id,
     due: person.daysLeft <= 14,
     inDays: person.daysLeft,
-    title: `${person.name}'s birthday · turns ${person.turns}`,
+    title: `${person.name}'s birthday${turnsLabel(person)}`,
     sub: person.daysLeft === 0 ? "Today" : `In ${person.daysLeft} ${person.daysLeft === 1 ? "day" : "days"}`,
     icon: Cake,
     tone: "pink",
@@ -917,6 +918,19 @@ function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: numb
 const lengthMin = (text: string) =>
   Number(/([\d.]+)\s*h/.exec(text)?.[1] ?? 0) * 60 + Number(/(\d+)\s*m/.exec(text)?.[1] ?? 0);
 
+/** Tapping a task's title opens its form. */
+const EditTitle = ({ title, onEdit }: { title: string; onEdit: () => void }) => (
+  <button
+    type="button"
+    aria-label={`Edit: ${title}`}
+    title="Edit"
+    onClick={onEdit}
+    className="cursor-pointer text-left hover:text-[var(--dl-primary)] hover:underline"
+  >
+    {title}
+  </button>
+);
+
 const listTitle = () => document.getElementById("today-list");
 
 export function TodayView() {
@@ -943,6 +957,7 @@ export function TodayView() {
     moveCalendarEvent,
     deleteCalendarEvent,
     setQuickAddOpen,
+    setEditing,
   } = usePlanner();
 
   const [newTask, setNewTask] = useState("");
@@ -1284,6 +1299,14 @@ export function TodayView() {
               <Plus className="h-3 w-3" />
               Add to today
             </button>
+            <button
+              type="button"
+              onClick={() => setEditing({ kind: "block" })}
+              className="dl-btn-ghost inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold"
+            >
+              <CalendarClock className="h-3 w-3" />
+              Add a time block
+            </button>
           </div>
         </div>
 
@@ -1417,7 +1440,7 @@ export function TodayView() {
                       }`}
                     >
                       <span className="mr-1.5 text-[var(--dl-ink-3)] font-normal">{idx + 1}.</span>
-                      {task.title}
+                      <EditTitle title={task.title} onEdit={() => setEditing({ kind: "task", id: task.id })} />
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
                       <span className="inline-flex items-center gap-1">
@@ -1516,7 +1539,7 @@ export function TodayView() {
                       task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
                     }`}
                   >
-                    {task.title}
+                    <EditTitle title={task.title} onEdit={() => setEditing({ kind: "task", id: task.id })} />
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
                     <span className="inline-flex items-center gap-1">
@@ -1558,7 +1581,7 @@ export function TodayView() {
                       task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
                     }`}
                   >
-                    {task.title}
+                    <EditTitle title={task.title} onEdit={() => setEditing({ kind: "event", id: task.id })} />
                   </div>
                   <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
                     <span className="inline-flex items-center gap-1">

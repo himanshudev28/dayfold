@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import { merge3 } from "../src/lib/cloud/merge";
 import { parseQuickAdd } from "../src/lib/quickAdd";
-import { withEnd } from "../src/lib/schedule";
 
 const TODAY = "2026-12-27"; // a Sunday
 const run = (text: string) => parseQuickAdd(text, "Auto", TODAY, 600);
@@ -32,14 +31,6 @@ describe("Quick Add", () => {
   it.each(["Revise lectures 3-4 tomorrow", "Check FD rates at 7.25%"])("is a task: %s", (text) => expect(run(text).kind).toBe("task"));
   it("keeps the hours of a working day", () =>
     expect(run("Work 9-5 tomorrow")).toMatchObject({ kind: "event", time: "09:00", durationMin: 480 }));
-});
-describe("an event longer than an hour", () => {
-  it("keeps its end in the title", () => {
-    expect(withEnd("Work", "09:00", 480)).toBe("Work (until 17:00)");
-    expect(withEnd("Work", "22:00", 480)).toBe("Work (until 06:00)");
-    expect(withEnd("Lunch", "13:00", 60)).toBe("Lunch");
-    expect(withEnd("Lunch")).toBe("Lunch");
-  });
 });
 
 it("two devices taking XP back never go below level 1", () => {

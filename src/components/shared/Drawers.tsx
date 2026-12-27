@@ -210,7 +210,7 @@ export const CARD = "dl-card flex h-full min-w-0 flex-col p-5 sm:p-6";
 /* ===========================
    DRAWER SHELL
    =========================== */
-function DrawerShell({
+export function DrawerShell({
   open,
   label,
   width,
@@ -238,7 +238,8 @@ function DrawerShell({
   useEffect(() => {
     if (!open) return;
     const opener = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus({ preventScroll: true });
+    // The form's first field, or else the panel itself
+    (panelRef.current?.querySelector<HTMLElement>("[data-autofocus]") ?? panelRef.current)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       // A dialog opened over the drawer has the keyboard to itself
       const modal = (e.target as Element | null)?.closest?.("[aria-modal=true]");

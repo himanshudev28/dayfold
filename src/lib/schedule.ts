@@ -57,16 +57,13 @@ export function coveredMinutes(blocks: ScheduleBlock[], from: number, to: number
   return covered;
 }
 
-/** "Work (until 17:00)", for an event that is not the usual hour long. */
-export function withEnd(title: string, time?: string, minutes?: number): string {
-  if (!time || !minutes || minutes === 60) return title;
-  const [h, m] = time.split(":").map(Number);
-  return `${title} (until ${formatClock((h * 60 + m + minutes) % 1440)})`;
-}
+/** How long an event is on its day: an hour, unless it has a length of its own. */
+export const eventMinutes = (e: Pick<CalendarEvent, "durationMin">, startMin: number) =>
+  Math.min(e.durationMin || 60, 24 * 60 - startMin);
 
 /**
  * Today's timed calendar events in the shape of blocks, so that they count as
- * part of the day. They carry no length: each is an hour, as in the Calendar.
+ * part of the day.
  */
 export function todaysEvents(events: CalendarEvent[], todayKey: string): ScheduleBlock[] {
   return events.flatMap((e) => {
@@ -77,7 +74,7 @@ export function todaysEvents(events: CalendarEvent[], todayKey: string): Schedul
       id: e.id,
       title: e.title,
       startMin,
-      durationMin: Math.min(60, 24 * 60 - startMin),
+      durationMin: eventMinutes(e, startMin),
       subtitle: "Calendar",
       tone: e.tone,
       category: e.category,

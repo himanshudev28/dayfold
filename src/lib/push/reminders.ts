@@ -140,9 +140,9 @@ export function planReminders(
       }
       for (const p of state.birthdays) {
         if (addDays(today, p.daysLeft) !== due) continue;
-        const gifts = p.gifts.length ? ` · ${p.gifts.filter((g) => g.done).length} of ${p.gifts.length} gift ideas done` : "";
+        const gifts = p.gifts.length ? `${p.gifts.filter((g) => g.done).length} of ${p.gifts.length} gift ideas done` : "";
         add("birthday", day, MORNING, `birthday:${p.id}:${day}`, `${name(p.name)}'s birthday is ${when}`,
-          `Turns ${p.turns}${gifts}`);
+          [!p.ageUnknown && `Turns ${p.turns}`, gifts].filter(Boolean).join(" · "));
       }
     }
 

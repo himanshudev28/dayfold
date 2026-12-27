@@ -107,7 +107,7 @@ vi.mock("@/components/shell/DayNotesSidebar", () => ({ DayNotesSidebar: () => nu
 vi.mock("@/components/shell/Pwa", () => ({ PwaLayer: () => null }));
 vi.mock("@/lib/push/client", () => ({ PushSync: () => null }));
 vi.mock("@/components/shared/ConfettiBurst", () => ({ ConfettiLayer: () => null }));
-vi.mock("@/components/shared/Drawers", () => ({ BlockDetailDrawer: () => null }));
+vi.mock("@/components/shared/Drawers", () => ({ DrawerShell: () => null, BlockDetailDrawer: () => null }));
 vi.mock("@/components/shared/ScrollReveal", () => ({ ScrollRevealObserver: () => null }));
 vi.mock("@/components/views/TodayView", () => ({ TodayView: () => null }));
 

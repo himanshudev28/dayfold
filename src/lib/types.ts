@@ -133,6 +133,8 @@ export interface CalendarEvent {
   kind: "event" | "bill" | "task" | "birthday" | "trip";
   done?: boolean;
   weekly?: boolean;
+  /** Length of an event with a time; an hour when absent. */
+  durationMin?: number;
   billId?: string; // when set, "done" mirrors that bill's paid state
 }
 
@@ -163,6 +165,8 @@ export interface BillItem {
   paid: boolean;
   tone: ToneKey;
   isSub?: boolean;
+  /** Changed by the user: a demo bill is then drawn as it is stored. */
+  edited?: boolean;
   /** "YYYY-MM" of the last month it was paid for. */
   paidMonth?: string;
   /** Due dates before this day are not counted as overdue. */
@@ -202,6 +206,10 @@ export interface BirthdayItem {
   name: string;
   dateLabel: string;
   turns: number;
+  /** The year is not known, so `turns` is not shown. */
+  ageUnknown?: boolean;
+  /** Born on 29 Feb, which is 1 Mar in a common year. */
+  leapDay?: boolean;
   daysLeft: number;
   tone: ToneKey;
   /** `doneFor` is the year of the birthday a ticked gift was for. */
