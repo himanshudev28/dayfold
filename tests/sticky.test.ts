@@ -394,6 +394,16 @@ describe("two devices", () => {
   const advance = () => vi.advanceTimersByTimeAsync(PUSH_DELAY + 10);
   async function two(...sticky: StickyItem[]) {
     const cloud = createCloud({ sticky }, DAY);
+    const { server } = cloud;
+    // As firestore.rules has it: what leaves the list is remembered
+    const { apply } = server;
+    const on = (field: string) => Object.keys((server.docs["data/sticky"]?.[field] as { items: object } | undefined)?.items ?? {});
+    server.apply = (...write) => {
+      const was = on("sticky");
+      apply(...write);
+      expect([...on("sticky"), ...on("removed")]).toEqual(expect.arrayContaining(was));
+      expect(on("removed").length).toBeLessThanOrEqual(400);
+    };
     const a = cloud.device(advance);
     const b = cloud.device(advance);
     await a.pull();

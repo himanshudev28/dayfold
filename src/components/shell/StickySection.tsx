@@ -58,6 +58,17 @@ function StickyEdit({
     onClose(save ? editedSticky(opened, { text, kind }) : null, byKey);
   };
 
+  // Closing the drawer takes the field away, on some phones without it losing the focus first
+  const latest = useRef({ text, kind, onClose });
+  latest.current = { text, kind, onClose };
+  useEffect(
+    () => () => {
+      const left = closed.current ? null : editedSticky(opened, latest.current);
+      if (left) latest.current.onClose(left, false);
+    },
+    [opened],
+  );
+
   useEffect(() => {
     const el = field.current;
     el?.focus();
@@ -118,6 +129,7 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
   const input = useRef<HTMLInputElement>(null);
   /** The item whose text gets the focus back once its edit has closed. */
   const returnTo = useRef<string | null>(null);
+  const removedAt = useRef(-Infinity);
 
   const items = state.sticky ?? [];
   const full = stickyFull(state);
@@ -143,6 +155,9 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
   };
 
   const remove = (e: React.MouseEvent<HTMLElement>, item: StickyItem) => {
+    // The second click of a double click lands on the row that has just moved up
+    if (e.detail > 0 && e.timeStamp - removedAt.current < 300) return;
+    removedAt.current = e.timeStamp;
     // The button goes with its row, so the focus moves to a neighbour first
     const row = e.currentTarget.closest("li");
     const near = [row?.nextElementSibling, row?.previousElementSibling]
