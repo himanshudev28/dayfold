@@ -9,6 +9,7 @@ import {
   Check,
   Droplets,
   Phone,
+  Pencil,
   Plus,
   RefreshCw,
   ShoppingBasket,
@@ -17,7 +18,8 @@ import {
   Users,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
-import { addDays, formatDayMonth } from "@/lib/dates";
+import { addDays } from "@/lib/dates";
+import { birthdayLabel } from "@/lib/day";
 import type { FamilyMember, PlantItem, ToneKey, TurnChore } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, toneGradient, ViewRoot } from "@/components/shared/Drawers";
@@ -82,6 +84,7 @@ export function FamilyView() {
     advancePlantsDays,
     advanceContactsDays,
     callContact,
+    setEditing,
     todayKey,
   } = usePlanner();
   const { family } = state;
@@ -215,17 +218,23 @@ export function FamilyView() {
             tone="pink"
             title="Birthdays"
             sub={nextBirthday && "Hover a cake to light it. Tap to count the sleeps."}
+            right={
+              <button type="button" onClick={() => setEditing({ kind: "birthday" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            }
           />
           <div className="divide-y divide-[var(--dl-line)]">
             {state.birthdays.map((b) => (
+              <div key={b.id} className="flex items-center gap-1">
               <motion.button
-                key={b.id}
                 type="button"
                 whileHover={{ y: -3 }}
                 whileTap={{ scale: 0.98 }}
                 transition={{ type: "spring", stiffness: 380, damping: 22 }}
                 aria-label={`${b.name}'s birthday in ${plural(b.daysLeft, "day")}. Light the candles`}
-                className="flex w-full cursor-pointer items-center gap-3 py-2.5 text-left"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5 text-left"
                 onMouseEnter={() => setLitCake(b.id)}
                 onMouseLeave={() => setLitCake(null)}
                 onFocus={() => setLitCake(b.id)}
@@ -234,8 +243,8 @@ export function FamilyView() {
               >
                 <CakeArt tone={cakeTone(b)} lit={litCake === b.id} />
                 <div className="min-w-0 flex-1">
-                  <p className="dl-display text-[21px] leading-none">{b.name}</p>
-                  <p className="mt-1 text-[12.5px] text-[var(--dl-ink-2)]">{formatDayMonth(addDays(todayKey, b.daysLeft))} · turns {b.turns}
+                  <p className="dl-display truncate text-[21px] leading-[1.15]">{b.name}</p>
+                  <p className="mt-1 text-[12.5px] text-[var(--dl-ink-2)]">{birthdayLabel(addDays(todayKey, b.daysLeft), b)}
                   </p>
                 </div>
                 <div className="text-right">
@@ -245,10 +254,20 @@ export function FamilyView() {
                   <p className="text-[11px] font-semibold text-[var(--dl-ink-3)]">{b.daysLeft === 1 ? "day" : "days"}</p>
                 </div>
               </motion.button>
+              <button
+                type="button"
+                aria-label={`Edit: ${b.name}'s birthday`}
+                title="Edit"
+                onClick={() => setEditing({ kind: "birthday", id: b.id })}
+                className="shrink-0 cursor-pointer rounded-md p-1.5 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+              </div>
             ))}
           </div>
           <div className="mt-auto pt-5">
-            {nextBirthday ? (
+            {nextBirthday ? nextBirthday.gifts.length > 0 && (
               <div className="rounded-2xl p-4" style={{ background: "var(--dl-soft-pink)" }}>
                 <p
                   className="flex items-center justify-between text-[12px] font-semibold"

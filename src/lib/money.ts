@@ -15,3 +15,11 @@ export function formatMoney(amount: number, opts: { fixed?: boolean; round?: boo
   const text = opts.fixed || cents % 100 !== 0 ? paise.format(cents / 100) : whole.format(cents / 100);
   return `${safe < 0 && cents > 0 ? "-" : ""}${CURRENCY}${text}`;
 }
+
+/** Reads "4.5", "₹1,20,000", "Rs. 250", "250 rupees" or "1,50" (decimal comma). A typed $ still counts. Anything else is 0. */
+export function parseAmount(text: string) {
+  let t = text.trim().replace(/^(₹|rs\.?|inr|\$)\s*/i, "").replace(/\s*rupees?$/i, "");
+  if (/^(\d{1,3}(,\d{3})+|\d{1,2}(,\d{2})*,\d{3})(\.\d*)?$/.test(t)) t = t.replace(/,/g, "");
+  else if (/^\d*,\d{1,2}$/.test(t)) t = t.replace(",", ".");
+  return /^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t) ? parseFloat(t) : 0;
+}

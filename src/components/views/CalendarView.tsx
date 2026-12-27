@@ -14,7 +14,7 @@ import {
   Plus,
   Sparkles,
 } from "lucide-react";
-import { formatClock } from "@/lib/schedule";
+import { eventMinutes, formatClock } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { dueIn, paidUpTo, tapMonth } from "@/lib/bills";
@@ -52,7 +52,6 @@ const CATEGORIES: { key: Category; tone: ToneKey }[] = [
 
 const MAX_PILLS = 3;
 // Calendar events carry a start time but no length, so count each timed one as an hour
-const DEFAULT_EVENT_MIN = 60;
 
 // Week view hour grid, which grows for a week with something earlier or later
 const WEEK_FIRST_HOUR = 6;
@@ -101,13 +100,16 @@ const TASK_TONE: Record<string, ToneKey> = {
 const taskCategory = (c: string): Category =>
   CATEGORIES.some((x) => x.key === c) ? (c as Category) : "Me";
 
+const clockMin = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+
 function eventMeta(ev: CalendarEvent) {
   const when = ev.time ?? "All day";
   if (ev.kind === "bill") return `${when} · Bill · Money`;
   if (ev.kind === "birthday") return `${when} · Birthday · Family`;
   if (ev.kind === "trip") return `${when} · Trip`;
   if (ev.kind === "task") return `${when} · Task`;
-  return `${when} · ${ev.weekly ? "Every week" : "Your event"}`;
+  const until = ev.time && ev.durationMin ? ` · until ${formatClock(clockMin(ev.time) + ev.durationMin)}` : "";
+  return `${when} · ${ev.weekly ? "Every week" : "Your event"}${until}`;
 }
 
 export function buildItems(
@@ -152,7 +154,7 @@ export function buildItems(
       category: ev.category,
       tone: ev.tone,
       startMin: ev.time ? h * 60 + m : undefined,
-      durationMin: ev.time ? DEFAULT_EVENT_MIN : 0,
+      durationMin: ev.time ? eventMinutes(ev, h * 60 + m) : 0,
       // Only where a tick is for this entry's own month
       tickable: ev.billId
         ? bill !== undefined && tapMonth(bill, todayKey) === month
@@ -251,7 +253,7 @@ export function buildItems(
         key: `birthday-${person.id}-${month}`,
         id: person.id,
         source: "marker",
-        title: `${person.name}'s birthday · ${turns}`,
+        title: person.ageUnknown ? `${person.name}'s birthday` : `${person.name}'s birthday · ${turns}`,
         category: "Family",
         tone: "pink",
         durationMin: 0,
@@ -433,6 +435,7 @@ export function CalendarView() {
     payBill,
     setActiveView,
     showToast,
+    setEditing,
     todayKey,
   } = usePlanner();
   const now = useNow(60 * 1000);
@@ -503,6 +506,21 @@ export function CalendarView() {
     item.source === "task" ||
     (item.source === "event" && state.calendarEvents.some((e) => e.id === item.id && canDeleteEvent(e)));
   const deleteItem = (item: CalItem) => (item.source === "task" ? deleteTask(item.id) : deleteCalendarEvent(item.id));
+  /** The title opens the form for the things that can be deleted here, which are the user's own. */
+  const titleOf = (item: CalItem) =>
+    deletable(item) ? (
+      <button
+        type="button"
+        aria-label={`Edit: ${item.title}`}
+        title="Edit"
+        onClick={() => setEditing({ kind: item.source === "task" ? "task" : "event", id: item.id })}
+        className="cursor-pointer text-left hover:text-[var(--dl-primary)] hover:underline"
+      >
+        {item.title}
+      </button>
+    ) : (
+      item.title
+    );
   const bookedHours = selectedItems.reduce((sum, i) => sum + i.durationMin, 0) / 60;
   const bookedLabel = `${bookedHours.toFixed(1).replace(/\.0$/, "")}h booked`;
 
@@ -1043,7 +1061,7 @@ export function CalendarView() {
                       style={{ background: `var(--dl-tone-${item.tone})` }}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-semibold text-[var(--dl-ink)]">{item.title}</div>
+                      <div className="text-[13px] font-semibold text-[var(--dl-ink)]">{titleOf(item)}</div>
                       <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--dl-ink-3)]">
                         {item.location && (
                           <span className="inline-flex items-center gap-1">
@@ -1105,7 +1123,7 @@ export function CalendarView() {
                             : "text-[var(--dl-ink)] font-medium"
                         }`}
                       >
-                        {item.title}
+                        {titleOf(item)}
                       </div>
                       {item.link ? (
                         <button

@@ -131,10 +131,21 @@ const inYear = (year: number, date: string) => {
   return addDays(`${year}-${String(m).padStart(2, "0")}-01`, d - 1);
 };
 
-export const birthdayLabel = (date: string, turns: number) => `${formatDayMonth(date)} · turns ${turns}`;
+/** The next `monthDay` ("MM-DD") from `today` on. */
+export function nextBirthday(monthDay: string, today: string) {
+  const year = Number(today.slice(0, 4));
+  const date = inYear(year, `${year}-${monthDay}`);
+  return date < today ? inYear(year + 1, `${year}-${monthDay}`) : date;
+}
+
+/** " · turns 34", or nothing when the year is not known. */
+export const turnsLabel = ({ turns, ageUnknown }: Pick<BirthdayItem, "turns" | "ageUnknown">) =>
+  ageUnknown ? "" : ` · turns ${turns}`;
+export const birthdayLabel = (date: string, b: Pick<BirthdayItem, "turns" | "ageUnknown">) =>
+  formatDayMonth(date) + turnsLabel(b);
 
 /** Works in both directions: a clock that is put back undoes the year it added. */
-function rollBirthday(b: BirthdayItem, from: string, to: string): BirthdayItem {
+export function rollBirthday(b: BirthdayItem, from: string, to: string): BirthdayItem {
   const old = addDays(from, b.daysLeft);
   let date = old;
   let turns = b.turns;
@@ -154,7 +165,7 @@ function rollBirthday(b: BirthdayItem, from: string, to: string): BirthdayItem {
     ...b,
     turns,
     daysLeft: diffDays(to, date),
-    dateLabel: birthdayLabel(date, turns),
+    dateLabel: birthdayLabel(date, { ...b, turns }),
     gifts: b.gifts.map((g) => {
       const doneFor = g.done ? Number(old.slice(0, 4)) : g.doneFor;
       return { ...g, done: doneFor === year, ...(doneFor ? { doneFor } : {}) };

@@ -1,0 +1,189 @@
+/* Adding and changing one's own bills, jars, birthdays and blocks, and changing tasks and events. */
+import { describe, expect, it } from "vitest";
+import { buildItems } from "../src/components/views/CalendarView";
+import { billDue, paidUpTo, togglePaid } from "../src/lib/bills";
+import { fromDocs, toDocs } from "../src/lib/cloud/shape";
+import { rollTo } from "../src/lib/day";
+import { eventLength, freeStart, saveItem, type ItemEdit, type ItemValues } from "../src/lib/items";
+import { parseAmount } from "../src/lib/money";
+import { nudgeCandidates } from "../src/lib/nudges";
+import { removeOwn, restoreItem } from "../src/lib/remove";
+import { eventMinutes, todaysEvents } from "../src/lib/schedule";
+import { createEmptyState, createInitialState } from "../src/lib/seed";
+import type { CalendarEvent, PlannerState, TaskItem } from "../src/lib/types";
+
+const DAY = "2027-03-10";
+let n = 0;
+const newId = () => `new${++n}`;
+const save = (s: PlannerState, edit: ItemEdit) => saveItem(s, edit, newId)!;
+const empty = () => createEmptyState(DAY);
+const bill = (over: Partial<ItemValues["bill"]> = {}) => ({ name: "Rent", amount: 12000, dueDay: 28, sub: false, ...over });
+
+describe("bills", () => {
+  it("a new one whose day has passed is due next month, not overdue", () => {
+    const [b] = save(empty(), { kind: "bill", values: bill({ dueDay: 5 }) }).bills;
+    expect(billDue(b, DAY)).toMatchObject({ date: "2027-04-05", days: 26 });
+    expect(b.initial).toBe("R");
+  });
+  it("one due on the 31st falls on the last day of a short month", () => {
+    const [b] = save(createEmptyState("2027-02-10"), { kind: "bill", values: bill({ dueDay: 31 }) }).bills;
+    expect(billDue(b, "2027-02-10").date).toBe("2027-02-28");
+  });
+
+  const start = () => save(empty(), { kind: "bill", values: bill() });
+  const edit = (s: PlannerState, dueDay: number) => save(s, { kind: "bill", id: s.bills[0].id, values: bill({ dueDay }) });
+
+  it("another due day does not make it overdue, and does not skip a month", () => {
+    const b = edit(start(), 5).bills[0];
+    expect(billDue(b, DAY).date).toBe("2027-04-05");
+  });
+  it("a paid bill stays paid for the same month, whatever its new day", () => {
+    let s = start();
+    s = { ...s, bills: [togglePaid(s.bills[0], DAY)] };
+    expect(paidUpTo(s.bills[0], DAY)).toBe("2027-03");
+    for (let day = 1; day <= 31; day++) {
+      const b = edit(s, day).bills[0];
+      expect([day, b.paid, paidUpTo(b, DAY), billDue(b, DAY).date.slice(0, 7)]).toEqual([day, true, "2027-03", "2027-04"]);
+    }
+  });
+  it("an overdue bill stays owed when its day is corrected", () => {
+    const s = rollTo(start(), "2027-04-02"); // March was never paid
+    expect(billDue(s.bills[0], s.currentDate).days).toBe(-5);
+    expect(billDue(edit(s, 25).bills[0], s.currentDate).date).toBe("2027-03-25");
+  });
+  it("changing a demo bill changes its calendar entries, and keeps its colour", () => {
+    const s = createInitialState("2026-12-26");
+    const next = save(s, { kind: "bill", id: "bl2", values: bill({ name: "Flat rent", dueDay: 1, sub: false }) });
+    expect(next.calendarEvents.some((e) => e.billId === "bl2")).toBe(false);
+    const items = buildItems(next, "2026-12-26", ["2026-12", "2027-01"]);
+    for (const date of ["2026-12-01", "2027-01-01"]) {
+      const rent = items.get(date)!.filter((i) => /rent/i.test(i.title)).map((i) => i.title);
+      expect(rent).toEqual(["Flat rent · ₹12,000"]); // once, with its new name
+    }
+    expect(next.bills.find((b) => b.id === "bl2")).toMatchObject({ name: "Flat rent", tone: "ink", edited: true });
+  });
+});
+
+describe("jars", () => {
+  it("is never fuller than its goal, and keeps its place when changed", () => {
+    let s = save(empty(), { kind: "jar", values: { name: "Bike", target: 5000, saved: 1000, monthly: 0 } });
+    s = save(s, { kind: "jar", values: { name: "Trip", target: 900, saved: 0, monthly: 100 } });
+    s = save(s, { kind: "jar", id: s.savingsJars[0].id, values: { name: "Cycle", target: 800, saved: 1000, monthly: 0 } });
+    expect(s.savingsJars.map((j) => [j.name, j.saved, j.target])).toEqual([["Cycle", 800, 800], ["Trip", 0, 900]]);
+  });
+});
+
+describe("birthdays", () => {
+  const person = (over: Partial<ItemValues["birthday"]> = {}) => ({ name: "Asha", month: 3, day: 12, born: 1990, gifts: ["Book"], ...over });
+  it("counts to the next one, today included", () => {
+    const at = (month: number, day: number) => save(empty(), { kind: "birthday", values: person({ month, day }) }).birthdays[0];
+    expect(at(3, 12)).toMatchObject({ daysLeft: 2, turns: 37, dateLabel: "12 Mar · turns 37" });
+    expect(at(3, 10)).toMatchObject({ daysLeft: 0, turns: 37 });
+    expect(at(3, 9)).toMatchObject({ daysLeft: 365, turns: 38 });
+  });
+  it("without a year no age is shown anywhere, also a year later and after a sync", () => {
+    const s = save(empty(), { kind: "birthday", values: person({ born: null, gifts: [] }) });
+    for (const x of [s, rollTo(s, "2028-03-11"), fromDocs(toDocs(s), s)]) {
+      expect(x.birthdays[0].ageUnknown).toBe(true);
+      expect(x.birthdays[0].dateLabel).toBe("12 Mar");
+      expect(JSON.stringify(nudgeCandidates(x, x.currentDate, 720))).not.toMatch(/turns/i);
+    }
+    const known = save(s, { kind: "birthday", id: s.birthdays[0].id, values: person() });
+    expect(known.birthdays[0]).toMatchObject({ turns: 37, dateLabel: "12 Mar · turns 37" });
+    expect("ageUnknown" in known.birthdays[0]).toBe(false);
+  });
+  it("gift ideas that stay keep their tick", () => {
+    let s = save(empty(), { kind: "birthday", values: person({ gifts: ["Book", "Cake"] }) });
+    s = { ...s, birthdays: s.birthdays.map((b) => ({ ...b, gifts: b.gifts.map((g) => ({ ...g, done: g.text === "Cake" })) })) };
+    s = save(s, { kind: "birthday", id: s.birthdays[0].id, values: person({ gifts: ["Cake", "Card"] }) });
+    expect(s.birthdays[0].gifts.map((g) => [g.text, g.done])).toEqual([["Cake", true], ["Card", false]]);
+  });
+});
+
+describe("blocks", () => {
+  const block = { title: "Gym", startMin: 22 * 60, durationMin: 180, place: "", category: "Health" as const };
+  it("ends with the day", () => {
+    expect(save(empty(), { kind: "block", values: block }).blocks[0]).toMatchObject({ durationMin: 120, tone: "green" });
+  });
+  it("starts in the first free hour", () => {
+    const plan = save(empty(), { kind: "block", values: { ...block, startMin: 600, durationMin: 60 } }).blocks;
+    expect(freeStart(plan, 0)).toBe(360);
+    expect(freeStart(plan, 9 * 60 + 40)).toBe(660);
+    expect(freeStart(plan, 23 * 60)).toBe(21 * 60);
+  });
+});
+
+describe("tasks", () => {
+  const task = (id: string, over: Partial<TaskItem> = {}): TaskItem => ({ id, title: id, category: "Work", duration: "15m", done: false, starred: true, ...over });
+  const values = (over: Partial<ItemValues["task"]> = {}) => ({ title: "New name", category: "Home", duration: "1h", date: DAY, note: "", ...over });
+  const s = { ...empty(), tasks: [task("a", { note: "old", subtasks: [{ id: "x", text: "x", done: true }] }), task("late", { date: "2027-03-01" }), task("done", { done: true })], laterTasks: [task("z", { date: "2027-03-20" })] };
+
+  it("changes in place and keeps the rest", () => {
+    const next = save(s, { kind: "task", id: "a", values: values() });
+    expect(next.tasks.map((t) => t.id)).toEqual(["a", "late", "done"]);
+    expect(next.tasks[0]).toEqual({ id: "a", title: "New name", category: "Home", duration: "1h", done: false, starred: true, subtasks: [{ id: "x", text: "x", done: true }] });
+    expect(save(s, { kind: "task", id: "late", values: values() }).tasks[1].date).toBe("2027-03-01");
+  });
+  it("moves between today and a later day, once in all", () => {
+    const later = save(s, { kind: "task", id: "a", values: values({ date: "2027-03-15" }) });
+    expect([later.tasks.map((t) => t.id), later.laterTasks.map((t) => t.id)]).toEqual([["late", "done"], ["a", "z"]]);
+    const back = save(later, { kind: "task", id: "z", values: values() });
+    expect([back.tasks.map((t) => t.id), back.laterTasks.map((t) => t.id)]).toEqual([["late", "done", "z"], ["a"]]);
+  });
+  it("a finished one stays today", () => {
+    expect(save(s, { kind: "task", id: "done", values: values({ date: "2027-03-15" }) }).tasks).toHaveLength(3);
+  });
+});
+
+describe("events", () => {
+  const event = (over: Partial<CalendarEvent>): CalendarEvent => ({ id: "e", date: DAY, title: "Work", category: "Work", tone: "blue", kind: "event", ...over });
+  it("an end that was kept in the title becomes its length", () => {
+    expect(eventLength(event({ title: "Work (until 17:00)", time: "09:00" }))).toEqual({ title: "Work", durationMin: 480 });
+    expect(eventLength(event({ title: "Night (until 06:00)", time: "22:00" }))).toEqual({ title: "Night", durationMin: 480 });
+    expect(eventLength(event({ title: "Shop (until 17:00)" }))).toEqual({ title: "Shop (until 17:00)", durationMin: 60 });
+  });
+  it("counts for its real length, up to midnight", () => {
+    const long = event({ time: "22:00", durationMin: 480 });
+    expect(todaysEvents([long], DAY)[0].durationMin).toBe(120);
+    expect(eventMinutes({}, 600)).toBe(60);
+  });
+  it("without a time it has no length", () => {
+    const s = { ...empty(), calendarEvents: [event({ time: "09:00", durationMin: 90, weekly: true })] };
+    const next = save(s, { kind: "event", id: "e", values: { title: "Off", date: "2027-04-01", time: "", durationMin: 90, category: "Me" } });
+    expect(next.calendarEvents).toEqual([{ id: "e", date: "2027-04-01", title: "Off", category: "Me", tone: "violet", kind: "event", weekly: true }]);
+  });
+});
+
+describe("delete, Undo and other devices", () => {
+  it("a bill, a jar and a birthday come back as they were, with their calendar entries", () => {
+    const s = createInitialState("2026-12-26");
+    for (const [kind, id] of [["bill", "bl1"], ["bill", "bl2"], ["jar", "j2"], ["birthday", "bd1"]] as const) {
+      const gone = removeOwn(s, kind, id)!;
+      expect(JSON.stringify([gone.state.bills, gone.state.savingsJars, gone.state.birthdays])).not.toContain(`"${id}"`);
+      expect(gone.state.calendarEvents.some((e) => e.billId === id)).toBe(false);
+      const back = restoreItem(gone.state, gone.removed);
+      const sorted = (x: PlannerState) => ({ ...x, calendarEvents: [...x.calendarEvents].sort((a, b) => a.id.localeCompare(b.id)) });
+      expect(sorted(back)).toEqual(sorted(s));
+    }
+  });
+  it("saving a form for something deleted meanwhile changes nothing", () => {
+    expect(saveItem(empty(), { kind: "bill", id: "gone", values: bill() }, newId)).toBeNull();
+  });
+  it("everything new survives being saved online and read back", () => {
+    let s = save(empty(), { kind: "bill", values: bill({ sub: true }) });
+    s = save(s, { kind: "jar", values: { name: "Bike", target: 5000, saved: 10, monthly: 0 } });
+    s = save(s, { kind: "birthday", values: { name: "Asha", month: 2, day: 28, born: 1990, gifts: ["Book"] } });
+    s = save(s, { kind: "block", values: { title: "Gym", startMin: 600, durationMin: 45, place: "Club", category: "Health" } });
+    s = { ...s, calendarEvents: [{ id: "e", date: DAY, title: "Work", category: "Work", tone: "blue", kind: "event", time: "09:00", durationMin: 480 }] };
+    const back = fromDocs(toDocs(s), empty());
+    expect(back.savingsJars).toEqual(s.savingsJars);
+    expect(back.birthdays).toEqual(s.birthdays);
+    expect(back.blocks).toEqual(s.blocks);
+    expect(back.calendarEvents).toEqual(s.calendarEvents);
+    expect(back.bills[0]).toMatchObject({ name: "Rent", isSub: true, dueDay: 28, paid: false });
+  });
+});
+
+it("amounts are read the way people here write them", () => {
+  expect(["499", "₹1,20,000", "Rs. 250", "4.5", "abc", "-5"].map(parseAmount)).toEqual([499, 120000, 250, 4.5, 0, 0]);
+});
