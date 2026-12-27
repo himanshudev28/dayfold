@@ -121,8 +121,11 @@ export function pagesRead(read: number, from: number, to: number) {
   return to === from + 1 && from <= Math.max(1, read) ? Math.max(read, to) : read;
 }
 
-/** The page to open at: where this device stopped, unless more has been read elsewhere since. */
-export function resumeAt(pages: number, read: number, at?: number, readThen?: number) {
-  const page = at === undefined || read > (readThen ?? 0) && read > at ? read : at;
+/**
+ * The page to open at: where this device stopped, unless more has been read
+ * elsewhere since, or the book was put back to an earlier page to read again.
+ */
+export function resumeAt(pages: number, read: number, at?: number, readThen = 0) {
+  const page = at === undefined || read < readThen || (read > readThen && read > at) ? read : at;
   return Math.max(1, Math.min(pages, page || 1));
 }

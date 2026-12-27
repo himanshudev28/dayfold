@@ -166,3 +166,19 @@ describe("the Journal of a planner that started empty", async () => {
     expect(page).not.toMatch(/>0<\/span> days logged/);
   });
 });
+
+describe("a finished PDF read again", async () => {
+  const { resumeAt } = await import("../src/lib/books/model");
+
+  it("opens at the start, or where the shelf says it was put back to", () => {
+    expect(resumeAt(300, 0, 300, 300)).toBe(1);
+    expect(resumeAt(300, 120, 300, 300)).toBe(120);
+  });
+  it("still opens where this device stopped when nothing was put back", () => {
+    expect(resumeAt(300, 300, 300, 300)).toBe(300);
+    expect(resumeAt(300, 40, 5, 40)).toBe(5);
+    expect(resumeAt(300, 40, 90, 40)).toBe(90);
+    expect(resumeAt(300, 0, 7, 0)).toBe(7);
+    expect(resumeAt(300, 0, 7)).toBe(7);
+  });
+});
