@@ -1,7 +1,7 @@
 import { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { rollTo } from "../src/lib/day";
+import { rollTo, tickBill } from "../src/lib/day";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { BillItem, CalendarEvent, GoalItem, PlannerState, ScheduleBlock } from "../src/lib/types";
 import { GoalDetailDrawer } from "../src/components/shared/Drawers";
@@ -156,10 +156,17 @@ describe("Bills in the Calendar", () => {
     expect(onDec28(bothPaid).done).toBe(true);
   });
 
-  it("cannot be ticked for a month that is over, as that would pay this month's", () => {
+  it("can be ticked only where the tick is for that month", () => {
     expect(onDec28(rollTo(paid, "2027-01-01"))).toMatchObject({ tickable: false, meta: "All day · Bill · Paid" });
-    const missed = onDec28(rollTo(planner({}), "2027-01-01"));
-    expect(missed).toMatchObject({ done: false, tickable: false, meta: "All day · Bill · Not paid" });
+    // A late payment is for the month that was missed, so that is where the tick is
+    const january = rollTo(planner({}), "2027-01-01");
+    const onJan28 = (s: PlannerState) =>
+      buildItems(s, s.currentDate, ["2026-12", "2027-01"]).get("2027-01-28")!.find((i) => i.billId === "el" || i.id === "el")!;
+    expect(onDec28(january)).toMatchObject({ done: false, tickable: true, meta: "All day · Bill · Not paid" });
+    expect(onJan28(january)).toMatchObject({ done: false, tickable: false });
+    const late = tickBill(january, "el");
+    expect(onDec28(late)).toMatchObject({ done: true, tickable: false });
+    expect(onJan28(late)).toMatchObject({ done: false, tickable: true });
   });
 });
 

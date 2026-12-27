@@ -1,6 +1,7 @@
 /** Pure day logic: no React, no storage. */
-import { addDays, daysInMonth, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
-import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
+import { billOn, togglePaid } from "./bills";
+import { addDays, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
+import type { TaskItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
 
 declare module "./types" {
   interface HabitItem {
@@ -194,18 +195,11 @@ export function tickTask(state: PlannerState, id: string): PlannerState {
   return { ...next, tasks: tasks.map((t) => (t === task ? { ...t, done: !t.done } : t)) };
 }
 
-/** The month of the payment a bill waits for: next month's when this month's day was before it was added. */
-export function billMonth({ dueDay, since = "" }: BillItem, today: string): string {
-  const first = `${monthKey(today)}-01`;
-  const due = addDays(first, Math.min(Math.max(dueDay, 1), daysInMonth(first)) - 1);
-  return monthKey(due >= today || due >= since ? due : addDays(first, daysInMonth(first)));
-}
-
-/** Marks a bill paid for the month it is due in, or takes that back. */
+/** Marks a bill paid for the month that is owed first, or takes that back. */
 export function tickBill(state: PlannerState, id: string): PlannerState {
   const bill = state.bills.find((b) => b.id === id);
   if (!bill) return state;
-  const ticked = { ...bill, paid: !bill.paid, paidMonth: bill.paid ? "" : billMonth(bill, state.currentDate) };
+  const ticked = togglePaid(bill, state.currentDate);
   return gainXp({ ...state, bills: state.bills.map((b) => (b === bill ? ticked : b)) }, bill.paid ? -10 : 10);
 }
 
@@ -314,10 +308,7 @@ export function rollTo(state: PlannerState, newKey: string): PlannerState {
   if (open.sleepBedMin !== null) next.sleepSetOn = newKey;
 
   if (monthKey(oldKey) !== monthKey(newKey)) {
-    next.bills = state.bills.map((b) => {
-      const paidMonth = b.paidMonth || (b.paid ? monthKey(oldKey) : "");
-      return { ...b, paidMonth, paid: paidMonth === billMonth(b, newKey) };
-    });
+    next.bills = state.bills.map((b) => billOn(b, oldKey, newKey));
   }
   return next;
 }
@@ -386,6 +377,12 @@ export function creditFocus(state: PlannerState, minutes: number): PlannerState 
   );
 }
 
+/** Works out anew which bills are paid: an older version may have saved the flag by another rule. */
+function checkBills(state: PlannerState): PlannerState {
+  const bills = state.bills.map((b) => billOn(b, state.currentDate));
+  return bills.some((b, i) => b.paid !== state.bills[i].paid) ? { ...state, bills } : state;
+}
+
 /**
  * Brings the state up to the moment `now`: a finished focus timer is credited
  * (once, to the day it ended on) and the day is rolled over.
@@ -399,5 +396,5 @@ export function settle(state: PlannerState, now: Date, toKeyOf: (d: Date) => str
     next = creditFocus(next, mode);
     next = { ...next, focusTimer: { ...next.focusTimer, endsAt: null, secondsLeft: mode * 60 } };
   }
-  return rollTo(next, toKeyOf(now));
+  return checkBills(rollTo(next, toKeyOf(now)));
 }

@@ -17,8 +17,9 @@ import {
 import { formatClock } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
+import { dueIn, paidUpTo, tapMonth } from "@/lib/bills";
 import { formatMoney } from "@/lib/money";
-import { BillItem, CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
+import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -107,16 +108,6 @@ function eventMeta(ev: CalendarEvent) {
   return `${when} · ${ev.weekly ? "Every week" : "Your event"}`;
 }
 
-/**
- * Whether a bill's entry on `date` is paid. The flag is about the current
- * month, so an entry from an earlier one goes by the last month that was paid.
- */
-function billPaidOn(bill: BillItem, date: string, todayKey: string) {
-  const thisMonth = monthKey(todayKey);
-  if (monthKey(date) >= thisMonth) return bill.paid;
-  return (bill.paid ? thisMonth : (bill.paidMonth ?? "")) >= monthKey(date);
-}
-
 export function buildItems(
   { calendarEvents, tasks, laterTasks, blocks, bills, birthdays, days }: PlannerState,
   todayKey: string,
@@ -148,9 +139,9 @@ export function buildItems(
   for (const ev of calendarEvents) {
     const [h, m] = ev.time ? ev.time.split(":").map(Number) : [];
     const bill = ev.billId ? bills.find((b) => b.id === ev.billId) : undefined;
-    const paid = bill !== undefined && billPaidOn(bill, ev.date, todayKey);
-    // A tick here would pay this month's bill, not the one from back then
-    const closed = Boolean(ev.billId) && monthKey(ev.date) < monthKey(todayKey);
+    const month = monthKey(ev.date);
+    const paid = bill !== undefined && month <= paidUpTo(bill, todayKey);
+    const past = Boolean(ev.billId) && month < monthKey(todayKey);
     push(ev.date, {
       key: `event-${ev.id}`,
       id: ev.id,
@@ -160,9 +151,12 @@ export function buildItems(
       tone: ev.tone,
       startMin: ev.time ? h * 60 + m : undefined,
       durationMin: ev.time ? DEFAULT_EVENT_MIN : 0,
-      tickable: !closed && (ev.kind === "bill" || ev.kind === "task"),
+      // Only where a tick is for this entry's own month
+      tickable: ev.billId
+        ? bill !== undefined && tapMonth(bill, todayKey) === month
+        : ev.kind === "bill" || ev.kind === "task",
       done: ev.billId ? paid : Boolean(ev.done),
-      meta: closed ? `All day · Bill · ${paid ? "Paid" : "Not paid"}` : eventMeta(ev),
+      meta: past ? `All day · Bill · ${paid ? "Paid" : "Not paid"}` : eventMeta(ev),
       billId: ev.billId,
     });
   }
@@ -220,7 +214,6 @@ export function buildItems(
   // Bills and birthdays repeat: mark the months that have no event of their own
   for (const month of months) {
     if (month < monthKey(todayKey)) continue;
-    const length = daysInMonth(`${month}-01`);
     for (const bill of bills) {
       const hasEvent = calendarEvents.some(
         (e) =>
@@ -228,9 +221,8 @@ export function buildItems(
           (e.billId === bill.id || (e.kind === "bill" && e.title.startsWith(bill.name)))
       );
       if (hasEvent) continue;
-      const date = `${month}-${String(Math.min(Math.max(bill.dueDay, 1), length)).padStart(2, "0")}`;
-      const current = month === monthKey(todayKey);
-      if (!current && date < todayKey) continue;
+      const date = dueIn(bill, month);
+      const tickable = tapMonth(bill, todayKey) === month;
       push(date, {
         key: `bill-${bill.id}-${month}`,
         id: bill.id,
@@ -239,10 +231,10 @@ export function buildItems(
         category: "Money",
         tone: "sun",
         durationMin: 0,
-        tickable: current,
-        done: current && bill.paid,
+        tickable,
+        done: month <= paidUpTo(bill, todayKey),
         meta: "All day · Bill · Money",
-        billId: current ? bill.id : undefined,
+        billId: tickable ? bill.id : undefined,
       });
     }
     for (const person of birthdays) {
