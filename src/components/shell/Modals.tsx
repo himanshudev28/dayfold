@@ -753,6 +753,8 @@ export function LiveToast() {
         body: toast.subtitle,
         tone: bgMap[toast.tone],
         Icon: ActionIcon,
+        // Answers what was just done, often in a window: above them all, under SaveNotice
+        layer: "z-[108]",
         onDismiss: dismissToast,
       }
     : nudge && !dialogOpen
@@ -761,15 +763,13 @@ export function LiveToast() {
         title: nudge.title,
         body: nudge.body,
         ...NUDGE_LOOK[nudge.kind],
+        layer: "z-30",
         onDismiss: () => setNudge(null),
       }
     : null;
 
   return (
-    <div
-      className="pointer-events-none fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] z-30 md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))]"
-      aria-live="polite"
-    >
+    <div aria-live="polite">
       <AnimatePresence mode="wait">
         {active && (
           <motion.div
@@ -779,7 +779,8 @@ export function LiveToast() {
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
             onClick={active.onDismiss}
-            className="pointer-events-auto flex w-[290px] cursor-pointer items-center gap-3 rounded-2xl bg-[var(--dl-surface)]/95 p-3 backdrop-blur-xl border border-[var(--dl-line)]/60"
+            // Placed here and not on the wrapper, so a leaving pop-up keeps its layer
+            className={`fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))] ${active.layer} flex w-[290px] cursor-pointer items-center gap-3 rounded-2xl bg-[var(--dl-surface)]/95 p-3 backdrop-blur-xl border border-[var(--dl-line)]/60`}
             style={{ boxShadow: "0 20px 50px -20px rgba(14,21,48,0.45)" }}
           >
             <span

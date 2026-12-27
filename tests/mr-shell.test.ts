@@ -83,10 +83,17 @@ vi.mock("@/lib/notify", async (original) => {
   const real = await original<typeof import("../src/lib/notify")>();
   return { ...real, useNotifyPrefs: () => real.DEFAULT_PREFS };
 });
+/** The PDFs that do not fit, and how often copying was tried. */
+const files = vi.hoisted(() => ({ failed: [] as string[], copies: 0 }));
+vi.mock("@/lib/books/db", () => ({
+  copyFiles: async () => (files.copies++, files.failed),
+  countFiles: async () => 0,
+}));
 
 import React from "react";
 import { WeeklyReviewModal } from "../src/components/shell/WeeklyReviewModal";
-import { CloseDayModal } from "../src/components/shell/Modals";
+import { FirstSignInDialog } from "../src/components/shell/Account";
+import { CloseDayModal, LiveToast } from "../src/components/shell/Modals";
 import { createInitialState } from "../src/lib/seed";
 
 /* ---------- the page ---------- */
@@ -231,6 +238,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 11, 26, 12));
   react.at.units.clear();
+  Object.assign(files, { failed: [], copies: 0 });
   boxes = new Map();
   page = newBox("body");
   onWindow = [];
@@ -352,5 +360,79 @@ describe("windows over the page", () => {
     const stops = Array.from({ length: 8 }, () => (press("Tab"), focused()));
     expect(stops.map((b) => b.tag)).toContain("textarea");
     expect(stops.every((b) => inside(dialog()).includes(b))).toBe(true);
+  });
+});
+
+describe("messages while a window is open", () => {
+  const toast = { id: "1", title: "Opened your saved planner", subtitle: "It stays on this device.", tone: "sky", icon: "check" };
+  const layer = (box: Box) => {
+    const z = (b: Box) => (b.props.className ?? "").match(/(?:^|\s)z-\[?(\d+)\]?/)?.[1];
+    for (let b: Box | null = box; b; b = b.parent) if ((b.props.className ?? "").includes("fixed") && z(b)) return Number(z(b));
+    return 0;
+  };
+  const popup = () => page.querySelectorAll('[aria-live="polite"]')[0].kids[0] as Box;
+
+  it("puts an answer to what you just did above every window", () => {
+    planner.now = { ...planner.now, toast, dismissToast: nothing };
+    show(LiveToast);
+    // Drawers are at 100, the PDF question over them at 105, the save warning at 110
+    expect(layer(popup())).toBeGreaterThan(105);
+    expect(layer(popup())).toBeLessThan(110);
+  });
+
+  it("leaves reminders under the windows", () => {
+    planner.now = { ...planner.now, toast: null };
+    show(LiveToast);
+    vi.advanceTimersByTime(22_000);
+    draw();
+    expect(text(popup())).not.toBe("");
+    expect(layer(popup())).toBe(30);
+  });
+});
+
+describe("the first sign-in question", () => {
+  const account = { uid: "alice", name: "Alice", email: "a@x", photo: null };
+  const ask = (choose: () => Promise<void>, books: { title: string; fileHash: string }[] = []) => {
+    planner.now = {
+      ...planner.now,
+      account,
+      firstSignIn: { hasGuestChanges: true },
+      chooseFirstSignIn: choose,
+      signOut: async () => ({ ok: true }),
+      state: { ...createInitialState(TODAY), books },
+    };
+    show(FirstSignInDialog);
+  };
+  const wait = async () => {
+    for (let i = 0; i < 10; i++) await vi.advanceTimersByTimeAsync(1);
+    draw();
+  };
+
+  for (const button of [/^Bring what/, /^Start fresh$/]) {
+    it(`says so inside the question when the account could not be reached: ${button}`, async () => {
+      ask(async () => {});
+      expect(page.querySelectorAll('[role="alert"]')).toHaveLength(0);
+      click(find("button", button));
+      await wait();
+      expect(text(find('[role="alert"]'))).toMatch(/could not/i);
+      expect(find("button", button).props.disabled).toBe(false);
+    });
+  }
+
+  it("tries to copy the PDFs again after signing out and in", async () => {
+    const choose = vi.fn(async () => {});
+    ask(choose, [{ title: "Atlas", fileHash: "h1" }]);
+    files.failed = ["h1"];
+    click(find("button", /^Bring/));
+    await wait();
+    expect(text(find('[role="alert"]'))).toContain("Atlas");
+    expect(choose).not.toHaveBeenCalled();
+    planner.now = { ...planner.now, account: null, firstSignIn: null };
+    draw();
+    ask(choose, [{ title: "Atlas", fileHash: "h1" }]);
+    expect(page.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    click(find("button", /^Bring what/));
+    await wait();
+    expect(files.copies).toBe(2);
   });
 });
