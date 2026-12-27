@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { addDays } from "@/lib/dates";
 import { rollTo } from "@/lib/day";
 import { nudgeCandidates } from "@/lib/nudges";
+import { removeThisDevice } from "@/lib/push/device";
 import { planReminders } from "@/lib/push/reminders";
 import { createEmptyState } from "@/lib/seed";
 import type { BillItem } from "@/lib/types";
@@ -47,5 +48,32 @@ describe("a bill due at the start of next month", () => {
     const now = new Date(2026, 11, 28, 7).getTime();
     const bodies = planReminders(planner("2026-12-28"), now, ["bill"]).map((r) => `${r.title}: ${r.body}`);
     expect(bodies).toEqual(["Rent is due tomorrow: ₹18,000 · 1 Jan", "Rent is due today: ₹18,000 · 1 Jan · mark it paid in Money"]);
+  });
+});
+
+describe("turning phone alerts off here", () => {
+  /** A guest's browser, so Firebase is never loaded. */
+  function browser(getNotifications: () => Promise<{ close: () => void }[]>, dropped = true) {
+    const pushManager = { getSubscription: async () => ({ unsubscribe: async () => dropped }) };
+    const registration = { pushManager, getNotifications };
+    vi.stubGlobal("navigator", { onLine: true, serviceWorker: { getRegistration: async () => registration } });
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Signing out goes on even when the address could not be dropped
+  it.each([true, false])("closes the alerts still on screen; address dropped: %s", async (dropped) => {
+    const titles = ["Rent is due tomorrow", "Ana's birthday is today"];
+    const closed: string[] = [];
+    browser(async () => titles.map((title) => ({ close: () => void closed.push(title) })), dropped);
+    expect(await removeThisDevice()).toBe(dropped);
+    await vi.waitFor(() => expect(closed).toEqual(titles));
+  });
+
+  it.each([
+    ["never answers", () => new Promise<never>(() => {})],
+    ["fails", () => Promise.reject(new Error("no list"))],
+  ])("neither waits nor fails when the list of those on screen %s", async (_, list) => {
+    browser(list);
+    expect(await removeThisDevice()).toBe(true);
   });
 });
