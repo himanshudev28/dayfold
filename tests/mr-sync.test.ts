@@ -7,7 +7,7 @@ import { createSync, firstPlanner, openAccount, PUSH_DELAY, saveUserCopy, type S
 import { createEmptyState } from "../src/lib/seed";
 import { createUsage, DAILY_LIMIT } from "../src/lib/cloud/usage";
 import type { PlannerState } from "../src/lib/types";
-import { addTask, createClient, createCloud, createServer, holding, memory, micro, task, tick } from "./helpers/cloud";
+import { addTask, createClient, createCloud, createServer, holding, memory, task, tick } from "./helpers/cloud";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
