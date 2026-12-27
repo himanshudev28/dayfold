@@ -2,6 +2,13 @@
 import { addDays, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
 import type { TaskItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
 
+declare module "./types" {
+  interface HabitItem {
+    /** The run before a gap, kept so that filling the gap joins the two again. */
+    oldRun?: Run;
+  }
+}
+
 export const EMPTY_GRATITUDE = ["", "", ""];
 const EMPTY_PLATE = { vegetables: 0, protein: 0, grains: 0, fruit: 0 };
 export const SPEND_CATEGORY_IDS: ExpenseItem["category"][] = [
@@ -49,6 +56,9 @@ export const runLength = (run: Run | undefined, today: string) =>
   run && run.on >= addDays(today, -1) ? run.n : 0;
 
 const hasText = (lines: string[]) => lines.some((g) => g.trim());
+
+const firstDay = (run: Run) => addDays(run.on, 1 - run.n);
+const covers = (run: Run, date: string) => date >= firstDay(run) && date <= run.on;
 
 export const habitRun = (h: HabitItem, today: string) => runOf(h.run, h.streak, h.doneToday, today);
 export const gratitudeRun = (s: PlannerState) =>
@@ -267,22 +277,28 @@ export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number
   const habit = state.habits.find((h) => h.id === habitId);
   if (!habit || dayIdx < 0 || dayIdx > todayIdx) return state;
   const on = !habit.days[dayIdx];
-  const date = weekKeys(today)[dayIdx];
+  const week = weekKeys(today);
+  const date = week[dayIdx];
   const habits = state.habits.map((h) => {
     if (h.id !== habitId) return h;
     const days = [...h.days];
     days[dayIdx] = on;
-    const run = habitRun(h, today);
-    // Ticking yesterday after a missed rollover picks the old run up again
-    const revives = on && run && !runLength(run, today) && date === addDays(run.on, 1) && date >= addDays(today, -1);
-    const streak = revives ? run.n + 1 : Math.max(0, h.streak + (on ? 1 : -1));
-    const latest = days[todayIdx] ? today : addDays(today, -1);
+    // The demo's runs, and those from v2, go back further than the records: an old one is kept, not counted again
+    let old = h.oldRun ?? habitRun(h, today) ?? { n: 0, on: date };
+    if (!on && covers(old, date)) old = { n: diffDays(firstDay(old), date), on: addDays(date, -1) };
+    const ticked = (key: string) =>
+      covers(old, key) || (key >= week[0] ? days[weekdayIndex(key)] : state.days[key]?.habitsDone.includes(h.id));
+    const run = { n: 0, on: days[todayIdx] ? today : addDays(today, -1) };
+    if (dayIdx === todayIdx) run.n = Math.max(0, h.streak + (on ? 1 : -1));
+    else while (ticked(addDays(run.on, -run.n))) run.n += 1;
+    const joined = !old.n || (covers(run, firstDay(old)) && covers(run, old.on));
     return {
       ...h,
       days,
       doneToday: dayIdx === todayIdx ? on : h.doneToday,
-      streak,
-      run: { n: streak, on: latest },
+      streak: run.n,
+      run,
+      oldRun: joined ? undefined : old,
     };
   });
   if (dayIdx === todayIdx) return { ...state, habits };

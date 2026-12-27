@@ -240,6 +240,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     days: week(bools, false),
     doneToday: bool,
     run,
+    oldRun: run,
   }),
   notes,
   focusSessionsDone: num,

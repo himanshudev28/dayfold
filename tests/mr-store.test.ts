@@ -4,7 +4,7 @@ import { fromDocs, toDocs } from "../src/lib/cloud/shape";
 import { createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
 
-const { rollTo } = day;
+const { rollTo, toggleHabit } = day;
 /** The planner as another device, or the next sync, rebuilds it. */
 const synced = (s: PlannerState) => fromDocs(structuredClone(toDocs(s)), s);
 
@@ -42,5 +42,76 @@ describe("a scheduled task ticked by mistake", () => {
     expect(inList(done)).toBeUndefined();
     expect(done.laterTasks).toEqual([]);
     expect(done.days["2026-12-27"].tasks.map((t) => t.id)).toContain("p");
+  });
+});
+
+describe("a habit's streak", () => {
+  const MON = "2027-01-04";
+  const WED = "2027-01-06";
+  /** Water with a run of `n` days up to Monday, older than any record, then Tuesday missed. */
+  const missedTuesday = (n = 30) => {
+    const s = createInitialState(MON);
+    const habits = s.habits.map((h) => ({ ...h, days: Array(7).fill(false), streak: n - 1, run: { n: n - 1, on: "2027-01-03" } }));
+    return rollTo(rollTo(toggleHabit({ ...s, habits }, "h1", 0), "2027-01-05"), WED);
+  };
+  const streak = (s: PlannerState) => s.habits[0].streak;
+  const tick = (s: PlannerState, ...days: number[]) => days.reduce((next, i) => toggleHabit(next, "h1", i), s);
+  /** No ticks and no streak, on the given day. */
+  const blank = (today: string) => {
+    const s = createInitialState(today);
+    return { ...s, days: {}, habits: s.habits.map((h) => ({ ...h, streak: 0, days: Array(7).fill(false) })) };
+  };
+
+  it("is the same whichever day is filled in first", () => {
+    expect(streak(missedTuesday())).toBe(0);
+    expect(streak(tick(missedTuesday(), 1, 2))).toBe(32);
+    expect(streak(tick(missedTuesday(), 2, 1))).toBe(32);
+    // Today ticked and taken back, once or twice, does not wipe the old run
+    expect(streak(tick(missedTuesday(), 2, 2, 1))).toBe(31);
+    expect(streak(tick(missedTuesday(), 2, 2, 2, 1))).toBe(32);
+  });
+
+  it("finds the old run again after a night, a sync and a second gap", () => {
+    const wed = synced(tick(missedTuesday(), 2));
+    expect(streak(wed)).toBe(1);
+    const thu = rollTo(wed, "2027-01-07");
+    expect(streak(tick(thu, 1))).toBe(32);
+    expect(streak(tick(thu, 1, 3))).toBe(33);
+    const fri = tick(rollTo(thu, "2027-01-08"), 4); // Thursday missed as well
+    expect(streak(fri)).toBe(1);
+    expect(streak(tick(fri, 3))).toBe(3);
+    expect(streak(tick(fri, 3, 1))).toBe(34);
+    expect(streak(tick(fri, 1, 3))).toBe(34);
+  });
+
+  it("stops at a day that is unticked, and is whole again when it is ticked", () => {
+    let s = blank(MON);
+    for (let i = 0; i < 5; i += 1) s = tick(i ? rollTo(s, `2027-01-0${4 + i}`) : s, i);
+    expect(streak(s)).toBe(5);
+    expect(streak(tick(s, 3))).toBe(1);
+    expect(streak(tick(s, 3, 3))).toBe(5);
+    expect(streak(tick(s, 0))).toBe(4);
+    // The same in the middle of a run that is older than the records
+    const long = tick(missedTuesday(), 1, 2);
+    expect(streak(tick(long, 0))).toBe(2);
+    expect(streak(tick(long, 0, 1, 1, 0))).toBe(32);
+  });
+
+  it("does not count days that ended before yesterday", () => {
+    const sunday = tick(blank("2027-01-10"), 0, 1, 2);
+    expect(streak(sunday)).toBe(0);
+    expect(streak(rollTo(sunday, "2027-01-11"))).toBe(0);
+    expect(streak(tick(sunday, 3, 4, 5))).toBe(6);
+  });
+
+  it("goes on from last week, and by one a day in the demo", () => {
+    const s = createInitialState("2026-12-26");
+    for (const [i, h] of s.habits.entries()) {
+      expect(toggleHabit(s, h.id, 5).habits[i].streak).toBe(h.streak + 1);
+      expect(toggleHabit(toggleHabit(s, h.id, 5), h.id, 5).habits[i].streak).toBe(h.streak);
+    }
+    const sunday = tick(blank("2027-01-03"), 5, 6);
+    const tuesday = rollTo(rollTo(sunday, "2027-01-04"), "2027-01-05");
+    expect(streak(tick(tuesday, 1, 0))).toBe(4);
   });
 });
