@@ -90,7 +90,7 @@ export function restoreBook(state: PlannerState, { book, at, queuedAt }: Removed
 
 /** The day a book was finished (YYYY-MM-DD). One without was read in 2026, before the day was kept. */
 type Dated = { finishedOn?: string };
-const dayRead = (b: BookItem & Dated) => b.finishedOn ?? "2026";
+const dayRead = (b: BookItem & Dated) => (typeof b.finishedOn === "string" ? b.finishedOn : "2026");
 export const readOn = (day: string): Partial<BookItem> & Dated => ({ finishedOn: day });
 
 /** How many books were finished in a year. */

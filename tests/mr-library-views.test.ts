@@ -223,6 +223,11 @@ describe("the reading goal", async () => {
       expect(goal(rollTo(synced, "2028-01-01"))).toBe(0);
     }
   });
+  it("takes a damaged day, as from an edited backup, for no day", () => {
+    const [a] = createInitialState(TODAY).books;
+    const state = { ...createEmptyState(TODAY), books: [{ ...a, status: "read" as const, finishedOn: 5 }] };
+    expect(readIn(state as unknown as PlannerState, "2026")).toBe(1);
+  });
   it("notices a book marked read in its drawer, which gives no day", () => {
     const [a, b] = createInitialState(TODAY).books.filter((x) => x.status !== "read");
     expect(newlyRead([a, b], [{ ...a, status: "read" }, b]).map((x) => x.id)).toEqual([a.id]);
