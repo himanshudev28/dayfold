@@ -120,6 +120,7 @@ export function PlansView() {
     moveWeekPlanChip,
     togglePacked,
     showToast,
+    dismissToast,
   } = usePlanner();
   const [subTab, setSubTab] = useState<"goals" | "trips" | "week" | "review">("goals");
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -204,7 +205,13 @@ export function PlansView() {
       subtitle: chip.t,
       tone: "coral",
       icon: "check",
-      action: { label: "Undo", run: () => setWeekPlan(day, [...(planNow.current[day] ?? []), chip]) },
+      action: {
+        label: "Undo",
+        run: () => {
+          setWeekPlan(day, [...(planNow.current[day] ?? []), chip]);
+          dismissToast();
+        },
+      },
     });
   };
 

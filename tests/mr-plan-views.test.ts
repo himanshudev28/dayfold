@@ -158,8 +158,10 @@ describe("A plan in This week", () => {
     drive(PlansView, state, thisWeek, click(chip), click(button("Remove Long run")));
     expect(asked[0]).toEqual(["setWeekPlan", TODAY, [chips[1]]]);
     const toast = asked.find(([name]) => name === "showToast")![1] as { action: { run: () => void } };
+    asked = [];
     toast.action.run();
-    expect(asked.at(-1)).toEqual(["setWeekPlan", TODAY, expect.arrayContaining([chips[0]])]);
+    // The pop-up goes too, or a second tap would add the plan twice
+    expect(asked).toEqual([["setWeekPlan", TODAY, expect.arrayContaining([chips[0]])], ["dismissToast"]]);
   });
 
   it("can be renamed, but not to nothing", () => {
