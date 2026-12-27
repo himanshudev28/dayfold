@@ -115,6 +115,7 @@ import React from "react";
 import RootLayout from "../src/app/layout";
 import { DayPlannerApp } from "../src/components/DayPlannerApp";
 import { WeeklyReviewModal } from "../src/components/shell/WeeklyReviewModal";
+import { Dialog } from "../src/components/books/Dialog";
 import { FirstSignInDialog } from "../src/components/shell/Account";
 import { CloseDayModal, CommandPalette, LiveToast, QuickAddModal } from "../src/components/shell/Modals";
 import { createInitialState, INITIAL_STATE } from "../src/lib/seed";
@@ -414,6 +415,17 @@ describe("messages while a window is open", () => {
     // Drawers are at 100, the PDF question over them at 105, the save warning at 110
     expect(layer(popup())).toBeGreaterThan(105);
     expect(layer(popup())).toBeLessThan(110);
+  });
+
+  it("shows the question about another PDF over the book's drawer, and under such an answer", () => {
+    show(Dialog, { label: "This is a different file", role: "alertdialog", onClose: nothing });
+    const question = layer(find('[role="alertdialog"]'));
+    planner.now = { ...planner.now, toast, dismissToast: nothing };
+    show(LiveToast);
+    const drawers = readFileSync(new URL("../src/components/shared/Drawers.tsx", import.meta.url), "utf8");
+    const drawer = Number(/`dl fixed inset-0 z-\[(\d+)\]/.exec(drawers)?.[1]);
+    expect(drawer).toBeLessThan(question);
+    expect(question).toBeLessThan(layer(popup()));
   });
 
   it("leaves reminders under the windows", () => {
