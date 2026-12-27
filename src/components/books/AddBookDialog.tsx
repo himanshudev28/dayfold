@@ -121,6 +121,8 @@ export default function AddBookDialog({ dropped, onClose }: { dropped?: File; on
             type="file"
             accept="application/pdf,.pdf"
             aria-label="PDF file"
+            // Named as a Tab stop: useDialog passes over file fields otherwise
+            tabIndex={0}
             className="sr-only"
             onChange={(e) => {
               const chosen = e.target.files?.[0];
@@ -161,7 +163,13 @@ export default function AddBookDialog({ dropped, onClose }: { dropped?: File; on
 
         <label className={LABEL}>
           Title
-          <input className="dl-input mt-1" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+          <input
+            data-autofocus
+            className="dl-input mt-1"
+            value={title}
+            maxLength={200}
+            onChange={(e) => setTitle(e.target.value)}
+          />
         </label>
         <label className={LABEL}>
           Author

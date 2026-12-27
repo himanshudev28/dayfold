@@ -131,3 +131,20 @@ describe("the reader's keyboard", async () => {
     expect(tag("Back to the shelf")).not.toContain("data-autofocus");
   });
 });
+
+describe("Add a book from the keyboard", async () => {
+  const { default: AddBookDialog } = await import("../src/components/books/AddBookDialog");
+  // The windows' own list of Tab stops
+  const stops = /const FOCUSABLE = '([^']+)'/.exec(readFileSync("src/components/shell/useDialog.ts", "utf8"))![1];
+
+  it("reaches the PDF picker with Tab, and still starts on the title", () => {
+    const page = show(AddBookDialog, createEmptyState(TODAY), { onClose: () => {} });
+    const inputs = page.match(/<input[^>]*>/g)!;
+    const picker = inputs.find((t) => t.includes('type="file"'))!;
+    const listed = !stops.includes(':not([type="file"])') || /tabindex="0"/i.test(picker);
+    expect(stops).toContain('[tabindex]:not([tabindex="-1"])');
+    expect(listed).toBe(true);
+    expect(inputs.filter((t) => t.includes("data-autofocus"))).toHaveLength(1);
+    expect(picker).not.toContain("data-autofocus");
+  });
+});
