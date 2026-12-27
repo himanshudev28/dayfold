@@ -3,6 +3,9 @@
  * "collections" ({ items: { id: item }, order: [] }), so two devices changing
  * different items never collide. Pure: no Firebase, no storage.
  */
+import { addDays, diffDays } from "../dates";
+import type { Run } from "../types";
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type Doc = { [key: string]: Json };
 export type Docs = Record<string, Doc>;
@@ -111,6 +114,20 @@ function mergeTotal(base: number | undefined, local: number, server: number) {
 const points = ({ level, xp }: Doc) =>
   typeof level === "number" && typeof xp === "number" ? level * 100 + xp : undefined;
 
+const isRun = (v: Json | undefined): v is Doc & Run =>
+  isMap(v) && typeof v.n === "number" && typeof v.on === "string";
+
+/**
+ * A streak that went on in two places. A device that had not heard of the last
+ * day starts again at 1, so the run that ends later is counted on from the
+ * other, unless a day neither has lies between them.
+ */
+function mergeRun(a: Run, b: Run): Doc {
+  const [first, last] = a.on < b.on ? [a, b] : [b, a];
+  const joined = first.on >= addDays(last.on, -last.n) ? first.n + diffDays(first.on, last.on) : 0;
+  return { n: Math.max(last.n, joined), on: last.on };
+}
+
 /**
  * Where this device changed something it keeps its value; otherwise the server's
  * is taken. `key` is the name of the field the three are in.
@@ -136,6 +153,7 @@ export function merge3(
     const as = (v: Json | undefined) => (isCollection(v) ? v : { items: {}, order: [] });
     return mergeCollection(as(base), as(local), as(server));
   }
+  if ((key === "run" || key === "gratitudeRun") && isRun(local) && isRun(server)) return mergeRun(local, server);
   if (all.every(isMap)) {
     const b = (base ?? {}) as Doc;
     const l = (local ?? {}) as Doc;

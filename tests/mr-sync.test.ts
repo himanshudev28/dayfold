@@ -109,3 +109,68 @@ describe("gratitude written on both devices", () => {
     for (const { state } of [a, b]) expect(state.gratitude).toEqual(["", "new", ""]);
   });
 });
+
+describe("streaks", () => {
+  const MON = "2027-03-08";
+  const TUE = "2027-03-09";
+  const habit = {
+    id: "h", name: "Walk", icon: "walk", days: [true, false, false, false, false, false, false],
+    streak: 12, doneToday: true, run: { n: 12, on: MON },
+  };
+  const tickHabit = (weekday: number) => (s: PlannerState) => toggleHabit(s, "h", weekday);
+  const write = (s: PlannerState) => saveGratitudeFor(s, ["tea", "", ""]);
+
+  /** Both devices have a run of 12 that ends on Monday. */
+  function onMonday() {
+    const over = {
+      habits: [habit] as unknown as PlannerState["habits"],
+      gratitude: ["sun", "", ""], gratitudeStreak: 12, gratitudeRun: { n: 12, on: MON },
+    };
+    const cloud = createCloud(over, MON);
+    return { ...cloud, phone: cloud.device(advance), laptop: cloud.device(advance) };
+  }
+  const streaks = ({ state }: { state: PlannerState }) => [state.habits[0].streak, state.gratitudeStreak];
+
+  for (const first of ["phone", "laptop"] as const) {
+    it(`goes on when a device was a day behind, and the ${first} syncs first`, async () => {
+      const { phone, laptop } = onMonday();
+      laptop.roll(TUE);
+      laptop.edit(tickHabit(1));
+      laptop.edit(write);
+      phone.roll(DAY);
+      phone.edit(tickHabit(2)); // Tuesday's tick has not arrived yet
+      phone.edit(write);
+      const order = first === "phone" ? [phone, laptop] : [laptop, phone];
+      for (const c of [...order, ...order]) await c.sync();
+      laptop.roll(DAY);
+      expect(phone.state.habits[0].days.slice(0, 3)).toEqual([true, true, true]);
+      for (const c of [phone, laptop]) expect(streaks(c)).toEqual([14, 14]);
+    });
+  }
+
+  it("goes on when the device was behind for more than a day", async () => {
+    const { phone, laptop } = onMonday();
+    laptop.roll(TUE);
+    laptop.edit(tickHabit(1));
+    await laptop.sync();
+    phone.connect(false);
+    for (const [i, day] of [DAY, "2027-03-11"].entries()) {
+      phone.roll(day);
+      phone.edit(tickHabit(2 + i));
+    }
+    phone.connect(true);
+    await phone.sync();
+    expect(streaks(phone)[0]).toBe(15);
+  });
+
+  it("starts again after a day missed on both", async () => {
+    const { phone, laptop } = onMonday();
+    laptop.roll(TUE);
+    laptop.edit(tickHabit(1));
+    await laptop.sync();
+    phone.roll("2027-03-11"); // nothing on Wednesday
+    phone.edit(tickHabit(3));
+    await phone.sync();
+    expect(streaks(phone)[0]).toBe(1);
+  });
+});
