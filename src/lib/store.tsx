@@ -30,9 +30,11 @@ import { addDays, formatDayMonth, monthKey, toKey, weekdayIndex } from "./dates"
 import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, toggleHabit } from "./day";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
+import { addSticky as stick, changeSticky, removeSticky as unstick, restoreSticky, type StickyChange } from "./sticky";
 import {
   GoalExtras,
   PlannerState,
+  StickyItem,
   ToastItem,
   ViewId,
   WeatherMode,
@@ -104,6 +106,9 @@ interface PlannerContextValue {
   toggleHabitToday: (habitId: string) => void;
   setMood: (idx: number) => void;
   addNote: (text: string) => void;
+  addSticky: (text: string, kind: StickyItem["kind"]) => void;
+  updateSticky: (id: string, change: StickyChange) => void;
+  removeSticky: (id: string) => void;
   completeFocusSession: () => void;
   toggleExerciseSet: (exId: string, setIdx: number) => void;
   setSleepTimes: (bedMin: number, wakeMin: number) => void;
@@ -747,6 +752,34 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     const note = { id: newId("n"), time: formatTimeHHMM(new Date()), text: clean };
     setState((s) => ({ ...s, notes: [...s.notes, note] }));
   }, [setState]);
+
+  const addSticky = useCallback((text: string, kind: StickyItem["kind"]) => {
+    const id = newId("sk");
+    setState((s) => stick(s, { id, text, kind }));
+  }, [setState]);
+
+  const updateSticky = useCallback((id: string, change: StickyChange) => {
+    setState((s) => changeSticky(s, id, change));
+  }, [setState]);
+
+  const removeSticky = useCallback((id: string) => {
+    const result = unstick(stateRef.current, id);
+    if (!result) return;
+    setState(result.state);
+    showToast({
+      title: "Removed from Sticky",
+      subtitle: result.removed.item.text,
+      tone: "coral",
+      icon: "heart",
+      action: {
+        label: "Undo",
+        run: () => {
+          setState((s) => restoreSticky(s, result.removed));
+          setToast(null);
+        },
+      },
+    });
+  }, [setState, showToast]);
 
   const completeFocusSession = useCallback(() => {
     setState((s) => creditFocus(s, 25));
@@ -1407,6 +1440,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     toggleHabitToday,
     setMood,
     addNote,
+    addSticky,
+    updateSticky,
+    removeSticky,
     completeFocusSession,
     toggleExerciseSet,
     setSleepTimes,

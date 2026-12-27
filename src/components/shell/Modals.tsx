@@ -754,7 +754,10 @@ export function LiveToast() {
 
   return (
     <div
-      className="pointer-events-none fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] z-30 md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))]"
+      className={`pointer-events-none fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))] ${
+        // An Undo for something done in the notes drawer must not be behind it
+        notesDrawerOpen && toast?.action ? "z-[60]" : "z-30"
+      }`}
       aria-live="polite"
     >
       <AnimatePresence mode="wait">
