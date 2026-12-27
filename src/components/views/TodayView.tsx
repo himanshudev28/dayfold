@@ -49,7 +49,17 @@ import { billDue } from "./billDue";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatMoney } from "@/lib/money";
-import { ScheduleBlock, ToneKey, ViewId } from "@/lib/types";
+import {
+  BillItem,
+  BirthdayItem,
+  ContactBubble,
+  PlantItem,
+  ScheduleBlock,
+  SharedListItem,
+  ToneKey,
+  TripItem,
+  ViewId,
+} from "@/lib/types";
 import { HeroScene, todaysEvents } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { announce } from "@/components/shared/announce";
@@ -569,8 +579,15 @@ function BusyHours({ blocks, nowMin }: { blocks: ScheduleBlock[]; nowMin: number
   );
 }
 
+/** How many rows show before the rest goes behind the +N pill. */
+const ATTENTION_ROWS = 5;
+
 interface AttentionRow {
   id: string;
+  /** Whether it waits on you now. */
+  due: boolean;
+  /** Days until it matters; the lowest comes first. */
+  inDays: number;
   title: string;
   sub: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -592,157 +609,152 @@ export function NeedsAttention() {
     todayKey,
   } = usePlanner();
   const [expanded, setExpanded] = useState(false);
+  // A row that was ticked here stays, in its place, for as long as the page is open
+  const [ticked, setTicked] = useState<Record<string, number>>({});
 
-  const plantRow = (id: string): AttentionRow[] => {
-    const plant = state.plants.find((p) => p.id === id);
-    if (!plant) return [];
+  const plantRow = (plant: PlantItem): AttentionRow => {
     const due = plant.daysUntilWater;
     const done = due > 0;
     const late = Math.abs(due);
-    return [
-      {
-        id: plant.id,
-        title: `Water ${plant.name}`,
-        sub: done
-          ? `Watered · next in ${due} ${due === 1 ? "day" : "days"}`
-          : late === 0
-          ? "Due today"
-          : `${late} ${late === 1 ? "day" : "days"} late`,
-        icon: Flower2,
-        tone: "green",
-        view: "family",
-        done,
-        action: {
-          label: "Watered",
-          run: (e) => {
-            // Watering can't be undone, so a second tap just reassures
-            if (done) {
-              showToast({
-                title: `${plant.name} is happy`,
-                subtitle: `Next drink in ${due} ${due === 1 ? "day" : "days"}.`,
-                tone: "green",
-                icon: "plant",
-              });
-              return;
-            }
-            waterPlant(plant.id);
-            triggerBurst(e, "Watered! 🌱", 740);
-          },
+    return {
+      id: plant.id,
+      due: !done,
+      inDays: due,
+      title: `Water ${plant.name}`,
+      sub: done
+        ? `Watered · next in ${due} ${due === 1 ? "day" : "days"}`
+        : late === 0
+        ? "Due today"
+        : `${late} ${late === 1 ? "day" : "days"} late`,
+      icon: Flower2,
+      tone: "green",
+      view: "family",
+      done,
+      action: {
+        label: "Watered",
+        run: (e) => {
+          // Watering can't be undone, so a second tap just reassures
+          if (done) {
+            showToast({
+              title: `${plant.name} is happy`,
+              subtitle: `Next drink in ${due} ${due === 1 ? "day" : "days"}.`,
+              tone: "green",
+              icon: "plant",
+            });
+            return;
+          }
+          waterPlant(plant.id);
+          triggerBurst(e, "Watered! 🌱", 740);
         },
       },
-    ];
+    };
   };
 
-  const billRow = (id: string): AttentionRow[] => {
-    const bill = state.bills.find((b) => b.id === id);
-    if (!bill) return [];
-    return [
-      {
-        id: bill.id,
-        title: `${bill.name} · ${formatMoney(bill.amount)}`,
-        sub: bill.paid ? "Paid" : billDue(bill, todayKey).label,
-        icon: ReceiptText,
-        tone: "sun",
-        view: "money",
-        done: bill.paid,
-        action: {
-          label: bill.paid ? "Paid" : "Mark as paid",
-          run: (e) => {
-            payBill(bill.id);
-            if (!bill.paid) triggerBurst(e, "Paid! 💸", 760);
-          },
+  const billRow = (bill: BillItem): AttentionRow => {
+    const { days, label } = billDue(bill, todayKey);
+    return {
+      id: bill.id,
+      due: !bill.paid && days <= 7,
+      inDays: days,
+      title: `${bill.name} · ${formatMoney(bill.amount)}`,
+      sub: bill.paid ? "Paid" : label,
+      icon: ReceiptText,
+      tone: "sun",
+      view: "money",
+      done: bill.paid,
+      action: {
+        label: bill.paid ? "Paid" : "Mark as paid",
+        run: (e) => {
+          payBill(bill.id);
+          if (!bill.paid) triggerBurst(e, "Paid! 💸", 760);
         },
       },
-    ];
+    };
   };
 
-  const chore = state.sharedLists.find((i) => i.id === "sl2");
-  const ana = state.birthdays.find((b) => b.id === "bd1");
-  const mum = state.contacts.find((c) => c.id === "c1");
-  const trip = state.trips[0];
-  const toPack = trip ? trip.packing.filter((p) => !state.packed[p.id]).length : 0;
+  // A chore has no date: it comes after what is due by tomorrow
+  const choreRow = (chore: SharedListItem): AttentionRow => ({
+    id: chore.id,
+    due: !chore.done,
+    inDays: 2,
+    title: chore.text,
+    sub: chore.done ? "Done" : "Your chore",
+    icon: Wrench,
+    tone: "violet",
+    view: "family",
+    done: chore.done,
+    action: {
+      label: "Done",
+      run: (e) => {
+        toggleSharedListItem(chore.id);
+        if (!chore.done) triggerBurst(e, "Done! ✨", 780);
+      },
+    },
+  });
 
-  const main: AttentionRow[] = [
-    ...plantRow("pl1"),
-    ...plantRow("pl3"),
-    ...billRow("bl1"),
-    ...(chore
-      ? [
-          {
-            id: chore.id,
-            title: chore.text,
-            sub: chore.done ? "Done" : "Your chore",
-            icon: Wrench,
-            tone: "violet" as const,
-            view: "family" as const,
-            done: chore.done,
-            action: {
-              label: "Done",
-              run: (e: React.MouseEvent) => {
-                toggleSharedListItem(chore.id);
-                if (!chore.done) triggerBurst(e, "Done! ✨", 780);
-              },
-            },
-          },
-        ]
-      : []),
-    ...(ana
-      ? [
-          {
-            id: ana.id,
-            title: `${ana.name}'s birthday · turns ${ana.turns}`,
-            sub: ana.daysLeft === 0 ? "Today" : `In ${ana.daysLeft} ${ana.daysLeft === 1 ? "day" : "days"}`,
-            icon: Cake,
-            tone: "pink" as const,
-            view: "family" as const,
-            done: false,
-          },
-        ]
-      : []),
-  ];
+  const birthdayRow = (person: BirthdayItem): AttentionRow => ({
+    id: person.id,
+    due: person.daysLeft <= 14,
+    inDays: person.daysLeft,
+    title: `${person.name}'s birthday · turns ${person.turns}`,
+    sub: person.daysLeft === 0 ? "Today" : `In ${person.daysLeft} ${person.daysLeft === 1 ? "day" : "days"}`,
+    icon: Cake,
+    tone: "pink",
+    view: "family",
+    done: false,
+  });
 
-  // Behind the +N pill
-  const more: AttentionRow[] = [
-    ...(mum
-      ? [
-          {
-            id: mum.id,
-            title: `Call ${mum.name}`,
-            sub: mum.daysSince === 0 ? "Caught up today" : `${mum.daysSince} days since you spoke`,
-            icon: Phone,
-            tone: "coral" as const,
-            view: "family" as const,
-            done: mum.daysSince === 0,
-            action: {
-              label: "Called",
-              run: (e: React.MouseEvent) => {
-                callContact(mum.id);
-                triggerBurst(e, "Called! 💕", 760);
-              },
-            },
-          },
-        ]
-      : []),
-    ...(trip
-      ? [
-          {
-            id: trip.id,
-            title: `${trip.title}: ${toPack} to pack`,
-            sub:
-              trip.daysAway > 0
-                ? `In ${trip.daysAway} ${trip.daysAway === 1 ? "day" : "days"}`
-                : trip.daysAway === 0
-                ? "Today"
-                : "Under way or done",
-            icon: Plane,
-            tone: "sky" as const,
-            view: "plans" as const,
-            done: toPack === 0,
-          },
-        ]
-      : []),
-    ...billRow("bl2"),
-  ];
+  const contactRow = (contact: ContactBubble): AttentionRow => ({
+    id: contact.id,
+    due: longSilent.includes(contact),
+    inDays: 10,
+    title: `Call ${contact.name}`,
+    sub: contact.daysSince === 0 ? "Caught up today" : `${contact.daysSince} days since you spoke`,
+    icon: Phone,
+    tone: "coral",
+    view: "family",
+    done: contact.daysSince === 0,
+    action: {
+      label: "Called",
+      run: (e) => {
+        callContact(contact.id);
+        triggerBurst(e, "Called! 💕", 760);
+      },
+    },
+  });
+
+  const tripRow = (trip: TripItem): AttentionRow => {
+    const toPack = trip.packing.filter((p) => !state.packed[p.id]).length;
+    return {
+      id: trip.id,
+      due: toPack > 0 && trip.daysAway <= 28,
+      inDays: trip.daysAway,
+      title: `${trip.title}: ${toPack} to pack`,
+      sub: trip.daysAway === 0 ? "Today" : `In ${trip.daysAway} ${trip.daysAway === 1 ? "day" : "days"}`,
+      icon: Plane,
+      tone: "sky",
+      view: "plans",
+      done: toPack === 0,
+    };
+  };
+
+  const byDays = (a: { daysAway: number }, b: { daysAway: number }) => a.daysAway - b.daysAway;
+  const contacts = [...state.contacts].sort((a, b) => b.daysSince - a.daysSince);
+  // The two you have not spoken to for the longest, from two weeks on
+  const longSilent = contacts.filter((c) => c.daysSince >= 14).slice(0, 2);
+  const place = (row: AttentionRow) => ticked[row.id] ?? row.inDays;
+  const rows = [
+    ...state.plants.map(plantRow),
+    ...state.bills.map(billRow),
+    ...state.sharedLists.filter((i) => i.list === "chores" && i.assigneeId === state.family[0]?.id).map(choreRow),
+    ...state.birthdays.map(birthdayRow),
+    ...contacts.map(contactRow),
+    ...state.trips.filter((t) => t.daysAway >= 0).sort(byDays).slice(0, 1).map(tripRow),
+  ]
+    .filter((row) => row.due || row.id in ticked)
+    .sort((a, b) => place(a) - place(b));
+  const main = rows.slice(0, ATTENTION_ROWS);
+  const more = rows.slice(ATTENTION_ROWS);
 
   const open = (rows: AttentionRow[]) => rows.filter((r) => !r.done).length;
   const total = open(main) + open(more);
@@ -813,7 +825,10 @@ export function NeedsAttention() {
                   type="button"
                   aria-pressed={row.done}
                   aria-label={`${row.action.label}: ${row.title}`}
-                  onClick={row.action.run}
+                  onClick={(e) => {
+                    setTicked((t) => ({ [row.id]: row.inDays, ...t }));
+                    row.action?.run(e);
+                  }}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer active:scale-95 ${
                     row.done
                       ? "border-transparent bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]"
@@ -1626,7 +1641,7 @@ export function TodayView() {
 
       {/* Needs attention + Habits */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <NeedsAttention />
+        <NeedsAttention key={todayKey} />
 
         {/* Habits */}
         <div id="today-habits" className="dl-card p-5 md:p-6 lg:col-span-7">

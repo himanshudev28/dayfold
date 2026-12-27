@@ -21,11 +21,11 @@ vi.mock("@/components/shared/announce", async (load) => ({
 
 const TODAY = "2026-12-27";
 
+const plain = (html: string) =>
+  html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+
 /** The page as text, with every tag taken out. */
-function page(View: ComponentType, state: PlannerState) {
-  const html = markup(View, state);
-  return html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
-}
+const page = (View: ComponentType, state: PlannerState) => plain(markup(View, state));
 
 /** What the page asked of the planner: [action, ...arguments]. */
 let asked: unknown[][] = [];
@@ -175,7 +175,6 @@ describe("A plan in This week", () => {
 describe("Trips", () => {
   const demo = createInitialState(TODAY);
   const trips = click((el) => el.props.role === "tab" && words(el).startsWith("Trips & events"));
-  const plain = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replace(/&amp;/g, "&").replace(/&#x27;/g, "'");
 
   it("are the planner's own, under their own dates", () => {
     const text = plain(drive(PlansView, demo, trips));
@@ -210,5 +209,48 @@ describe("Trips", () => {
     };
     expect(drive(PlansView, demo, trips, press(true))).toContain("rotateY(180deg)");
     expect(drive(PlansView, demo, trips, press(false))).not.toContain("rotateY(180deg)");
+  });
+});
+
+describe("Needs attention", () => {
+  const demo = createInitialState(TODAY);
+  const more = click((el) => el.props["aria-expanded"] === false);
+  /** The titles, in the order they are shown. */
+  const titles = (html: string) => [...html.matchAll(/<span class="block truncate text-\[13px\][^>]*>([^<]*)/g)].map((m) => plain(m[1]));
+
+  it("starts with the same five rows as before", () => {
+    expect(titles(markup(NeedsAttention, demo))).toEqual([
+      "Water Monty", "Water Fernanda", "Electricity · ₹64", "Book the boiler service", "Ana's birthday · turns 34",
+    ]);
+  });
+
+  it("follows the days: what is due comes in, what is over goes", () => {
+    const later = rollTo(demo, "2027-01-06");
+    const rows = titles(drive(NeedsAttention, later, more));
+    for (const due of ["Water Spike", "Water Sly", "Kiki's birthday · turns 9", "Call Sam", "Gym · ₹39"]) {
+      expect(rows).toContain(due);
+    }
+    expect(rows.join()).not.toContain("Ana's birthday");
+    // Later than the plants by what they are owed: the most overdue is first
+    expect(rows[0]).toBe("Water Monty");
+  });
+
+  it("lists the chores you add yourself, and only yours", () => {
+    const chore = (id: string, text: string, assigneeId: string) => ({ id, text, assigneeId, list: "chores" as const, done: false });
+    const fresh = createEmptyState(TODAY);
+    const state = { ...fresh, sharedLists: [chore("x1", "Buy light bulbs", fresh.family[0].id), chore("x2", "Mow the lawn", "sam")] };
+    expect(titles(markup(NeedsAttention, state))).toEqual(["Buy light bulbs"]);
+    expect(page(NeedsAttention, fresh)).toContain("All clear.");
+  });
+
+  it("keeps a row in its place once it is ticked", () => {
+    const watered = { ...demo, plants: demo.plants.map((p) => (p.id === "pl1" ? { ...p, daysUntilWater: p.everyDays } : p)) };
+    const html = drive(NeedsAttention, demo, (find) => {
+      click(button("Watered: Water Monty"))(find);
+      shown.planner.state = watered;
+    });
+    expect(asked[0]).toEqual(["waterPlant", "pl1"]);
+    expect(titles(html).slice(0, 2)).toEqual(["Water Monty", "Water Fernanda"]);
+    expect(plain(html)).toContain("Watered · next in 4 days");
   });
 });
