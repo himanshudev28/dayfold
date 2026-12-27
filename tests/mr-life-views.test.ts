@@ -127,3 +127,36 @@ describe("a fresh planner", () => {
     }
   });
 });
+
+describe("the 30-day bill strip", () => {
+  /** Day, badge letter ("" once ticked) and month label of every strip column that has a badge or a label. */
+  const strip = (state: PlannerState) =>
+    [...html(MoneyView, state).matchAll(/<div class="flex w-\[46px\].*?(?=<div class="flex w-\[46px\]|<div class="mt-4 grid)/g)]
+      .map(([column]) => ({
+        day: Number(column.match(/tabular-nums">(\d+)</)![1]),
+        badges: [...column.matchAll(/title="(\w+)[^>]*>(.*?)<\/span>/g)].map(([, name, inside]) =>
+          inside.startsWith("<svg") ? `${name} paid` : name,
+        ),
+        label: column.match(/uppercase">(\w+)</)?.[1],
+      }))
+      .filter((c) => c.badges.length || c.label);
+  const withRent = (state: PlannerState, rent: object) => ({
+    ...state,
+    bills: state.bills.filter((b) => b.name === "Rent").map((b) => ({ ...b, ...rent })),
+  });
+
+  it("does not tick next month's bill once this month's is paid", () => {
+    const state = withRent(rollTo(createInitialState(TODAY), "2027-01-05"), { paid: true, paidMonth: "2027-01" });
+    expect(strip(state)).toEqual([
+      { day: 1, badges: [], label: "Feb" },
+      { day: 2, badges: ["Rent"], label: undefined },
+    ]);
+  });
+
+  it("ticks the day an early payment was for", () => {
+    const state = withRent(createInitialState(TODAY), { paid: true, paidMonth: "2026-12" });
+    const badge = { day: 2, badges: ["Rent paid"], label: undefined };
+    expect(strip(state)).toEqual([{ day: 1, badges: [], label: "Jan" }, badge]);
+    expect(strip(rollTo(state, "2027-01-02"))).toEqual([badge]);
+  });
+});

@@ -6,7 +6,7 @@ import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat,
 import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
-import { billDue, dueIn } from "./billDue";
+import { billDue, dueIn, paidUpTo } from "./billDue";
 import { CURRENCY, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
@@ -446,7 +446,10 @@ export function MoneyView() {
               <div className="flex min-w-max gap-1.5">
                 {strip.map((d, i) => {
                   const today = i === 0;
-                  const due = state.bills.filter((b) => dueIn(b, monthKey(d.key)) === d.key);
+                  // Ticked only where that day's own payment has been made
+                  const due = state.bills
+                    .filter((b) => dueIn(b, monthKey(d.key)) === d.key)
+                    .map((b) => ({ ...b, paid: monthKey(d.key) <= paidUpTo(b, todayKey) }));
                   const weekend = d.weekday === 0 || d.weekday === 6;
                   return (
                     <div key={i} className="flex w-[46px] flex-col items-center">
@@ -491,7 +494,9 @@ export function MoneyView() {
                         <span className="text-[14px] font-semibold tabular-nums">{d.day}</span>
                       </div>
                       {d.first && (
-                        <span className="mt-1 text-[9.5px] font-bold tracking-wider text-[var(--dl-ink-3)] uppercase">Jan</span>
+                        <span className="mt-1 text-[9.5px] font-bold tracking-wider text-[var(--dl-ink-3)] uppercase">
+                          {formatMonth(d.key).slice(0, 3)}
+                        </span>
                       )}
                     </div>
                   );
