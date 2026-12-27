@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diffDocs, mergeDocs } from "../src/lib/cloud/merge";
 import { fromDocs, isUntouchedDemo, toDocs } from "../src/lib/cloud/shape";
-import { exportPlanner, importPlanner, PUSH_DELAY, readUserCopy, userKey } from "../src/lib/cloud/sync";
+import {
+  exportPlanner, importPlanner, PUSH_DELAY, readUserCopy, removeUserData, saveUserCopy, saveUserState, userKey,
+} from "../src/lib/cloud/sync";
 import { rollTo } from "../src/lib/day";
 import { CORRUPT_KEY, loadState, saveState, STORAGE_KEY, V2_KEY } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import {
-  addSticky, changeSticky, keepSticky, MAX_REMOVED_STICKY, MAX_STICKY, MAX_STICKY_TEXT, removeSticky, restoreSticky,
+  addSticky, changeSticky, editedSticky, keepSticky, MAX_REMOVED_STICKY, MAX_STICKY, MAX_STICKY_TEXT, removeSticky, restoreSticky,
   stickyFull,
 } from "../src/lib/sticky";
 import type { PlannerState, StickyItem } from "../src/lib/types";
@@ -56,6 +58,23 @@ describe("adding and changing", () => {
   });
 });
 
+describe("an open edit", () => {
+  const opened = item("a", { text: "milk" });
+  const save = (now: Pick<StickyItem, "text" | "kind">, meanwhile: PlannerState) => {
+    const edit = editedSticky(opened, now);
+    return (edit ? changeSticky(meanwhile, "a", edit) : meanwhile).sticky![0];
+  };
+
+  it("saves only what was changed in it, so a newer edit from another device stays", () => {
+    const meanwhile = empty(item("a", { text: "milk and eggs", kind: "todo", done: true }));
+    // Opened and left as it was, or emptied
+    expect(save({ text: "milk", kind: "note" }, meanwhile)).toEqual(meanwhile.sticky![0]);
+    expect(save({ text: " ", kind: "note" }, meanwhile)).toEqual(meanwhile.sticky![0]);
+    expect(save({ text: "bread", kind: "note" }, meanwhile)).toMatchObject({ text: "bread", kind: "todo", done: true });
+    expect(save({ text: "milk", kind: "todo" }, empty(item("a", { text: "milk and eggs" })))).toMatchObject({ text: "milk and eggs", kind: "todo" });
+  });
+});
+
 describe("limits", () => {
   const filled = () => empty(...Array.from({ length: MAX_STICKY }, (_, i) => item(`i${i}`)));
 
@@ -76,7 +95,7 @@ describe("limits", () => {
 
   it("Undo gives an item back even if the list has filled up meanwhile", () => {
     const { state, removed } = removeSticky(filled(), "i3")!;
-    expect(restoreSticky(add("more")(state), removed).sticky).toHaveLength(MAX_STICKY + 1);
+    expect(restoreSticky(add("more")(state), removed, "back").sticky).toHaveLength(MAX_STICKY + 1);
   });
 
   it("never drops items that are over the limit, as after joining two devices", () => {
@@ -89,15 +108,17 @@ describe("limits", () => {
 });
 
 describe("removing and Undo", () => {
-  it("remembers what was removed, and Undo puts it back where it was", () => {
+  it("remembers what was removed, and Undo puts it back where it was, as a new item", () => {
     const s = empty(item("a"), item("b", { kind: "todo", done: true }), item("c"));
     const { state, removed } = removeSticky(s, "b")!;
     expect(ids(state)).toEqual(["a", "c"]);
     expect(state.removedStickyIds).toEqual(["b"]);
-    const back = restoreSticky(state, removed);
-    expect(back.sticky).toEqual(s.sticky);
-    expect(back.removedStickyIds).toEqual([]);
-    expect(restoreSticky(back, removed)).toBe(back); // pressed twice
+    const back = restoreSticky(state, removed, "b2");
+    expect(back.sticky).toEqual([item("a"), item("b2", { text: "b", kind: "todo", done: true }), item("c")]);
+    expect(back.removedStickyIds).toEqual(["b"]);
+    expect(restoreSticky(back, removed, "b2")).toBe(back); // pressed twice
+    const again = remove("b2")(back);
+    expect(restoreSticky(again, removed, "b2")).toBe(again);
     expect(removeSticky(state, "b")).toBeNull();
   });
 
@@ -169,6 +190,101 @@ describe("a tab that is still on the older Dayfold", () => {
     expect(keepSticky(emptied, here)).toBe(emptied);
     expect(keepSticky(theirs, theirs)).toBe(theirs);
   });
+
+  /** Saves what is stored under `key` as that version does, with `steps` changed. */
+  const olderSaves = (store: ReturnType<typeof memory>, key: string, steps = 9, base = {}) => {
+    const found = JSON.parse(store.getItem(key)!);
+    const state = { ...before(found.state ?? found), steps };
+    const record = found.state ? { ...found, state, base: { ...found.base, ...base } } : state;
+    store.setItem(key, JSON.stringify(record));
+  };
+
+  it("cannot wipe a guest's list, even when it is the only tab left", () => {
+    const store = memory();
+    const here = remove("x")(empty(item("a", { kind: "todo", done: true }), item("x")));
+    saveState(store, here);
+    olderSaves(store, STORAGE_KEY);
+    olderSaves(store, STORAGE_KEY, 10);
+    const { state, problem } = loadState(store, DAY);
+    expect(problem).toBeNull();
+    expect(state).toMatchObject({ steps: 10, sticky: here.sticky, removedStickyIds: ["x"] });
+  });
+
+  it("brings back the list as it was last saved: not one from before a reset or a restored backup", () => {
+    const store = memory();
+    saveState(store, empty(item("private")));
+    for (const next of [createInitialState(DAY), createEmptyState(DAY), empty(item("restored"))]) {
+      saveState(store, next); // Start fresh, reset, its Undo and a backup all save like this
+      olderSaves(store, STORAGE_KEY);
+      expect(loadState(store, DAY).state.sticky).toEqual(next.sticky);
+    }
+  });
+
+  it("a full disk stops only the copy of the list, and leaves no outdated one", () => {
+    const store = memory();
+    saveState(store, empty(item("private")));
+    store.full = (key) => key.endsWith(":sticky");
+    expect(saveState(store, { ...empty(item("b")), steps: 7 })).toBe(true);
+    expect(loadState(store, DAY).state).toMatchObject({ steps: 7, sticky: [item("b")] });
+    olderSaves(store, STORAGE_KEY);
+    expect(loadState(store, DAY).state.sticky).toBeUndefined();
+  });
+
+  it("a damaged copy of the list is passed over", () => {
+    const store = memory();
+    saveState(store, empty(item("a")));
+    olderSaves(store, STORAGE_KEY);
+    for (const [raw, left] of [["{", undefined], ["[]", undefined], ['{"sticky":7}', []], ['{"sticky":[{"id":"b","text":"b","kind":"note","done":false},4]}', ["b"]]] as const) {
+      store.setItem(`${STORAGE_KEY}:sticky`, raw);
+      const { state, canSave } = loadState(store, DAY);
+      expect([state.sticky?.map((x) => x.id), canSave, state.steps]).toEqual([left, true, 9]);
+    }
+  });
+
+  it("does not undo what was changed here and not sent yet, nor what it has heard from another device", () => {
+    const store = memory();
+    const agreed = empty(item("a"), item("b"), item("c"));
+    const base = (s: PlannerState) => ({ "data/sticky": toDocs(s)["data/sticky"] });
+    saveUserCopy(store, "u", agreed, toDocs(agreed), null);
+    const here = change("a", { text: "changed here" })(add("unsent")(remove("b")(agreed)));
+    saveUserState(store, "u", here);
+    const elsewhere = change("c", { text: "changed elsewhere" })(add("theirs")(agreed));
+    olderSaves(store, userKey("u"), 9, base(elsewhere));
+    // Heard by the open tab, and the same when that has been closed
+    for (let i = 0; i < 2; i += 1) {
+      const next = readUserCopy(store, "u", DAY)!;
+      expect(next.steps).toBe(9);
+      expect(ids(next).sort()).toEqual(["a", "c", "theirs", "unsent"]);
+      expect(next.sticky).toContainEqual(item("a", { text: "changed here" }));
+      expect(next.sticky).toContainEqual(item("c", { text: "changed elsewhere" }));
+      expect(next.removedStickyIds).toEqual(["b"]);
+    }
+  });
+
+  it("while the older rules are live, nothing is online yet and the list stays all the same", () => {
+    const store = memory();
+    saveUserCopy(store, "u", empty(), {}, null);
+    saveUserState(store, "u", empty(item("mine")));
+    olderSaves(store, userKey("u"));
+    expect(ids(readUserCopy(store, "u", DAY)!)).toEqual(["mine"]);
+  });
+
+  it("the list goes with its account: signing out removes it, and nobody else ever gets it", () => {
+    const store = memory();
+    saveState(store, empty(item("guest")));
+    saveUserCopy(store, "ann", empty(item("ann's")), {}, null);
+    saveUserCopy(store, "bob", empty(item("bob's")), {}, null);
+    removeUserData(store, "ann");
+    expect([...store.data.entries()].filter(([, value]) => value.includes("ann's"))).toEqual([]);
+    expect(saveUserState(store, "ann", empty(item("late")))).toBe(false); // from a tab that was still open
+    expect([...store.data.keys()].filter((key) => key.includes(":ann"))).toEqual([]);
+    for (const key of [STORAGE_KEY, userKey("bob")]) olderSaves(store, key);
+    expect(ids(loadState(store, DAY).state)).toEqual(["guest"]);
+    expect(ids(readUserCopy(store, "bob", DAY)!)).toEqual(["bob's"]);
+    saveUserCopy(store, "ann", createEmptyState(DAY), {}, null);
+    olderSaves(store, userKey("ann"));
+    expect(ids(readUserCopy(store, "ann", DAY)!)).toEqual([]);
+  });
 });
 
 describe("the demo", () => {
@@ -226,11 +342,13 @@ describe("backups", () => {
     expect(restore(old, before(empty())).sticky).toBeUndefined();
   });
 
-  it("replace the list: what they do not have counts as removed, what they bring back does not", () => {
+  it("replace the list: what they do not have counts as removed, what they bring back is new", () => {
     const now = remove("back")(empty(item("later"), item("both"), item("back")));
     const next = restore(empty(item("both"), item("back")), now);
-    expect(ids(next)).toEqual(["both", "back"]);
-    expect(next.removedStickyIds).toEqual(["later"]);
+    expect(next.sticky!.map((x) => x.text)).toEqual(["both", "back"]);
+    expect(ids(next)[0]).toBe("both");
+    expect(next.removedStickyIds).toEqual(["back", "later"]);
+    expect(next.removedStickyIds).not.toContain(ids(next)[1]);
   });
 });
 
@@ -276,6 +394,16 @@ describe("two devices", () => {
   const advance = () => vi.advanceTimersByTimeAsync(PUSH_DELAY + 10);
   async function two(...sticky: StickyItem[]) {
     const cloud = createCloud({ sticky }, DAY);
+    const { server } = cloud;
+    // As firestore.rules has it: what leaves the list is remembered
+    const { apply } = server;
+    const on = (field: string) => Object.keys((server.docs["data/sticky"]?.[field] as { items: object } | undefined)?.items ?? {});
+    server.apply = (...write) => {
+      const was = on("sticky");
+      apply(...write);
+      expect([...on("sticky"), ...on("removed")]).toEqual(expect.arrayContaining(was));
+      expect(on("removed").length).toBeLessThanOrEqual(400);
+    };
     const a = cloud.device(advance);
     const b = cloud.device(advance);
     await a.pull();
@@ -350,9 +478,68 @@ describe("two devices", () => {
     a.edit(() => state);
     await settle(a, b);
     expect(ids(b.state)).toEqual(["y"]);
-    a.edit((s) => restoreSticky(s, removed));
+    a.edit((s) => restoreSticky(s, removed, "x2"));
     await settle(a, b);
-    for (const d of [a, b]) expect(ids(d.state)).toEqual(["x", "y"]);
+    for (const d of [a, b]) expect(d.state.sticky).toEqual([item("x2", { text: "x" }), item("y")]);
+    same(server, a, b);
+  });
+
+  it("Undo while the removal is on its way, its answer lost, brings the item back on both", async () => {
+    const { server, a, b } = await two(item("x"), item("y"));
+    const { state, removed } = removeSticky(a.state, "x")!;
+    a.edit(() => state);
+    await a.push();
+    a.serverGets();
+    a.edit((s) => restoreSticky(s, removed, "x2"));
+    await a.ack();
+    b.edit(change("y", { text: "y2" }));
+    await settle(a, b, a, b);
+    for (const d of [a, b]) expect(d.state.sticky).toEqual([item("x2", { text: "x" }), item("y", { text: "y2" })]);
+    same(server, a, b);
+  });
+
+  it("never sends a list the rules refuse, also after more removals than are remembered", async () => {
+    const { server, a, b } = await two(item("x"), item("y"));
+    const sent: string[] = [];
+    server.reject = (names) => {
+      sent.push(...names);
+      return null;
+    };
+    a.connect(false);
+    a.edit(remove("x"));
+    for (let i = 0; i < MAX_REMOVED_STICKY + 5; i += 1) {
+      a.edit(add(`n${i}`));
+      a.edit(remove(`n${i}`));
+    }
+    b.edit(remove("y"));
+    await b.sync();
+    expect(a.state.removedStickyIds).not.toContain("x");
+    a.connect(true);
+    await settle(a, b);
+    const left = server.docs["data/sticky"] as unknown as Record<"sticky" | "removed", { items: object }>;
+    expect(left.sticky.items).toEqual({});
+    for (const d of [a, b]) expect(ids(d.state)).toEqual([]);
+    // Settled, not sending for ever
+    const after = sent.length;
+    await settle(a, b);
+    expect(sent).toHaveLength(after);
+    same(server, a, b);
+  });
+
+  it("an offline Undo does not bring back what another device deleted meanwhile", async () => {
+    const { server, a, b } = await two(item("x"), item("y"));
+    a.connect(false);
+    const { state, removed } = removeSticky(a.state, "x")!;
+    a.edit(() => state);
+    a.edit((s) => restoreSticky(s, removed, "x2"));
+    b.edit(remove("y"));
+    await b.sync();
+    a.connect(true);
+    await settle(a, b);
+    for (const d of [a, b]) {
+      expect(d.state.sticky).toEqual([item("x2", { text: "x" })]);
+      expect([...d.state.removedStickyIds!].sort()).toEqual(["x", "y"]);
+    }
     same(server, a, b);
   });
 

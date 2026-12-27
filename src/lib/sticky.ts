@@ -34,6 +34,14 @@ export function changeSticky(state: PlannerState, id: string, change: StickyChan
   };
 }
 
+/** What an edit changed, compared with the item as it was opened: the rest may have changed elsewhere since. */
+export function editedSticky(opened: StickyItem, now: Pick<StickyItem, "text" | "kind">): StickyChange | null {
+  const change: StickyChange = {};
+  if (stickyText(now.text) && stickyText(now.text) !== stickyText(opened.text)) change.text = now.text;
+  if (now.kind !== opened.kind) change.kind = now.kind;
+  return Object.keys(change).length ? change : null;
+}
+
 export interface RemovedSticky {
   item: StickyItem;
   at: number;
@@ -56,12 +64,16 @@ export function removeSticky(state: PlannerState, id: string): { state: PlannerS
   };
 }
 
-/** Undo: the item goes back where it was, even if the list has filled up meanwhile. */
-export function restoreSticky(state: PlannerState, { item, at }: RemovedSticky): PlannerState {
+/**
+ * Undo: the item goes back where it was, even if the list has filled up meanwhile. It
+ * comes back as a new one, `id`: a deleted id stays deleted, whatever other devices do.
+ */
+export function restoreSticky(state: PlannerState, { item, at }: RemovedSticky, id: string): PlannerState {
   const items = [...(state.sticky ?? [])];
-  if (items.some((x) => x.id === item.id)) return state;
-  items.splice(Math.min(at, items.length), 0, item);
-  return { ...state, sticky: items, removedStickyIds: (state.removedStickyIds ?? []).filter((x) => x !== item.id) };
+  // Pressed twice
+  if (items.some((x) => x.id === id) || state.removedStickyIds?.includes(id)) return state;
+  items.splice(Math.min(at, items.length), 0, { ...item, id });
+  return { ...state, sticky: items };
 }
 
 /** A planner saved by a Dayfold from before Sticky says nothing about the list, so the one here stays. */
@@ -73,15 +85,13 @@ export const keepSticky = (saved: PlannerState, here: PlannerState): PlannerStat
 /**
  * The list after a backup is restored over `current`: the backup's own, if it has
  * one. What that does not have counts as deleted, or another device would bring it
- * back.
+ * back. What was deleted since the backup comes back as a new item, as with Undo.
  */
-export function stickyAfterRestore(backup: PlannerState, current: PlannerState): PlannerState {
+export function stickyAfterRestore(backup: PlannerState, current: PlannerState, newId: () => string): PlannerState {
   if (backup.sticky === undefined) return keepSticky(backup, current);
-  const here = new Set(backup.sticky.map((x) => x.id));
-  const gone = [
-    ...(backup.removedStickyIds ?? []),
-    ...(current.removedStickyIds ?? []),
-    ...(current.sticky ?? []).map((x) => x.id),
-  ].filter((id) => !here.has(id));
-  return { ...backup, removedStickyIds: remember(gone) };
+  const deleted = new Set([...(backup.removedStickyIds ?? []), ...(current.removedStickyIds ?? [])]);
+  const sticky = backup.sticky.map((x) => (deleted.has(x.id) ? { ...x, id: newId() } : x));
+  const here = new Set(sticky.map((x) => x.id));
+  const gone = [...deleted, ...(current.sticky ?? []).map((x) => x.id)].filter((id) => !here.has(id));
+  return { ...backup, sticky, removedStickyIds: remember(gone) };
 }

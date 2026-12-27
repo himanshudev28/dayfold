@@ -25,7 +25,7 @@ import {
   type DocChange,
   type Docs,
 } from "./merge";
-import { fromDocs, toDocs } from "./shape";
+import { fromDocs, rememberRemoved, toDocs } from "./shape";
 import type { createUsage } from "./usage";
 
 export * from "./copy";
@@ -473,6 +473,8 @@ export function createSync(options: {
       behind = putOff < MAX_REPEATS && changedTasks(Object.keys(theirs), base, theirs).size > 0;
       if (behind) return [];
       result = mergeDocs(base, sent, theirs, local);
+      const list = "data/sticky";
+      if (result[list]) result[list] = rememberRemoved(result[list], theirs[list]);
       const writes = names.map((n) => ({
         doc: n,
         changes: diffDocs({ [n]: theirs[n] ?? {} }, { [n]: result[n] ?? {} })[0]?.changes ?? [],
@@ -717,5 +719,6 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  return { ok: true, state: keepDevice(settle(stickyAfterRestore(state, current), new Date(), toKey), current) };
+  const next = stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  return { ok: true, state: keepDevice(settle(next, new Date(), toKey), current) };
 }

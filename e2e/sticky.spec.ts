@@ -193,6 +193,7 @@ test("with reduced motion items come and go without moving", async ({ page }) =>
   for (const text of ["new", "one", "two"]) {
     await sticky(page).getByRole("button", { name: `Remove: ${text}`, exact: true }).click();
     await expect(row(page, text)).toHaveCount(0);
+    await page.waitForTimeout(350); // sooner, it is taken for a double click
   }
   await expect(sticky(page)).toContainText("Nothing here yet.");
 });

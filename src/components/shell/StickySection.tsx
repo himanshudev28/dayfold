@@ -4,7 +4,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Plus, Square, SquareCheck, StickyNote, X } from "lucide-react";
 import { announce } from "@/components/shared/announce";
-import { MAX_STICKY, MAX_STICKY_TEXT, stickyFull, stickyText } from "@/lib/sticky";
+import { editedSticky, MAX_STICKY, MAX_STICKY_TEXT, stickyFull, stickyText, type StickyChange } from "@/lib/sticky";
 import { usePlanner } from "@/lib/store";
 import type { StickyItem } from "@/lib/types";
 
@@ -43,8 +43,10 @@ function StickyEdit({
   onClose,
 }: {
   item: StickyItem;
-  onClose: (change: StickyDraft | null, byKey: boolean) => void;
+  onClose: (change: StickyChange | null, byKey: boolean) => void;
 }) {
+  // As it was opened: another device may change it meanwhile
+  const [opened] = useState(item);
   const [text, setText] = useState(item.text);
   const [kind, setKind] = useState(item.kind);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -53,8 +55,19 @@ function StickyEdit({
   const close = (save: boolean, byKey: boolean) => {
     if (closed.current) return; // leaving the field after Enter or Escape is not a second answer
     closed.current = true;
-    onClose(save ? { text, kind } : null, byKey);
+    onClose(save ? editedSticky(opened, { text, kind }) : null, byKey);
   };
+
+  // Closing the drawer takes the field away, on some phones without it losing the focus first
+  const latest = useRef({ text, kind, onClose });
+  latest.current = { text, kind, onClose };
+  useEffect(
+    () => () => {
+      const left = closed.current ? null : editedSticky(opened, latest.current);
+      if (left) latest.current.onClose(left, false);
+    },
+    [opened],
+  );
 
   useEffect(() => {
     const el = field.current;
@@ -117,6 +130,7 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
   const input = useRef<HTMLInputElement>(null);
   /** The item whose text gets the focus back once its edit has closed. */
   const returnTo = useRef<string | null>(null);
+  const removedAt = useRef(-Infinity);
 
   const items = state.sticky ?? [];
   const full = stickyFull(state);
@@ -135,13 +149,16 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
     announce(`Added to Sticky: ${text}`);
   };
 
-  const closeEdit = (item: StickyItem, change: StickyDraft | null, byKey: boolean) => {
+  const closeEdit = (item: StickyItem, change: StickyChange | null, byKey: boolean) => {
     if (byKey) returnTo.current = item.id;
     setEditing((now) => (now === item.id ? null : now));
-    if (change && (change.text !== item.text || change.kind !== item.kind)) updateSticky(item.id, change);
+    if (change) updateSticky(item.id, change);
   };
 
   const remove = (e: React.MouseEvent<HTMLElement>, item: StickyItem) => {
+    // The second click of a double click lands on the row that has just moved up
+    if (e.detail > 0 && e.timeStamp - removedAt.current < 300) return;
+    removedAt.current = e.timeStamp;
     // The button goes with its row, so the focus moves to a neighbour first
     const row = e.currentTarget.closest("li");
     const near = [row?.nextElementSibling, row?.previousElementSibling]
