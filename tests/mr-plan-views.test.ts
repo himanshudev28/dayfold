@@ -112,7 +112,8 @@ describe("Calendar entries on Today", () => {
   it("offers a way to plan a day that has nothing in it", () => {
     const empty = page(TodayView, createEmptyState(TODAY));
     expect(empty).toContain("|Add to today|");
-    expect(empty).toContain("Nothing planned yet.");
+    // An hour that is still to come: at 09:54, one that is over would mean tomorrow
+    expect(empty).toContain("Nothing planned yet. Add something with a time, such as “Deep work at 10am”.");
     expect(text).not.toContain("Nothing planned yet.");
   });
 });

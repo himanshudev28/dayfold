@@ -948,6 +948,8 @@ export function TodayView() {
   const events = todaysEvents(state.calendarEvents, todayKey);
   const plan = [...state.blocks, ...events];
   const day = getDayStatus(plan, liveNowMin);
+  // For the example in an empty day: an hour that is over would be read as tomorrow
+  const nextHour = Math.min(23, now.getHours() + 1);
   const plannedMin = plan.reduce((sum, b) => sum + b.durationMin, 0);
   const freeMin = DAY_END_MIN - DAY_START_MIN - coveredMinutes(plan, DAY_START_MIN, DAY_END_MIN);
   const moodColor = state.todayMood !== null ? MOOD_COLORS[state.todayMood] : null;
@@ -1281,7 +1283,8 @@ export function TodayView() {
 
         {plan.length === 0 && (
           <p className="mt-4 rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-4 text-center text-[13px] text-[var(--dl-ink-3)]">
-            Nothing planned yet. Add something with a time, such as &ldquo;Deep work at 3pm&rdquo;.
+            Nothing planned yet. Add something with a time, such as &ldquo;Deep work at {nextHour % 12 || 12}
+            {nextHour < 12 ? "am" : "pm"}&rdquo;.
           </p>
         )}
 
