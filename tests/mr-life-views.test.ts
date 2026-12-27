@@ -54,3 +54,20 @@ describe("a bill left unpaid into the next month", () => {
     expect(text).toContain("Overdue by 4 days · ₹64");
   });
 });
+
+describe("a bill paid before its first tracked due day", () => {
+  // Paid on 27 December for 2 January. The store keeps the month of the tap.
+  const rent = { dueDay: 2, paid: false, paidMonth: "2026-12", since: TODAY };
+
+  it("is not due again until the month after", () => {
+    expect(billDue(rent, "2027-01-01").date).toBe("2027-02-02");
+    expect(billDue(rent, "2027-01-03").label).toBe("Due in 30 days");
+    expect(billDue(rent, "2027-02-02").label).toBe("Due today");
+    expect(billDue(rent, "2027-02-03").label).toBe("Overdue by 1 day");
+  });
+
+  it("still counts a payment made on or after the first due day for its own month", () => {
+    expect(billDue({ ...rent, dueDay: 27 }, "2027-01-03").date).toBe("2027-01-27");
+    expect(billDue({ ...rent, paidMonth: "2027-01" }, "2027-02-01").date).toBe("2027-02-02");
+  });
+});
