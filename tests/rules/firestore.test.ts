@@ -156,14 +156,17 @@ describe("rules for data/sticky", () => {
     await assertSucceeds(put("uma", { sticky: list(things(2)), removed: marks() }));
     const older = { ...good(), sticky: { items: { i0: deleteField(), i1: deleteField() }, order: [] }, removed: marks() };
     await assertFails(setDoc(path("uma"), older, { merge: true }));
-    // Removed here, and brought back with Undo
+    // Nor one of the two, even if something else is remembered
+    await assertFails(put("uma", { sticky: list(things(1, 1)), removed: marks("other") }));
+    await assertFails(put("uma", { sticky: list(things(1, 1)) }));
     await assertSucceeds(put("uma", { sticky: list(things(1, 1)), removed: marks("i0") }));
-    await assertSucceeds(put("uma", { sticky: list(things(2)), removed: marks() }));
+    // Undo brings it back as a new item, and an older removal may be forgotten
+    await assertSucceeds(put("uma", { sticky: list({ ...things(1, 1), ...things(1, 7) }), removed: marks("i0") }));
+    await assertSucceeds(put("uma", { sticky: list(things(1, 1)), removed: marks("i7") }));
     // The last item goes: only `removed` is left, and that cannot be wiped either
-    await assertSucceeds(put("uma", { sticky: list({}), removed: marks("i0", "i1") }));
+    await assertSucceeds(put("uma", { sticky: list({}), removed: marks("i7", "i1") }));
     await assertFails(updateDoc(path("uma"), { ...good(), removed: marks() }));
-    await assertFails(put("uma", { sticky: list(things(1)), removed: marks() })); // i1 is unaccounted for
-    await assertSucceeds(put("uma", { sticky: list(things(2)), removed: marks() }));
+    await assertSucceeds(put("uma", { sticky: list(things(2, 10)), removed: marks("i7", "i1") }));
   });
 });
 

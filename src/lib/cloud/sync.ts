@@ -25,7 +25,7 @@ import {
   type DocChange,
   type Docs,
 } from "./merge";
-import { fromDocs, toDocs } from "./shape";
+import { fromDocs, rememberRemoved, toDocs } from "./shape";
 import type { createUsage } from "./usage";
 
 export * from "./copy";
@@ -473,6 +473,8 @@ export function createSync(options: {
       behind = putOff < MAX_REPEATS && changedTasks(Object.keys(theirs), base, theirs).size > 0;
       if (behind) return [];
       result = mergeDocs(base, sent, theirs, local);
+      const list = "data/sticky";
+      if (result[list]) result[list] = rememberRemoved(result[list], theirs[list]);
       const writes = names.map((n) => ({
         doc: n,
         changes: diffDocs({ [n]: theirs[n] ?? {} }, { [n]: result[n] ?? {} })[0]?.changes ?? [],

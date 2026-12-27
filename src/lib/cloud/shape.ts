@@ -155,6 +155,22 @@ export function stickyDoc({ sticky, removedStickyIds }: Pick<PlannerState, "stic
   };
 }
 
+/* As many as `firestore.rules` takes */
+const MOST_REMOVED = 400;
+
+/**
+ * `next` as it may replace `before` on the server: `firestore.rules` lets an item go only
+ * if it is in `removed`. An id may be missing there after very many removals offline.
+ */
+export function rememberRemoved(next: Doc, before: Doc | undefined): Doc {
+  const on = (doc: Doc | undefined) => (isCollection(doc?.sticky) ? Object.keys(doc.sticky.items) : []);
+  const kept = new Set(on(next));
+  const gone = on(before).filter((id) => !kept.has(id));
+  const removed = decodeSet(next.removed);
+  if (removed.length <= MOST_REMOVED && gone.every((id) => removed.includes(id))) return next;
+  return { ...next, removed: encodeSet([...removed.filter((id) => !gone.includes(id)), ...gone].slice(-MOST_REMOVED)) };
+}
+
 const journalDoc = (dateKey: string | undefined) => `data/journal-${(dateKey ?? "2026").slice(0, 4)}`;
 
 export function toDocs(state: PlannerState): Docs {

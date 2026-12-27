@@ -34,13 +34,15 @@ service cloud.firestore {
       function ids(data, field) {
         return data.get(field, {}).get('items', {}).keys().toSet();
       }
-      // What leaves the Sticky list is remembered in `removed`. A Dayfold from before Sticky
-      // does not know this document and would empty it, `removed` too: that is refused.
+      // An item may leave the Sticky list only if its id is remembered in `removed`. A
+      // Dayfold from before Sticky does not know this document and would empty it, both lists.
+      function remembers(removed) {
+        return (removed.size() > 0 || ids(resource.data, 'removed').size() == 0)
+          && removed.union(ids(request.resource.data, 'sticky')).hasAll(ids(resource.data, 'sticky'));
+      }
       function sticky() {
         return shaped(['sticky', 'removed']) && list_('sticky', 150) && list_('removed', 400)
-          && (resource == null || ids(request.resource.data, 'removed').size() > 0
-            || ids(request.resource.data, 'sticky')
-                 .hasAll(ids(resource.data, 'sticky').union(ids(resource.data, 'removed'))));
+          && (resource == null || remembers(ids(request.resource.data, 'removed')));
       }
 
       match /days/{day} {

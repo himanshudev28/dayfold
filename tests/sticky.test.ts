@@ -471,6 +471,34 @@ describe("two devices", () => {
     same(server, a, b);
   });
 
+  it("never sends a list the rules refuse, also after more removals than are remembered", async () => {
+    const { server, a, b } = await two(item("x"), item("y"));
+    const sent: string[] = [];
+    server.reject = (names) => {
+      sent.push(...names);
+      return null;
+    };
+    a.connect(false);
+    a.edit(remove("x"));
+    for (let i = 0; i < MAX_REMOVED_STICKY + 5; i += 1) {
+      a.edit(add(`n${i}`));
+      a.edit(remove(`n${i}`));
+    }
+    b.edit(remove("y"));
+    await b.sync();
+    expect(a.state.removedStickyIds).not.toContain("x");
+    a.connect(true);
+    await settle(a, b);
+    const left = server.docs["data/sticky"] as unknown as Record<"sticky" | "removed", { items: object }>;
+    expect(left.sticky.items).toEqual({});
+    for (const d of [a, b]) expect(ids(d.state)).toEqual([]);
+    // Settled, not sending for ever
+    const after = sent.length;
+    await settle(a, b);
+    expect(sent).toHaveLength(after);
+    same(server, a, b);
+  });
+
   it("an offline Undo does not bring back what another device deleted meanwhile", async () => {
     const { server, a, b } = await two(item("x"), item("y"));
     a.connect(false);
