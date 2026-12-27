@@ -23,6 +23,19 @@ body {
   height: 100%;
 }
 
+/* Someone who chose dark: no light demo day before their planner is read (darkStart.ts) */
+html[data-start="dark"] {
+  color-scheme: dark;
+  background: #0b0f1e;
+}
+html[data-start="dark"] .dl {
+  visibility: hidden;
+}
+/* The entrance plays when the page shows, not behind the dark screen */
+html[data-start="dark"] .dl * {
+  animation: none !important;
+}
+
 .dl,
 .dl .dl-light {
   --dl-bg: #f2f4fa;

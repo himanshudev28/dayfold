@@ -13,6 +13,7 @@ interface Box {
   parent: Box | null;
   kids: (Box | string)[];
   focus(): void;
+  scrollTo(): void;
   closest(selector: string): Box | null;
   querySelector(selector: string): Box | null;
   querySelectorAll(selector: string): Box[];
@@ -91,11 +92,25 @@ vi.mock("@/lib/books/db", () => ({
   countFiles: async () => 0,
 }));
 
+vi.mock("next/font/google", () => ({ Geist: () => ({ variable: "" }), Instrument_Serif: () => ({ variable: "" }) }));
+vi.mock("next/dynamic", () => ({ default: () => () => null }));
+// The app's frame alone: these parts are not what is tested here
+vi.mock("@/components/shell/AppRail", async (original) => ({ ...(await original<object>()), AppRail: () => null }));
+vi.mock("@/components/shell/DayNotesSidebar", () => ({ DayNotesSidebar: () => null }));
+vi.mock("@/components/shell/Pwa", () => ({ PwaLayer: () => null }));
+vi.mock("@/lib/push/client", () => ({ PushSync: () => null }));
+vi.mock("@/components/shared/ConfettiBurst", () => ({ ConfettiLayer: () => null }));
+vi.mock("@/components/shared/Drawers", () => ({ BlockDetailDrawer: () => null }));
+vi.mock("@/components/shared/ScrollReveal", () => ({ ScrollRevealObserver: () => null }));
+vi.mock("@/components/views/TodayView", () => ({ TodayView: () => null }));
+
 import React from "react";
+import RootLayout from "../src/app/layout";
+import { DayPlannerApp } from "../src/components/DayPlannerApp";
 import { WeeklyReviewModal } from "../src/components/shell/WeeklyReviewModal";
 import { FirstSignInDialog } from "../src/components/shell/Account";
 import { CloseDayModal, CommandPalette, LiveToast, QuickAddModal } from "../src/components/shell/Modals";
-import { createInitialState } from "../src/lib/seed";
+import { createInitialState, INITIAL_STATE } from "../src/lib/seed";
 
 /* ---------- the page ---------- */
 const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
@@ -137,6 +152,7 @@ function newBox(tag: string): Box {
     focus: () => {
       if (box === page || inside(page).includes(box)) doc.activeElement = box;
     },
+    scrollTo: nothing,
     closest: (selector) => (fits(box, selector) ? box : (box.parent?.closest(selector) ?? null)),
     querySelector: (selector) => box.querySelectorAll(selector)[0] ?? null,
     querySelectorAll: (selector) => inside(box).filter((b) => fits(b, selector)),
@@ -199,7 +215,7 @@ function draw() {
   } while (at.dirty);
 }
 const show = (component: unknown, props: Props = {}) => {
-  root = () => React.createElement(component as React.FC, props);
+  root = () => React.createElement(component as React.FC<Props>, props);
   draw();
 };
 const find = (selector: string, words?: string | RegExp) => {
@@ -302,7 +318,7 @@ function Opener({ children }: Props) {
 const showFromButton = (component: unknown, props: Props = {}) => {
   show(Opener);
   find("button").focus();
-  root = () => React.createElement(Opener, null, React.createElement(component as React.FC, props));
+  root = () => React.createElement(Opener, null, React.createElement(component as React.FC<Props>, props));
   draw();
 };
 const dialog = () => find('[aria-modal="true"]');
@@ -537,5 +553,75 @@ describe("dark mode", () => {
         }
       });
     }
+  });
+});
+
+describe("the first paint for someone who chose dark", () => {
+  const saved = new Map<string, string>();
+  const html = { dataset: {} as Record<string, string> };
+  const storage = {
+    getItem: (k: string) => saved.get(k) ?? null,
+    setItem: (k: string, v: string) => void saved.set(k, v),
+    removeItem: (k: string) => void saved.delete(k),
+  };
+  /** What the browser does with the script at the top of the page. */
+  const load = (localStorage: unknown = storage) => {
+    const body = (RootLayout({ children: "the app" }) as React.ReactElement<Props>).props.children as React.ReactElement<Props>;
+    const [script, app] = body.props.children as [React.ReactElement<{ dangerouslySetInnerHTML: { __html: string } }>, string];
+    expect([script.type, app]).toEqual(["script", "the app"]); // it has to come first
+    new Function("localStorage", "document", script.props.dangerouslySetInnerHTML.__html)(localStorage, doc);
+  };
+  const start = (theme: "light" | "dark") => {
+    planner.now = { ...planner.now, state: INITIAL_STATE, activeView: "today", selectedBlockId: null };
+    show(DayPlannerApp);
+    expect(html.dataset.start).toBe(saved.has("dayfold_theme") ? "dark" : undefined); // not yet loaded
+    planner.now = { ...planner.now, state: { ...createInitialState(TODAY), theme } };
+    draw();
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("React", React); // layout.tsx leaves its JSX to Next
+    saved.clear();
+    html.dataset = {};
+    Object.assign(doc, { documentElement: html, querySelectorAll: () => [] });
+    Object.assign(page, { setAttribute: nothing });
+    Object.assign(window, { localStorage: storage, requestIdleCallback: () => 0, cancelIdleCallback: nothing });
+  });
+
+  it("stays dark until the saved planner is on screen, from the second start on", () => {
+    load();
+    start("dark");
+    expect(html.dataset.start).toBeUndefined();
+    react.at.units.clear();
+    load();
+    expect(html.dataset.start).toBe("dark");
+    start("dark");
+    expect(html.dataset.start).toBeUndefined();
+  });
+
+  it("starts light again after going back to light, and for everyone else", () => {
+    saved.set("dayfold_theme", "dark");
+    load();
+    start("light");
+    expect(html.dataset.start).toBeUndefined();
+    load();
+    expect(html.dataset.start).toBeUndefined();
+  });
+
+  it("shows the page anyway when the scripts fail or storage is blocked", () => {
+    saved.set("dayfold_theme", "dark");
+    load();
+    expect(html.dataset.start).toBe("dark");
+    vi.advanceTimersByTime(4000);
+    expect(html.dataset.start).toBeUndefined();
+    const blocked = { getItem: () => { throw new Error("blocked"); } };
+    expect(() => load(blocked)).not.toThrow();
+    expect(html.dataset.start).toBeUndefined();
+  });
+
+  it("paints the dark background and hides the light day meanwhile", () => {
+    const dark = rule('.dl[data-theme="dark"]').match(/--dl-bg: (#\w{6});/)![1];
+    expect(rule('html[data-start="dark"]')).toContain(`background: ${dark};`);
+    expect(rule('html[data-start="dark"] .dl')).toContain("visibility: hidden;");
   });
 });

@@ -3,6 +3,7 @@
 import React, { Suspense, useDeferredValue, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
 import { MotionConfig } from "framer-motion";
+import { INITIAL_STATE } from "@/lib/seed";
 import { PlannerProvider, usePlanner } from "@/lib/store";
 import { AppRail } from "@/components/shell/AppRail";
 import { DayNotesSidebar } from "@/components/shell/DayNotesSidebar";
@@ -14,6 +15,7 @@ import {
   ResetDialog,
   SaveNotice,
 } from "@/components/shell/Modals";
+import { endDarkStart } from "@/components/shell/darkStart";
 import { PwaLayer } from "@/components/shell/Pwa";
 import { PushSync } from "@/lib/push/client";
 import { ConfettiLayer } from "@/components/shared/ConfettiBurst";
@@ -57,6 +59,12 @@ function WorkspaceShell() {
     const bar = state.theme === "dark" ? "#0b0f1e" : "#f2f4fa";
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute("content", bar));
   }, [state.theme]);
+
+  // The first render shows the day the page was built with, always in light
+  const loaded = state !== INITIAL_STATE;
+  useEffect(() => {
+    if (loaded) endDarkStart(state.theme);
+  }, [loaded, state.theme]);
 
   useEffect(() => {
     if (mainRef.current) {
