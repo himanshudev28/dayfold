@@ -20,17 +20,19 @@ import type {
   BookItem,
   PlannerState,
   Run,
+  StickyItem,
   TaskItem,
   WeekPlanChip,
 } from "../types";
 import { MAX_REMOVED_BOOKS } from "../books/model";
+import { MAX_REMOVED_STICKY } from "../sticky";
 import { diffDocs, equal, isCollection, weave, type Doc, type Docs, type Json } from "./merge";
 
 /* Fields that hold lists of things with ids, at any depth */
 const LISTS = new Set([
   "tasks", "blocks", "notes", "expenses", "habits", "events", "goals", "trips", "chips", "exercises",
   "groceries", "bills", "jars", "family", "chores", "birthdays", "shared", "contacts", "plants",
-  "books", "entries", "subtasks", "checklist", "milestones", "packing", "gifts",
+  "books", "entries", "subtasks", "checklist", "milestones", "packing", "gifts", "sticky",
 ]);
 
 type Obj = Record<string, unknown>;
@@ -133,6 +135,15 @@ function nextBirthday(monthDay: string, today: string) {
   const inYear = (y: number) => addDays(`${y}-${String(m).padStart(2, "0")}-01`, d - 1);
   const year = Number(today.slice(0, 4));
   return inYear(year) < today ? inYear(year + 1) : inYear(year);
+}
+
+/** The Sticky list in its document. A deleted item stays deleted, even if another device changed it meanwhile. */
+export function stickyFrom(doc: Doc): Pick<PlannerState, "sticky" | "removedStickyIds"> {
+  const removed = new Set(decodeSet(doc.removed));
+  return {
+    sticky: list<StickyItem>(doc, "sticky").filter((x) => !removed.has(x.id)),
+    removedStickyIds: [...removed],
+  };
 }
 
 const journalDoc = (dateKey: string | undefined) => `data/journal-${(dateKey ?? "2026").slice(0, 4)}`;
@@ -249,6 +260,13 @@ export function toDocs(state: PlannerState): Docs {
     spanishStreak: state.spanishStreak,
     spanishXp: state.spanishXp,
   });
+  // Only once something was put there: rules from before Sticky refuse this document
+  if (state.sticky?.length || state.removedStickyIds?.length) {
+    data("sticky", {
+      sticky: encode(state.sticky ?? [], "sticky"),
+      removed: encodeSet((state.removedStickyIds ?? []).slice(-MAX_REMOVED_STICKY)),
+    });
+  }
   for (const entry of state.journalEntries) {
     const name = journalDoc(entry.dateKey);
     const doc = (docs[name] ??= { entries: { items: {}, order: [] } });
@@ -457,6 +475,8 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     spanishStreak: library.spanishStreak as number,
     spanishXp: library.spanishXp as number,
     journalEntries: journal,
+    // Without a document the list is empty, or not known here yet when this copy is older than Sticky
+    ...(docs["data/sticky"] ? stickyFrom(docs["data/sticky"]) : { sticky: local.sticky && [], removedStickyIds: undefined }),
   };
   if (!slept) delete next.sleepSetOn;
   if (!gratitude) delete next.gratitudeRun;
@@ -471,5 +491,7 @@ export function isUntouchedDemo(state: PlannerState): boolean {
   const first = Object.keys(state.days).sort()[0];
   if (!first) return false;
   const demo = rollTo(createInitialState(addDays(first, 6)), state.currentDate);
+  // A demo from before Sticky never had its examples
+  if (state.sticky === undefined) delete demo.sticky;
   return diffDocs(toDocs(demo), toDocs(state)).length === 0;
 }

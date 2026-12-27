@@ -9,6 +9,7 @@ import { backUpBeforeReset, validateState, type Store } from "../persist";
 import { isDateKey, toKey } from "../dates";
 import { settle } from "../day";
 import { createEmptyState } from "../seed";
+import { stickyAfterRestore } from "../sticky";
 import type { PlannerState } from "../types";
 import { metaOf, saveUserCopy, saveUserState, userKey, type Cursor, type Note } from "./copy";
 import { countChanges, diffDocs, equal, isCollection, merge3, mergeDocs, type Doc, type DocChange, type Docs } from "./merge";
@@ -650,5 +651,5 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  return { ok: true, state: keepDevice(settle(state, new Date(), toKey), current) };
+  return { ok: true, state: keepDevice(settle(stickyAfterRestore(state, current), new Date(), toKey), current) };
 }

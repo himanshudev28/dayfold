@@ -9,6 +9,7 @@ import { useNow } from "@/lib/useNow";
 import { TONE_HEX } from "@/lib/seed";
 import { formatClock, formatDuration, getDayStatus, isBlockActive } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
+import { StickySection, type StickyDraft } from "./StickySection";
 
 export function DayNotesSidebar() {
   const {
@@ -25,6 +26,7 @@ export function DayNotesSidebar() {
   } = usePlanner();
   const now = useNow(60 * 1000);
   const [draft, setDraft] = useState("");
+  const [stickyDraft, setStickyDraft] = useState<StickyDraft>({ text: "", kind: "note" });
   const [collapsed, setCollapsed] = useState(false);
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -163,6 +165,8 @@ export function DayNotesSidebar() {
             })}
           </div>
         </section>
+
+        <StickySection draft={stickyDraft} onDraft={setStickyDraft} />
 
         {/* Notes */}
         <section>

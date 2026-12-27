@@ -350,6 +350,8 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   }),
   bookQueueIds: strings,
   removedBookIds: optional(strings),
+  sticky: optional(items({ ...tick, kind: oneOf(["note", "todo"] as const) })),
+  removedStickyIds: optional(strings),
   spanishStreak: num,
   spanishXp: num,
   flashcardIndex: (v, fallback, ctx) =>

@@ -31,8 +31,12 @@ import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, toggleHabit
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
+  addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
+} from "./sticky";
+import {
   GoalExtras,
   PlannerState,
+  StickyItem,
   ToastItem,
   ViewId,
   WeatherMode,
@@ -104,6 +108,9 @@ interface PlannerContextValue {
   toggleHabitToday: (habitId: string) => void;
   setMood: (idx: number) => void;
   addNote: (text: string) => void;
+  addSticky: (text: string, kind: StickyItem["kind"]) => void;
+  updateSticky: (id: string, change: StickyChange) => void;
+  removeSticky: (id: string) => void;
   completeFocusSession: () => void;
   toggleExerciseSet: (exId: string, setIdx: number) => void;
   setSleepTimes: (bedMin: number, wakeMin: number) => void;
@@ -354,13 +361,17 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       if (e.key !== key || e.newValue === null) return;
       // An edit made here a moment ago is the newer one: save it instead
       if (writer.pending()) return writer.flush();
+      const take = (theirs: PlannerState) => {
+        const next = keepSticky(theirs, stateRef.current);
+        // A tab still on an older Dayfold dropped the Sticky list: then it is written back
+        if (next === theirs) fromOtherTab.current = theirs;
+        setState(next);
+      };
       const owner = ownerOf(key);
       if (owner) {
         // Takes their planner together with what they have agreed with the server
         const theirs = readUserCopy(window.localStorage, owner, toKey(new Date()));
-        if (!theirs) return;
-        fromOtherTab.current = theirs;
-        setState(theirs);
+        if (theirs) take(theirs);
         return;
       }
       const raw = e.newValue;
@@ -375,8 +386,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       } else if (loaded.problem && loaded.problem !== "repaired") {
         return;
       }
-      fromOtherTab.current = loaded.state;
-      setState(loaded.state);
+      take(loaded.state);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -747,6 +757,34 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     const note = { id: newId("n"), time: formatTimeHHMM(new Date()), text: clean };
     setState((s) => ({ ...s, notes: [...s.notes, note] }));
   }, [setState]);
+
+  const addSticky = useCallback((text: string, kind: StickyItem["kind"]) => {
+    const id = newId("sk");
+    setState((s) => stick(s, { id, text, kind }));
+  }, [setState]);
+
+  const updateSticky = useCallback((id: string, change: StickyChange) => {
+    setState((s) => changeSticky(s, id, change));
+  }, [setState]);
+
+  const removeSticky = useCallback((id: string) => {
+    const result = unstick(stateRef.current, id);
+    if (!result) return;
+    setState(result.state);
+    showToast({
+      title: "Sticky removed",
+      subtitle: result.removed.item.text,
+      tone: "coral",
+      icon: "heart",
+      action: {
+        label: "Undo",
+        run: () => {
+          setState((s) => restoreSticky(s, result.removed));
+          setToast(null);
+        },
+      },
+    });
+  }, [setState, showToast]);
 
   const completeFocusSession = useCallback(() => {
     setState((s) => creditFocus(s, 25));
@@ -1407,6 +1445,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     toggleHabitToday,
     setMood,
     addNote,
+    addSticky,
+    updateSticky,
+    removeSticky,
     completeFocusSession,
     toggleExerciseSet,
     setSleepTimes,

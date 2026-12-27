@@ -24,6 +24,24 @@ service cloud.firestore {
       function number_(field) {
         return request.resource.data.get(field, 0) is number;
       }
+      // A list as the app stores it, holding at most `most` things
+      function list_(field, most) {
+        let list = request.resource.data.get(field, {});
+        return list is map && list.keys().hasOnly(['items', 'order'])
+          && list.get('items', {}) is map && list.get('items', {}).size() <= most
+          && list.get('order', []) is list && list.get('order', []).size() <= most;
+      }
+      function ids(data, field) {
+        return data.get(field, {}).get('items', {}).keys().toSet();
+      }
+      // What leaves the Sticky list is remembered in `removed`. A Dayfold from before Sticky
+      // does not know this document and would empty it, `removed` too: that is refused.
+      function sticky() {
+        return shaped(['sticky', 'removed']) && list_('sticky', 150) && list_('removed', 400)
+          && (resource == null || ids(request.resource.data, 'removed').size() > 0
+            || ids(request.resource.data, 'sticky')
+                 .hasAll(ids(resource.data, 'sticky').union(ids(resource.data, 'removed'))));
+      }
 
       match /days/{day} {
         allow read: if owner();
@@ -65,6 +83,7 @@ service cloud.firestore {
             : name == 'library' ? shaped(['books', 'queue', 'removedBooks', 'spanishStreak', 'spanishXp'])
               && map_('books') && map_('queue') && map_('removedBooks')
               && number_('spanishStreak') && number_('spanishXp')
+            : name == 'sticky' ? sticky()
             : name.matches('journal-20[2-9][0-9]') && shaped(['entries']) && map_('entries');
         }
         allow read: if owner();

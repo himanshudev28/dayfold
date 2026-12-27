@@ -75,6 +75,14 @@ export interface QuickNote {
   text: string;
 }
 
+/** A note or a to-do that stays until it is removed, whatever the day. */
+export interface StickyItem {
+  id: string;
+  text: string;
+  kind: "note" | "todo";
+  done: boolean; // only a to-do shows it
+}
+
 export interface AttentionItem {
   id: string;
   title: string;
@@ -378,6 +386,10 @@ export interface PlannerState {
   bookQueueIds: string[];
   /** Deleted books, so another device cannot bring one back. */
   removedBookIds?: string[];
+  /** Not part of any day. Absent on planners saved before it existed. */
+  sticky?: StickyItem[];
+  /** Deleted sticky items, so another device cannot bring one back. */
+  removedStickyIds?: string[];
   spanishStreak: number;
   spanishXp: number;
   flashcardIndex: number;

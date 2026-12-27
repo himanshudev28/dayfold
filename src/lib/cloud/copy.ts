@@ -8,6 +8,7 @@ import { isDateKey } from "../dates";
 import { loadState, saveState, STORAGE_KEY, type Store } from "../persist";
 import type { PlannerState } from "../types";
 import type { Doc, Docs } from "./merge";
+import { stickyFrom } from "./shape";
 
 /** Newest server time seen from each query. They answer separately. */
 export interface Cursor {
@@ -109,7 +110,10 @@ export function readUserCopy(store: Store, uid: string, todayKey: string): Plann
   const found = readRecord(store, uid);
   if (!found) return null;
   const key = userKey(uid);
-  const state = JSON.stringify(found.state);
+  /* Last saved by a Dayfold from before Sticky, which heard of the list but did not
+     keep it. Taken as it is, it would look emptied here, and be emptied everywhere */
+  const heard = found.state.sticky === undefined ? found.base["data/sticky"] : undefined;
+  const state = JSON.stringify(heard ? { ...found.state, ...stickyFrom(heard) } : found.state);
   const loaded = loadState(
     { getItem: (k) => (k === key ? state : store.getItem(k)), setItem: (k, v) => store.setItem(k, v) },
     todayKey,
