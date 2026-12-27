@@ -40,6 +40,7 @@ import {
   tickTask,
   toggleHabit,
 } from "./day";
+import { withEnd } from "./schedule";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { removeEntry, removeEvent, removeTask, restoreItem, type RemovedItem } from "./remove";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
@@ -1357,7 +1358,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           addTask(r.title, "Work", r.duration ?? "15m", r.date);
           break;
         case "event":
-          addCalendarEvent(r.title, r.date, "Me", "event", r.time);
+          // Events have no length of their own, so an unusual one is kept in the title
+          addCalendarEvent(withEnd(r.title, r.time, r.durationMin), r.date, "Me", "event", r.time);
           break;
         case "expense":
           addExpense(r.label, r.amount, r.category);

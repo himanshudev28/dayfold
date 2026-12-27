@@ -80,7 +80,9 @@ function toAmount(digits: string, scale: string | undefined): number | null {
 const NEGATIVE = /(?:^|[\s(])(?:-\s?(?:₹|\$|€|£|rs\.?\s?|inr\s?)\s?|(?:(?:₹|\$|€|£|\brs\.?|\binr)\s?)?-)\.?\d/i;
 const REFUND = /\b(?:refund(?:ed)?|cashback|reimburse(?:d|ment)?)\b/i;
 const NOT_SPEND = "Quick add only logs money spent, so a refund or minus amount is not saved.";
-const INCOME = /\b(?:received|credited|earned|paid me|income(?!\s+tax))\b|\bgot\s+(?:rs\.?|inr)?[^a-z]*\bfrom\b/i;
+// Not a parcel that was received, nor medicine "got from Apollo"
+const INCOME =
+  /^(?!.*\b(?:parcel|order|courier|delivery|package|cod)\b).*(?:\b(?:received|credited|(?<!-)earned|paid me|income(?!\s+(?:tax|certificate)))\b|\bgot\s+(?:rs\.?|inr)?[^a-z]*\d[^a-z]*(?:rs\.?|rupees?|inr)?\s*\bfrom\b)/i;
 const NOT_INCOME = "Quick add only logs money spent, so money received is not saved.";
 const SPENT = /^(?:i\s+)?(?:spent|paid(?!\s+(?:leave|holiday|time off)))\b/i;
 const GIVEN = /^(?:i\s+)?(?:spent|paid|gave|sent)\b/i;
@@ -181,7 +183,7 @@ const DATE_ALL = new RegExp(`${DAY_MONTH}|${MONTH_DAY}|${NUMERIC}`, "gi");
 const TIME_SUFFIXED = String.raw`(?:(?:\bat|@)\s*)?(?<!\d[.:])\b(\d{1,2})(?:[.:]([0-5]\d))?\s*([ap])\.?m\b\.?`;
 const TIME_COLON = String.raw`(?:(?:\bat|@)\s*)?\b([01]?\d|2[0-3]):([0-5]\d)\b`;
 // Not in TIME_ALL: in Expense mode "at 4.50" can be the price
-const TIME_DOT = String.raw`(?:\bat|@)\s*([01]?\d|2[0-3])\.([0-5]\d)(?![.,:]?\d)`;
+const TIME_DOT = String.raw`(?:\bat|@)\s*([01]?\d|2[0-3])\.([0-5]\d)(?![.,:]?\d|\s*(?:%|per\s?cent))`;
 const TIME_AT = String.raw`(?:\bat|@)\s*(\d{1,2})(?!\d|[.,:]\d)`;
 const TIME_NOON = String.raw`(?:\bat\s+)?\bnoon\b`;
 const TIME_ALL = new RegExp(`${TIME_SUFFIXED}|${TIME_COLON}|${TIME_AT}|${TIME_NOON}`, "gi");
@@ -247,7 +249,7 @@ function readDate(text: string, todayKey: string): When {
     return { rest: cut(relative), date: addDays(todayKey, ahead) };
   }
 
-  const later = new RegExp(String.raw`\bin\s+${COUNT}\s+(day|week)s?\b(?:['’]?s?\s+time\b)?`, "i").exec(text);
+  const later = new RegExp(String.raw`(?<!\b(?:once|twice|times|steps|pages)\s)\bin\s+${COUNT}\s+(day|week)s?\b(?:['’]?s?\s+time\b)?`, "i").exec(text);
   const days = later ? countOf(later[1]) * (later[2].toLowerCase() === "week" ? 7 : 1) : 0;
   if (later && days <= 3660) return { rest: cut(later), date: addDays(todayKey, days) };
 
@@ -266,7 +268,7 @@ function readDate(text: string, todayKey: string): When {
 
 // What a bare pair may stand after or before when it means hours, unlike "chapters 3-4" and "10-12 eggs"
 const COUNTED =
-  /\b(?:chapters?|ch|pages?|pgs?|pp?|questions?|qs?|slides?|units?|lessons?|exercises?|problems?|episodes?|eps?|levels?|sections?|parts?|steps?|sets?|verses?|rows?|rooms?|flats?|floors?|ages?|aged|vol(?:ume)?s?|versions?|modules?|rounds?|weeks?|days?|grades?|sizes?|nos?|numbers?|items?|topics?|scored?|won|lost|on|by|due)\.?\s*$/i;
+  /\b(?:chapters?|ch|pages?|pgs?|pp?|questions?|qs?|slides?|units?|lessons?|exercises?|problems?|episodes?|eps?|levels?|sections?|parts?|steps?|sets?|verses?|rows?|rooms?|flats?|floors?|ages?|aged|vol(?:ume)?s?|versions?|modules?|rounds?|lectures?|assignments?|labs?|seasons?|ex|sums?|tables?|tasks?|invoices?|bugs?|prs?|drafts?|psalms?|weeks?|days?|grades?|sizes?|nos?|numbers?|items?|topics?|scored?|won|lost|on|by|due)\.?\s*$/i;
 const JOINED = new RegExp(
   String.raw`^\s*(?:$|[,.;:!?()]|\d|(?:with|at|in|on|for|and|by|then|this|next|every|the|today|tonight|tomorrow|tmrw|day\s+after|morning|afternoon|evening|night|${SHORT_DAY}|${DAY_NAMES.join("|")})\b)`,
   "i"
@@ -279,6 +281,8 @@ const AFTER_DAY = new RegExp(String.raw`\b(?:${SHORT_DAY})\s+$`, "i");
 
 /** Turns "Gym 6-7pm" into "Gym at 6:00pm" and 60 minutes. Null when no pair of numbers means hours. */
 function readRange(text: string, picked: boolean, todayKey: string): { rest: string; minutes: number } | null {
+  // "Move meeting from 3 to 5" names an old and a new time
+  if (/^(?:(?:move|reschedule|postpone|prepone|change|push|raise|increase|reduce|upgrade)\b|shift\s+(?!\d|from\b))/i.test(text)) return null;
   for (const m of text.matchAll(RANGE)) {
     const [all, lead, h1, m1, a1, h2, m2, a2] = m;
     const [from, to] = [Number(h1), Number(h2)];
@@ -333,11 +337,13 @@ interface Clock {
   small?: boolean;
 }
 
-/** Say which half of the day a bare hour is in. Buying breakfast is not having it. */
+/** Say which half of the day a bare hour is in. Buying breakfast or booking a dinner table is not having it. */
 const MORNING = /\bmorning\b/i;
 const EVENING = /\b(?:evening|afternoon|tonight|night)\b/i;
-const EARLY = /^(?!buy\b).*\b(?:breakfast|wake|waking|sunrise)\b/i;
-const LATE = /^(?!buy\b).*\b(?:dinner|supper)\b/i;
+const EARLY = /^(?!(?:buy|get|order|shop|plan|book|call)\b).*\b(?:breakfast|wake|waking|sunrise(?!\s+(?:hospital|apartments?)))\b/i;
+const LATE = /^(?!(?:buy|get|order|shop|plan|book|call|cancel|make)\b).*\b(?:dinner|supper)\b/i;
+// "tomorrow night" and "at 1 night", but not "night cream" or "night shift"
+const NIGHT = /(?:\b(?:at|today|tomorrow|tmrw|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)|\d(?:\s*[ap]\.?m\.?)?)\s+night\b/i;
 
 /**
  * A bare hour means the next sensible one: 1–7 is the afternoon or evening,
@@ -354,7 +360,7 @@ function readTime(
   const morning = MORNING.test(line);
   const evening = EVENING.test(line);
   const tonight = /\btonight\b/i.test(line);
-  const night = tonight || /\bnight\b/i.test(line);
+  const night = tonight || NIGHT.test(line);
   const cut = (m: RegExpExecArray) => text.slice(0, m.index) + " " + text.slice(m.index + m[0].length);
 
   const suffixed = new RegExp(TIME_SUFFIXED, "i").exec(text);
@@ -547,7 +553,11 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
   if (!spent && SPENT.test(text)) {
     // "spent 5 on chai" is money, "paid 2 bills" and "spent 3 nights in Goa" are not
     const said = bareAmount(text);
-    if (said && (said.amount >= 20 || JOINED.test(text.slice(said.end)))) spent = said;
+    // The amount comes right after the verb or ends the line: "paid invoice 4512" names no price
+    const lead = said ? text.slice(0, said.start) : "";
+    const first = lead.replace(SPENT, "").trim() === "";
+    const last = said && !text.slice(said.end).trim() && !/\b(?:no|number|invoice|via|in|at|to|of|class|room)\.?\s*$/i.test(lead);
+    if (said && (first ? said.amount >= 20 || JOINED.test(text.slice(said.end)) : last && said.amount >= 20)) spent = said;
   }
   if (spent) {
     // Money still to be paid is something to do, not something spent

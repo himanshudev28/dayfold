@@ -58,9 +58,9 @@ const DEMO_MONTHS = [
   { m: "Dec", count: 3 },
 ];
 
-/** The drawing on a trip's postcard: a beach for blue trips, hills for green ones, a palace for the rest. */
+/** The drawing on a trip's postcard: a beach for blue and coral trips, hills for green ones, a palace for the rest. */
 const postcardArt = (tone: ToneKey) =>
-  tone === "sky" || tone === "blue" ? "beach" : tone === "green" ? "hills" : "palace";
+  tone === "sky" || tone === "blue" || tone === "coral" ? "beach" : tone === "green" ? "hills" : "palace";
 
 interface WeekChip {
   id: string;

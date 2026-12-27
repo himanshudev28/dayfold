@@ -165,7 +165,8 @@ export function merge3(
     }
     const [mine, theirs] = [points(l), points(s)];
     if (mine !== undefined && theirs !== undefined) {
-      const total = mergeTotal(points(b), mine, theirs);
+      // Never below the start of level 1
+      const total = Math.max(100, mergeTotal(points(b), mine, theirs));
       Object.assign(out, { level: Math.floor(total / 100), xp: total % 100 });
     }
     // A jar is full at its target

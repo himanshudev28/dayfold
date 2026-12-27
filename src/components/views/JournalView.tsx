@@ -86,6 +86,8 @@ interface EntryDraft {
 interface GoodDraft {
   day: string;
   items: string[];
+  /** The kept list it was begun over. */
+  over?: string;
 }
 interface DraftKind<T> {
   name: string;
@@ -253,12 +255,14 @@ function GoodThings({
   onSave: (items: string[]) => void;
 }) {
   /** Text being typed and not kept yet. */
-  const [draft, setDraft] = useDraft(owner, GOOD);
+  const [typed, setDraft] = useDraft(owner, GOOD);
   /** The day whose kept list is open for changes. */
   const [editing, setEditing] = useState("");
   const [direction, setDirection] = useState(1);
   const today = offset === 0;
   const kept = saved.filter((s) => s.trim());
+  // A full list kept on another device meanwhile has no room for it, so that list is shown
+  const draft = typed && (kept.length < 3 || typed.over === saved.join("\n")) ? typed : null;
   const writing = draft !== null || editing === todayKey || kept.length === 0;
   const values = draft?.items ?? (editing === todayKey ? [0, 1, 2].map((i) => saved[i] ?? "") : ["", "", ""]);
   const filled = values.some((v) => v.trim());
@@ -383,7 +387,7 @@ function GoodThings({
                       onChange={(e) => {
                         const next = [...values];
                         next[i] = e.target.value;
-                        setDraft({ day: draft?.day ?? todayKey, items: next });
+                        setDraft({ day: draft?.day ?? todayKey, items: next, over: saved.join("\n") });
                       }}
                     />
                   </div>
