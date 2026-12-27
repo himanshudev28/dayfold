@@ -20,6 +20,7 @@ import { addDays, diffDays, fromKey, weekKeys, weekStart } from "@/lib/dates";
 import { recordFor, weekRecords } from "@/lib/day";
 import { formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
+import { useDialog } from "./useDialog";
 
 interface WeeklyReviewModalProps {
   open: boolean;
@@ -37,14 +38,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
     setMounted(true);
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  const ref = useDialog<HTMLDivElement>(open && mounted, onClose);
 
   if (!open || !mounted) return null;
 
@@ -91,7 +85,13 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
         onClick={onClose}
         className="absolute inset-0 bg-[#0e1530]/55 backdrop-blur-sm"
       />
-      <div className="relative z-10 flex max-h-full w-full max-w-[700px] flex-col overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Weekly review"
+        className="relative z-10 flex max-h-full w-full max-w-[700px] flex-col overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in"
+      >
         {/* Vibrant Gradient Header */}
         <div
           className="relative shrink-0 overflow-hidden px-6 pt-5 pb-5 text-white"
@@ -106,7 +106,8 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
                 <Sparkles className="h-3.5 w-3.5" />
                 WEEKLY REVIEW · STEP {step + 1} OF {STEPS.length}
               </div>
-              <h2 className="dl-font-display text-[36px] sm:text-[42px] leading-tight mt-1">
+              {/* Focus starts here, not on a button: a space typed early would press it */}
+              <h2 tabIndex={-1} data-autofocus className="dl-font-display text-[36px] sm:text-[42px] leading-tight mt-1 outline-none">
                 {step === 0
                   ? "Your week in numbers"
                   : step === 1

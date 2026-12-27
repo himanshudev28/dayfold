@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="file"]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = ["button", "[href]", 'input:not([type="file"])', "textarea", "select", "[tabindex]"]
+  .map((what) => `${what}:not([disabled]):not([tabindex="-1"])`)
+  .join(", ");
 
 /**
  * Dialog keyboard behaviour: focus moves in (to [data-autofocus] if there is

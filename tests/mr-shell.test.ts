@@ -279,3 +279,78 @@ describe("windows taller than the screen", () => {
     expect([has(card, "overflow-y-auto"), has(card, "max-h-[calc(100dvh-24px)]")]).toEqual([true, true]);
   });
 });
+
+/** A button on the page, and next to it the window it opens. */
+function Opener({ children }: Props) {
+  return React.createElement(
+    React.Fragment,
+    null,
+    React.createElement("button", { type: "button", id: "opener" }),
+    children as React.ReactNode,
+  );
+}
+const showFromButton = (component: unknown, props: Props = {}) => {
+  show(Opener);
+  find("button").focus();
+  root = () => React.createElement(Opener, null, React.createElement(component as React.FC, props));
+  draw();
+};
+const dialog = () => find('[aria-modal="true"]');
+const focused = () => doc.activeElement;
+
+describe("windows over the page", () => {
+  const windows: [string, () => { close: ReturnType<typeof vi.fn>; hide: () => void }][] = [
+    [
+      "Close the day",
+      () => {
+        const close = vi.fn();
+        planner.now = { ...planner.now, closeDayOpen: true, setCloseDayOpen: close };
+        showFromButton(CloseDayModal);
+        return { close, hide: () => ((planner.now = { ...planner.now, closeDayOpen: false }), draw()) };
+      },
+    ],
+    [
+      "Weekly review",
+      () => {
+        const close = vi.fn();
+        const at = { open: true };
+        const Review = () => React.createElement(WeeklyReviewModal, { open: at.open, onClose: close });
+        showFromButton(Review);
+        return { close, hide: () => ((at.open = false), draw()) };
+      },
+    ],
+  ];
+  for (const [name, open] of windows) {
+    it(`${name}: keeps N and Cmd+K from opening a window behind it`, () => {
+      open();
+      expect(dialog().props["aria-label"]).toBe(name);
+      expect(dialog().props.role).toBe("dialog");
+      expect(inside(dialog())).toContain(focused());
+      press("n");
+      press("k", { metaKey: true });
+      press("k", { ctrlKey: true });
+      expect(shortcuts).toEqual([]);
+    });
+
+    it(`${name}: Escape closes it alone and gives the focus back`, () => {
+      const { close, hide } = open();
+      press("Escape");
+      expect(close).toHaveBeenCalledOnce();
+      expect(shortcuts).toEqual([]);
+      hide();
+      expect(focused().props.id).toBe("opener");
+    });
+  }
+
+  it("lets a space typed too early do nothing, instead of closing the window", () => {
+    windows[0][1]();
+    expect(focused().tag).toBe("h2");
+  });
+
+  it("reaches the text box with Tab, and stays inside", () => {
+    windows[0][1]();
+    const stops = Array.from({ length: 8 }, () => (press("Tab"), focused()));
+    expect(stops.map((b) => b.tag)).toContain("textarea");
+    expect(stops.every((b) => inside(dialog()).includes(b))).toBe(true);
+  });
+});

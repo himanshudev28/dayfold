@@ -34,6 +34,7 @@ import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib
 import { parseQuickAdd as readQuickAdd } from "@/lib/quickAdd";
 import { usePlanner } from "@/lib/store";
 import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
+import { useDialog } from "./useDialog";
 
 const QUICK_MODES = [
   { id: "Auto", icon: Sparkles },
@@ -488,6 +489,7 @@ export function CloseDayModal() {
     usePlanner();
   const [reflection, setReflection] = useState("");
   const [stage, setStage] = useState<"winding" | "summary">("winding");
+  const ref = useDialog<HTMLDivElement>(closeDayOpen, () => setCloseDayOpen(false));
 
   useEffect(() => {
     if (!closeDayOpen) {
@@ -521,7 +523,13 @@ export function CloseDayModal() {
         onClick={() => setCloseDayOpen(false)}
         className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
       />
-      <div className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Close the day"
+        className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in"
+      >
         {/* Landscape Winding-down header */}
         <div className="dl-light relative h-[220px] sm:h-[260px] overflow-hidden">
           <svg viewBox="0 0 900 320" preserveAspectRatio="xMidYMax slice" className="h-full w-full block">
@@ -560,7 +568,12 @@ export function CloseDayModal() {
                 <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-white/90">
                   CLOSING THE DAY
                 </div>
-                <h2 className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm">
+                {/* Focus starts here, not on a button: a space typed early would press it */}
+                <h2
+                  tabIndex={-1}
+                  data-autofocus
+                  className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm outline-none"
+                >
                   {stage === "winding" ? "Winding down…" : greetName ? `Good night, ${greetName}.` : "Good night."}
                 </h2>
               </div>
