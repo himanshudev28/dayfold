@@ -6,7 +6,7 @@ import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat,
 import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
-import { billDue } from "./billDue";
+import { addMonths, billDue, dueIn, paidUpTo } from "./billDue";
 import { CURRENCY, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
@@ -121,6 +121,15 @@ function spendTrend(state: PlannerState, todayKey: string) {
   };
 }
 
+/** "3 mo to go · Mar 2027" at the jar's monthly pace, or nothing when it has none. */
+function timeToGo(jar: SavingsJar, todayKey: string) {
+  if (jar.saved >= jar.target) return "Goal reached";
+  if (!(jar.monthly > 0)) return "";
+  const months = Math.ceil((jar.target - jar.saved) / jar.monthly);
+  const full = `${addMonths(monthKey(todayKey), months)}-01`;
+  return `${months} mo to go · ${formatMonth(full).slice(0, 3)} ${full.slice(0, 4)}`;
+}
+
 /** Reads "4.5", "₹1,20,000", "Rs. 250", "250 rupees" or "1,50" (decimal comma). A typed $ still counts. Anything else is 0, which keeps Log disabled. */
 function parseAmount(text: string) {
   let t = text.trim().replace(/^(₹|rs\.?|inr|\$)\s*/i, "").replace(/\s*rupees?$/i, "");
@@ -191,16 +200,24 @@ export function MoneyView() {
             <PiggyBank className="dl-hop-icon h-4 w-4" />
           </span>
           <span className="text-[13px] leading-tight">
-            <b className="text-[15px]">
-              <CountUp value={(saved / Math.max(1, target)) * 100} />%
-            </b>{" "}
-            of all goals saved
+            {state.savingsJars.length > 0 ? (
+              <>
+                <b className="text-[15px]">
+                  <CountUp value={(saved / Math.max(1, target)) * 100} />%
+                </b>{" "}
+                of all goals saved
+              </>
+            ) : (
+              "No savings goals yet"
+            )}
             <span className="block text-[11.5px] text-[var(--dl-ink-3)]">
-              {!nextBill
-                ? "Every bill is paid"
-                : daysUntil(nextBill) < 0
-                  ? `${nextBill.name} is overdue`
-                  : `Next bill: ${nextBill.name}, in ${daysUntil(nextBill)}d`}
+              {!state.bills.length
+                ? "No bills yet"
+                : !nextBill
+                  ? "Every bill is paid"
+                  : daysUntil(nextBill) < 0
+                    ? `${nextBill.name} is overdue`
+                    : `Next bill: ${nextBill.name}, in ${daysUntil(nextBill)}d`}
             </span>
           </span>
         </div>
@@ -418,7 +435,11 @@ export function MoneyView() {
           icon={BellRing}
           tone="sun"
           title="Bills & subscriptions"
-          sub={`${formatMoney(billsTotal)} a month · subscriptions ${formatMoney(subsTotal)}`}
+          sub={
+            state.bills.length
+              ? `${formatMoney(billsTotal)} a month · subscriptions ${formatMoney(subsTotal)}`
+              : "No bills yet."
+          }
           right={
             dueSoon > 0 && (
               <span className="dl-chip dl-chip-coral h-7 px-3 text-[12px]">
@@ -428,153 +449,165 @@ export function MoneyView() {
             )
           }
         />
-        <div className="dl-fade-x -mx-5 overflow-x-auto px-5 pb-2 sm:-mx-6 sm:px-6">
-          <div className="flex min-w-max gap-1.5">
-            {strip.map((d, i) => {
-              const today = i === 0;
-              const due = state.bills.filter((b) => billDue(b, d.key).date === d.key);
-              const weekend = d.weekday === 0 || d.weekday === 6;
-              return (
-                <div key={i} className="flex w-[46px] flex-col items-center">
-                  <div className="flex h-[38px] flex-col-reverse items-center gap-1 pb-1.5">
-                    {due.map((b, k) => (
-                      <motion.span
-                        key={b.id}
-                        title={`${b.name} · ${formatMoney(b.amount)}`}
-                        initial={{ y: -14, opacity: 0 }}
-                        animate={{ y: 0, opacity: b.paid ? 0.5 : 1, scale: billHover === b.id ? 1.25 : 1 }}
-                        transition={{
-                          type: "spring",
-                          stiffness: 300,
-                          damping: 16,
-                          delay: 0.1 + (i + k) * 0.02,
-                          scale: { type: "spring", stiffness: 420, damping: 15 },
+        {state.bills.length > 0 && (
+          <>
+            <div className="dl-fade-x -mx-5 overflow-x-auto px-5 pb-2 sm:-mx-6 sm:px-6">
+              <div className="flex min-w-max gap-1.5">
+                {strip.map((d, i) => {
+                  const today = i === 0;
+                  // Ticked only where that day's own payment has been made
+                  const due = state.bills
+                    .filter((b) => dueIn(b, monthKey(d.key)) === d.key)
+                    .map((b) => ({ ...b, paid: monthKey(d.key) <= paidUpTo(b, todayKey) }));
+                  const weekend = d.weekday === 0 || d.weekday === 6;
+                  return (
+                    <div key={i} className="flex w-[46px] flex-col items-center">
+                      <div className="flex h-[38px] flex-col-reverse items-center gap-1 pb-1.5">
+                        {due.map((b, k) => (
+                          <motion.span
+                            key={b.id}
+                            title={`${b.name} · ${formatMoney(b.amount)}`}
+                            initial={{ y: -14, opacity: 0 }}
+                            animate={{ y: 0, opacity: b.paid ? 0.5 : 1, scale: billHover === b.id ? 1.25 : 1 }}
+                            transition={{
+                              type: "spring",
+                              stiffness: 300,
+                              damping: 16,
+                              delay: 0.1 + (i + k) * 0.02,
+                              scale: { type: "spring", stiffness: 420, damping: 15 },
+                            }}
+                            className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-sm"
+                            style={{ background: toneGradient(billLook(b.id).tone) }}
+                          >
+                            {b.paid ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : b.initial}
+                          </motion.span>
+                        ))}
+                      </div>
+                      <div
+                        className="flex w-full flex-col items-center rounded-2xl py-1.5"
+                        style={{
+                          background: today
+                            ? "var(--dl-primary)"
+                            : due.length
+                              ? "var(--dl-amber-soft)"
+                              : weekend
+                                ? "var(--dl-surface-2)"
+                                : undefined,
+                          color: today ? "#fff" : "var(--dl-ink)",
+                          border: today ? "none" : "1px solid var(--dl-line)",
                         }}
-                        className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-bold text-white shadow-sm"
-                        style={{ background: toneGradient(billLook(b.id).tone) }}
                       >
-                        {b.paid ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : b.initial}
-                      </motion.span>
-                    ))}
-                  </div>
-                  <div
-                    className="flex w-full flex-col items-center rounded-2xl py-1.5"
-                    style={{
-                      background: today
-                        ? "var(--dl-primary)"
-                        : due.length
-                          ? "var(--dl-amber-soft)"
-                          : weekend
-                            ? "var(--dl-surface-2)"
-                            : undefined,
-                      color: today ? "#fff" : "var(--dl-ink)",
-                      border: today ? "none" : "1px solid var(--dl-line)",
-                    }}
-                  >
-                    <span className="text-[10px] font-semibold" style={{ color: today ? "#ffffffcc" : "var(--dl-ink-3)" }}>
-                      {WEEKDAYS[d.weekday]}
-                    </span>
-                    <span className="text-[14px] font-semibold tabular-nums">{d.day}</span>
-                  </div>
-                  {d.first && (
-                    <span className="mt-1 text-[9.5px] font-bold tracking-wider text-[var(--dl-ink-3)] uppercase">Jan</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                        <span className="text-[10px] font-semibold" style={{ color: today ? "#ffffffcc" : "var(--dl-ink-3)" }}>
+                          {WEEKDAYS[d.weekday]}
+                        </span>
+                        <span className="text-[14px] font-semibold tabular-nums">{d.day}</span>
+                      </div>
+                      {d.first && (
+                        <span className="mt-1 text-[9.5px] font-bold tracking-wider text-[var(--dl-ink-3)] uppercase">
+                          {formatMonth(d.key).slice(0, 3)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
-        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-x-6 border-t border-[var(--dl-line)] sm:grid-cols-2 lg:grid-cols-3">
-          {billRows.map((b) => {
-            const look = billLook(b.id);
-            return (
-              <motion.div
-                layout="position"
-                key={b.id}
-                transition={{ type: "spring", stiffness: 320, damping: 32 }}
-                onMouseEnter={() => setBillHover(b.id)}
-                onMouseLeave={() => setBillHover(null)}
-                className="relative flex min-h-[60px] items-center gap-3 border-b border-[var(--dl-line)] py-2.5"
-              >
-                <span
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
-                  style={{
-                    background: `var(--dl-soft-${look.tone})`,
-                    color: look.tone === "ink" ? "var(--dl-slate)" : `var(--dl-tone-${look.tone})`,
-                  }}
-                >
-                  {look.sub ? <Repeat className="h-4 w-4" /> : <span className="text-[13px] font-bold">{b.initial}</span>}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={`truncate text-[13.5px] font-semibold ${b.paid ? "text-[var(--dl-ink-3)] line-through" : ""}`}
+            <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-x-6 border-t border-[var(--dl-line)] sm:grid-cols-2 lg:grid-cols-3">
+              {billRows.map((b) => {
+                const look = billLook(b.id);
+                return (
+                  <motion.div
+                    layout="position"
+                    key={b.id}
+                    transition={{ type: "spring", stiffness: 320, damping: 32 }}
+                    onMouseEnter={() => setBillHover(b.id)}
+                    onMouseLeave={() => setBillHover(null)}
+                    className="relative flex min-h-[60px] items-center gap-3 border-b border-[var(--dl-line)] py-2.5"
                   >
-                    {b.name}
-                  </p>
-                  <p
-                    className="truncate text-[12px]"
-                    style={{ color: !b.paid && daysUntil(b) <= 3 ? "var(--dl-coral)" : "var(--dl-ink-3)" }}
-                  >
-                    {b.paid ? "Paid for this cycle" : billDue(b, todayKey).label} · {formatMoney(b.amount)}
-                  </p>
-                </div>
-                <AnimatePresence initial={false}>
-                  {b.paid && (
-                    <motion.span
-                      aria-hidden="true"
-                      initial={{ scale: 2.2, opacity: 0, rotate: -24 }}
-                      animate={{ scale: 1, opacity: 0.9, rotate: -16 }}
-                      exit={{ opacity: 0, scale: 0.8 }}
-                      transition={{ type: "spring", stiffness: 420, damping: 18 }}
-                      className="pointer-events-none absolute top-1 right-[70px] rounded-md border-2 bg-white/70 px-2 py-0.5 text-[11px] font-extrabold tracking-[0.2em]"
-                      style={{ borderColor: "var(--dl-mint)", color: "var(--dl-mint)" }}
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px]"
+                      style={{
+                        background: `var(--dl-soft-${look.tone})`,
+                        color: look.tone === "ink" ? "var(--dl-slate)" : `var(--dl-tone-${look.tone})`,
+                      }}
                     >
-                      PAID
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-                <button
-                  type="button"
-                  aria-pressed={b.paid}
-                  aria-label={b.paid ? `${b.name} paid. Mark as not paid` : `Mark ${b.name} as paid`}
-                  onClick={(e) => {
-                    payBill(b.id);
-                    if (!b.paid) triggerBurst(e, "Paid!", 780);
-                  }}
-                  className="dl-btn dl-btn-sm shrink-0"
-                  style={
-                    b.paid
-                      ? { background: "var(--dl-mint-soft)", border: "1px solid transparent", color: "var(--dl-mint)" }
-                      : { background: "var(--dl-surface)", border: "1px solid var(--dl-line)", color: "var(--dl-ink)" }
-                  }
-                >
-                  {b.paid ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                      Paid
-                    </>
-                  ) : (
-                    "Mark as paid"
-                  )}
-                </button>
-              </motion.div>
-            );
-          })}
-        </div>
+                      {look.sub ? <Repeat className="h-4 w-4" /> : <span className="text-[13px] font-bold">{b.initial}</span>}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`truncate text-[13.5px] font-semibold ${b.paid ? "text-[var(--dl-ink-3)] line-through" : ""}`}
+                      >
+                        {b.name}
+                      </p>
+                      <p
+                        className="truncate text-[12px]"
+                        style={{ color: !b.paid && daysUntil(b) <= 3 ? "var(--dl-coral)" : "var(--dl-ink-3)" }}
+                      >
+                        {b.paid ? "Paid for this cycle" : billDue(b, todayKey).label} · {formatMoney(b.amount)}
+                      </p>
+                    </div>
+                    <AnimatePresence initial={false}>
+                      {b.paid && (
+                        <motion.span
+                          aria-hidden="true"
+                          initial={{ scale: 2.2, opacity: 0, rotate: -24 }}
+                          animate={{ scale: 1, opacity: 0.9, rotate: -16 }}
+                          exit={{ opacity: 0, scale: 0.8 }}
+                          transition={{ type: "spring", stiffness: 420, damping: 18 }}
+                          className="pointer-events-none absolute top-1 right-[70px] rounded-md border-2 bg-white/70 px-2 py-0.5 text-[11px] font-extrabold tracking-[0.2em]"
+                          style={{ borderColor: "var(--dl-mint)", color: "var(--dl-mint)" }}
+                        >
+                          PAID
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
+                    <button
+                      type="button"
+                      aria-pressed={b.paid}
+                      aria-label={b.paid ? `${b.name} paid. Mark as not paid` : `Mark ${b.name} as paid`}
+                      onClick={(e) => {
+                        payBill(b.id);
+                        if (!b.paid) triggerBurst(e, "Paid!", 780);
+                      }}
+                      className="dl-btn dl-btn-sm shrink-0"
+                      style={
+                        b.paid
+                          ? { background: "var(--dl-mint-soft)", border: "1px solid transparent", color: "var(--dl-mint)" }
+                          : { background: "var(--dl-surface)", border: "1px solid var(--dl-line)", color: "var(--dl-ink)" }
+                      }
+                    >
+                      {b.paid ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                          Paid
+                        </>
+                      ) : (
+                        "Mark as paid"
+                      )}
+                    </button>
+                  </motion.div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Savings jars */}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 sm:grid-cols-3">
-        {state.savingsJars.map((jar) => (
-          <Jar
-            key={jar.id}
-            jar={jar}
-            onDeposit={(n) => depositJar(jar.id, n)}
-            onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
-          />
-        ))}
-      </div>
+      {state.savingsJars.length > 0 && (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 sm:grid-cols-3">
+          {state.savingsJars.map((jar) => (
+            <Jar
+              key={jar.id}
+              jar={jar}
+              note={timeToGo(jar, todayKey)}
+              onDeposit={(n) => depositJar(jar.id, n)}
+              onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Six months of spending */}
       <div className={CARD}>
@@ -732,10 +765,12 @@ const JAR_FOAM: Partial<Record<ToneKey, string>> = { sky: "#bfe6ff", violet: "#d
 
 function Jar({
   jar,
+  note,
   onDeposit,
   onOpenPlans,
 }: {
   jar: SavingsJar;
+  note: string;
   onDeposit: (amount: number) => void;
   onOpenPlans?: () => void;
 }) {
@@ -765,8 +800,7 @@ function Jar({
         title={jar.name}
         sub={
           <>
-            {/* The seed text ends in a cut-off "G..." where the live demo has a link */}
-            {jar.subtitle.replace(/ · G\.\.\.$/, "")}
+            {note}
             {onOpenPlans && (
               // A link rather than a button, so the line can cut off mid-text when the card is narrow
               <a

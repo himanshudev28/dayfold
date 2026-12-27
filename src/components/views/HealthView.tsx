@@ -168,7 +168,8 @@ export function HealthView() {
   const doneSets = state.exercises.reduce((s, e) => s + e.sets.filter(Boolean).length, 0);
   // The dial starts from the last times set; they count only once set today
   const sleptToday = state.sleepSetOn === todayKey;
-  const sleepMin = sleptToday ? (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440 : 0;
+  const planMin = (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440;
+  const sleepMin = sleptToday ? planMin : 0;
   const stepFrac = Math.min(1, state.steps / state.stepsGoal);
 
   const todayIdx = weekdayIndex(todayKey);
@@ -221,9 +222,10 @@ export function HealthView() {
 
   const groceries = useMemo(() => {
     const needed = new Set(WEEK_MEALS.filter((m) => meals.includes(m.id)).flatMap((m) => m.ingredients));
-    return state.groceries
-      .filter((g) => needed.has(g.text))
-      .sort((a, b) => a.text.localeCompare(b.text));
+    // A fresh planner has no saved item to hold the tick, so `saved` may be missing
+    return [...needed]
+      .sort((a, b) => a.localeCompare(b))
+      .map((text) => ({ text, saved: state.groceries.find((g) => g.text === text) }));
   }, [meals, state.groceries]);
 
   useEffect(() => {
@@ -521,7 +523,11 @@ export function HealthView() {
             })}
           </div>
           <p className="mt-2 text-center text-[12px] text-[var(--dl-ink-3)]">
-            Last glass {state.waterLastTime} · tap the bottle for another
+            {!state.waterGlasses
+              ? "No water yet today · tap the bottle for your first glass"
+              : state.waterLastTime
+                ? `Last glass ${state.waterLastTime} · tap the bottle for another`
+                : "Tap the bottle for another"}
           </p>
         </div>
 
@@ -938,7 +944,7 @@ export function HealthView() {
                 fill="var(--dl-ink)"
                 style={{ fontFamily: "var(--font-dl-display)" }}
               >
-                {Math.floor(sleepMin / 60)}h {sleepMin % 60}m
+                {Math.floor(planMin / 60)}h {planMin % 60}m
               </text>
               <text x="170" y="166" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--dl-ink-3)">
                 {formatHHMM(state.sleepBedMin)} → {formatHHMM(state.sleepWakeMin)}
@@ -965,9 +971,20 @@ export function HealthView() {
                 <Sun className="h-3 w-3" />
                 Wake {formatHHMM(state.sleepWakeMin)}
               </span>
-              <span className={`dl-chip ${sleepMin >= 420 ? "dl-chip-mint" : "dl-chip-coral"}`}>
-                {sleepMin >= 420 ? "On target" : "A bit short"}
-              </span>
+              {sleptToday ? (
+                <span className={`dl-chip ${planMin >= 420 ? "dl-chip-mint" : "dl-chip-coral"}`}>
+                  {planMin >= 420 ? "On target" : "A bit short"}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  title="Tap to keep these times for tonight"
+                  onClick={() => setSleepTimes(state.sleepBedMin, state.sleepWakeMin)}
+                  className="dl-chip dl-chip-grey cursor-pointer"
+                >
+                  Not set yet
+                </button>
+              )}
             </div>
           </div>
 
@@ -1161,7 +1178,9 @@ export function HealthView() {
             sub="Tap a meal to add it to the list"
             right={
               <span className="dl-chip dl-chip-grey tabular-nums">
-                {groceries.filter((g) => g.done).length}/{groceries.length} in basket
+                {groceries.some((g) => !g.saved)
+                  ? `${groceries.length} to buy`
+                  : `${groceries.filter((g) => g.saved?.done).length}/${groceries.length} in basket`}
               </span>
             }
           />
@@ -1184,7 +1203,7 @@ export function HealthView() {
                 >
                   <p
                     className="text-[11px] font-bold tracking-wider uppercase"
-                    style={{ color: m.id === "sat" ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
+                    style={{ color: m.id === WEEK_MEALS[todayIdx].id ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
                   >
                     {m.d}
                   </p>
@@ -1199,42 +1218,49 @@ export function HealthView() {
               );
             })}
           </div>
-          <p className="dl-eyebrow mt-4 mb-2">Grocery list · made from the plan · shared with Family</p>
+          <p className="dl-eyebrow mt-4 mb-2">Grocery list · made from the plan</p>
           {groceries.length === 0 && (
             <p className="py-3 text-[13px] text-[var(--dl-ink-3)]">Tap a meal above and its groceries land here.</p>
           )}
           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
             <AnimatePresence initial={false} mode="popLayout">
-              {groceries.map((g) => (
+              {groceries.map(({ text, saved }) => (
                 <motion.div
                   layout
-                  key={g.id}
+                  key={text}
                   className="min-w-0"
                   initial={{ opacity: 0, scale: 0.95 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
                   transition={{ type: "spring", stiffness: 360, damping: 30 }}
                 >
-                  <button
-                    type="button"
-                    aria-pressed={g.done}
-                    onClick={(e) => {
-                      toggleGrocery(g.id);
-                      if (!g.done) triggerBurst(e, "In the basket", 740);
-                    }}
-                    className="dl-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--dl-surface-2)]"
-                  >
-                    <span className="dl-check" data-on={g.done}>
-                      {g.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-                    </span>
-                    <span
-                      className={`truncate text-[13.5px] ${
-                        g.done ? "text-[var(--dl-ink-3)] line-through" : "font-medium"
-                      }`}
+                  {saved ? (
+                    <button
+                      type="button"
+                      aria-pressed={saved.done}
+                      onClick={(e) => {
+                        toggleGrocery(saved.id);
+                        if (!saved.done) triggerBurst(e, "In the basket", 740);
+                      }}
+                      className="dl-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--dl-surface-2)]"
                     >
-                      {g.text}
-                    </span>
-                  </button>
+                      <span className="dl-check" data-on={saved.done}>
+                        {saved.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                      </span>
+                      <span
+                        className={`truncate text-[13.5px] ${
+                          saved.done ? "text-[var(--dl-ink-3)] line-through" : "font-medium"
+                        }`}
+                      >
+                        {text}
+                      </span>
+                    </button>
+                  ) : (
+                    <p className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-[13.5px] font-medium">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--dl-mint)]" />
+                      <span className="truncate">{text}</span>
+                    </p>
+                  )}
                 </motion.div>
               ))}
             </AnimatePresence>
