@@ -9,7 +9,7 @@ import { formatDayMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
 import { greetingAt, sceneAt } from "@/lib/scene";
 import { formatClock, formatDuration, getDayStatus } from "@/lib/schedule";
-import { SceneMode, ScheduleBlock } from "@/lib/types";
+import { CalendarEvent, SceneMode, ScheduleBlock } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 
 const SCENE_CONFIG: Record<
@@ -88,6 +88,28 @@ function describeArc(cx: number, cy: number, r: number, startH: number, endH: nu
   const delta = ((endH - startH) % 24 + 24) % 24;
   const large = delta > 12 ? 1 : 0;
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+/**
+ * Today's timed calendar events in the shape of blocks, so that they count as
+ * part of the day. They carry no length: each is an hour, as in the Calendar.
+ */
+export function todaysEvents(events: CalendarEvent[], todayKey: string): ScheduleBlock[] {
+  return events.flatMap((e) => {
+    if (e.date !== todayKey || !e.time) return [];
+    const [h, m] = e.time.split(":").map(Number);
+    const startMin = h * 60 + m;
+    return {
+      id: e.id,
+      title: e.title,
+      startMin,
+      durationMin: Math.min(60, 24 * 60 - startMin),
+      subtitle: "Calendar",
+      tone: e.tone,
+      category: e.category,
+      done: e.done,
+    };
+  });
 }
 
 const CORAL = "#e5486a";
@@ -191,6 +213,7 @@ export function HeroScene() {
     cycleWeather,
     setCloseDayOpen,
     setSelectedBlockId,
+    setActiveView,
     todayKey,
     greetName,
   } = usePlanner();
@@ -217,16 +240,22 @@ export function HeroScene() {
   const nowDot = arcPoint(dialCx, dialCy, dialR, effectiveHour);
   const nowLineEnd = arcPoint(dialCx, dialCy, 94.5, effectiveHour);
 
-  const live = getDayStatus(state.blocks, liveNowMin);
+  const events = todaysEvents(state.calendarEvents, todayKey);
+  const plan = [...state.blocks, ...events];
+  const live = getDayStatus(plan, liveNowMin);
   const blocksLeft = live.ahead.length;
+  const noun = events.length > 0 ? "thing" : "block";
+  // An event has no drawer of its own: it is changed in the Calendar
+  const openItem = (id: string) =>
+    events.some((e) => e.id === id) ? setActiveView("calendar") : setSelectedBlockId(id);
 
   // A previewed scene is staged, so it always pins a block; the live one is
   // allowed to have no active block (free time).
-  const dial = getDayStatus(state.blocks, nowMin);
+  const dial = getDayStatus(plan, nowMin);
   const activeBlock =
     dial.current ||
     (isLive ? undefined : state.blocks.find((b) => b.id === cfg.activeBlockId));
-  const hoveredBlock = state.blocks.find((b) => b.id === hoveredBlockId);
+  const hoveredBlock = plan.find((b) => b.id === hoveredBlockId);
   const readoutBlock = hoveredBlock || activeBlock;
   const readout = readoutBlock
     ? blockReadout(readoutBlock, nowMin)
@@ -238,7 +267,7 @@ export function HeroScene() {
   const habitsLeft = state.habits.length - habitsDone;
   const calmLines = [
     blocksLeft > 0
-      ? `${blocksLeft} ${blocksLeft === 1 ? "block" : "blocks"} still ahead. The dial shows where each one sits.`
+      ? `${blocksLeft} ${blocksLeft === 1 ? noun : `${noun}s`} still ahead. The dial shows where each one sits.`
       : "Nothing left on the dial. The rest of the day is yours.",
     "Hover an arc on the dial to see that block.",
     habitsLeft > 0
@@ -603,8 +632,8 @@ export function HeroScene() {
               {
                 label: "LEFT",
                 num: blocksLeft,
-                total: state.blocks.length,
-                pct: (blocksLeft / Math.max(1, state.blocks.length)) * 100,
+                total: plan.length,
+                pct: (blocksLeft / Math.max(1, plan.length)) * 100,
                 targetId: "today-timeline",
               },
               {
@@ -749,7 +778,7 @@ export function HeroScene() {
             </text>
 
             {/* Interactive Block Arcs with wide transparent hit target + halo + hover expand */}
-            {state.blocks.map((b) => {
+            {plan.map((b) => {
               const startH = b.startMin / 60;
               const endH = (b.startMin + b.durationMin) / 60;
               const isNowActive = b.id === activeBlock?.id;
@@ -768,7 +797,7 @@ export function HeroScene() {
                   onMouseEnter={() => setHoveredBlockId(b.id)}
                   onMouseLeave={() => setHoveredBlockId(null)}
                   onClick={(e) => {
-                    setSelectedBlockId(b.id);
+                    openItem(b.id);
                     triggerBurst(e, b.title, 740);
                   }}
                 >
@@ -849,7 +878,7 @@ export function HeroScene() {
           <button
             type="button"
             onClick={() => {
-              if (readout.block) setSelectedBlockId(readout.block.id);
+              if (readout.block) openItem(readout.block.id);
               else scrollToSection("today-timeline");
             }}
             className="absolute inset-[22%] flex flex-col items-center justify-center rounded-full text-center px-3 cursor-pointer"

@@ -43,14 +43,14 @@ import {
 } from "@/lib/schedule";
 import { useLocalFile } from "@/components/books/useLocalFile";
 import { TONE_HEX } from "@/lib/seed";
-import { WEEKDAY_SHORT, addDays, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
+import { WEEKDAY_SHORT, addDays, formatDayMonth, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
 import { recordFor, weekRecords } from "@/lib/day";
 import { billDue } from "./billDue";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatMoney } from "@/lib/money";
 import { ScheduleBlock, ToneKey, ViewId } from "@/lib/types";
-import { HeroScene } from "./HeroScene";
+import { HeroScene, todaysEvents } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { announce } from "@/components/shared/announce";
 
@@ -109,18 +109,23 @@ interface DragPreview {
  */
 function DayTimeline({
   blocks,
+  events,
   nowMin,
   nowLabel,
   currentId,
   onMove,
   onOpen,
+  onOpenEvent,
 }: {
   blocks: ScheduleBlock[];
+  /** From the Calendar: shown in their place, but not moved here. */
+  events: ScheduleBlock[];
   nowMin: number;
   nowLabel: string;
   currentId?: string;
   onMove: (id: string, startMin: number) => void;
   onOpen: (id: string) => void;
+  onOpenEvent: () => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -270,14 +275,14 @@ function DayTimeline({
 
   const laneById: Record<string, number> = {};
   const laneEnds: number[] = [];
-  const laneOrder = [...blocks].sort((a, z) => {
+  const laneOrder = [...blocks, ...events].sort((a, z) => {
     const as = dragPreview?.id === a.id ? dragPreview.previewStart : a.startMin;
     const zs = dragPreview?.id === z.id ? dragPreview.previewStart : z.startMin;
     if (as !== zs) return as - zs;
     return a.id.localeCompare(z.id);
   });
   for (const b of laneOrder) {
-    const start = dragPreview?.id === b.id ? dragPreview.previewStart : b.startMin;
+    const start = dragPreview?.id === b.id ? dragPreview.previewStart : Math.max(b.startMin, DAY_START_MIN);
     const end = start + Math.max(b.durationMin, MIN_BLOCK_MIN);
     let lane = laneEnds.findIndex((le) => le <= start);
     if (lane === -1) {
@@ -443,6 +448,32 @@ function DayTimeline({
             </React.Fragment>
           );
         })}
+
+        {events.map((e) => (
+          <button
+            key={e.id}
+            type="button"
+            onClick={onOpenEvent}
+            aria-label={`${e.title}, ${formatClock(e.startMin)}, from the Calendar`}
+            title={`${e.title} (${formatClock(e.startMin)}) · Tap to open the Calendar`}
+            className={`absolute h-[66px] cursor-pointer overflow-hidden rounded-[18px] border px-3 py-2.5 text-left ${
+              e.done || e.startMin + e.durationMin <= nowMin ? "opacity-60" : ""
+            }`}
+            style={{
+              top: `${LANE_TOP + (laneById[e.id] ?? 0) * LANE_STRIDE}px`,
+              // One before 06:00 waits at the start of the track
+              left: pct(Math.max(0, e.startMin - DAY_START_MIN)),
+              width: `max(${MIN_BLOCK_PX}px, calc(${pct(e.durationMin)} - 4px))`,
+              background: `var(--dl-soft-${e.tone})`,
+              borderColor: `color-mix(in srgb, var(--dl-tone-${e.tone}) 30%, transparent)`,
+              color: `var(--dl-tone-${e.tone})`,
+              transition: "top 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
+          >
+            <span className="line-clamp-2 text-[12px] leading-tight font-semibold">{e.title}</span>
+            <span className="mt-0.5 block truncate text-[10.5px] opacity-80">{formatClock(e.startMin)} · Calendar</span>
+          </button>
+        ))}
 
         {/* Current time: the line marks the exact minute, the pill stays inside the track */}
         {nowMin >= DAY_START_MIN && (
@@ -879,6 +910,8 @@ export function TodayView() {
     updateBookPage,
     moveBlock,
     setSelectedBlockId,
+    toggleCalendarEvent,
+    moveCalendarEvent,
   } = usePlanner();
 
   const [newTask, setNewTask] = useState("");
@@ -887,10 +920,11 @@ export function TodayView() {
 
   const now = useNow(60 * 1000);
   const liveNowMin = now.getHours() * 60 + now.getMinutes();
-  const day = getDayStatus(state.blocks, liveNowMin);
-  const plannedMin = state.blocks.reduce((sum, b) => sum + b.durationMin, 0);
-  const freeMin =
-    DAY_END_MIN - DAY_START_MIN - coveredMinutes(state.blocks, DAY_START_MIN, DAY_END_MIN);
+  const events = todaysEvents(state.calendarEvents, todayKey);
+  const plan = [...state.blocks, ...events];
+  const day = getDayStatus(plan, liveNowMin);
+  const plannedMin = plan.reduce((sum, b) => sum + b.durationMin, 0);
+  const freeMin = DAY_END_MIN - DAY_START_MIN - coveredMinutes(plan, DAY_START_MIN, DAY_END_MIN);
   const moodColor = state.todayMood !== null ? MOOD_COLORS[state.todayMood] : null;
 
   // One bar per day of this week, from the day records
@@ -920,8 +954,13 @@ export function TodayView() {
     state.books[0] ?? { id: "", title: "No book yet", status: "want" as const, cover: undefined, fileHash: undefined, pages: 1, currentPage: 0 };
   const localCover = useLocalFile(currentBook.fileHash)?.cover;
   const bookPct = Math.round((currentBook.currentPage / currentBook.pages) * 100);
-  const doneTasksCount = state.tasks.filter((t) => t.done).length;
-  const tasksPct = Math.round((doneTasksCount / Math.max(1, state.tasks.length)) * 100);
+  // Tasks added in the Calendar show on their day; a missed one stays until it is ticked
+  const calendarTasks = state.calendarEvents.filter(
+    (e) => e.kind === "task" && (e.date === todayKey || (e.date < todayKey && !e.done))
+  );
+  const tasksCount = state.tasks.length + calendarTasks.length;
+  const doneTasksCount = [...state.tasks, ...calendarTasks].filter((t) => t.done).length;
+  const tasksPct = Math.round((doneTasksCount / Math.max(1, tasksCount)) * 100);
   const habitsDoneCount = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
 
   const nextBill = state.bills
@@ -1175,6 +1214,7 @@ export function TodayView() {
               <h2 className="dl-font-display text-[22px] leading-[1.1] tracking-[-0.015em] text-[var(--dl-ink)]">Your day</h2>
               <p className="mt-0.5 text-[13px] text-[var(--dl-ink-2)]">
                 {state.blocks.length} {state.blocks.length === 1 ? "block" : "blocks"} ·{" "}
+                {events.length > 0 && `${events.length} ${events.length === 1 ? "event" : "events"} · `}
                 {formatDuration(plannedMin)} planned ·{" "}
                 {day.current ? (
                   <>
@@ -1193,23 +1233,29 @@ export function TodayView() {
               </p>
             </div>
           </div>
-          <div className="dl-chip dl-chip-grey">
-            <GripHorizontal className="h-3 w-3" />
-            <span className="pointer-coarse:hidden">Drag to move · tap to open</span>
-            <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {state.blocks.length > 0 && (
+              <div className="dl-chip dl-chip-grey">
+                <GripHorizontal className="h-3 w-3" />
+                <span className="pointer-coarse:hidden">Drag to move · tap to open</span>
+                <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
+              </div>
+            )}
           </div>
         </div>
 
         <DayTimeline
           blocks={state.blocks}
+          events={events}
           nowMin={liveNowMin}
           nowLabel={formatTimeHHMM(now)}
           currentId={day.current?.id}
           onMove={moveBlock}
           onOpen={setSelectedBlockId}
+          onOpenEvent={() => setActiveView("calendar")}
         />
 
-        <BusyHours blocks={state.blocks} nowMin={liveNowMin} />
+        <BusyHours blocks={plan} nowMin={liveNowMin} />
 
         {/* Bottom 4 summary cards */}
         <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -1219,7 +1265,7 @@ export function TodayView() {
             { label: "Done so far", value: formatDuration(day.doneMin), tone: "violet" },
             {
               label: "Left today",
-              value: `${day.ahead.length} ${day.ahead.length === 1 ? "block" : "blocks"}`,
+              value: `${day.ahead.length} ${events.length > 0 ? "thing" : "block"}${day.ahead.length === 1 ? "" : "s"}`,
               tone: "coral",
             },
           ].map((s) => (
@@ -1251,7 +1297,7 @@ export function TodayView() {
               <div>
                 <h2 className="dl-label">Today&apos;s list</h2>
                 <p className="text-[12px] text-[var(--dl-ink-2)]">
-                  {doneTasksCount} of {state.tasks.length} done · about 2h 20m of work left
+                  {doneTasksCount} of {tasksCount} done · about 2h 20m of work left
                 </p>
               </div>
             </div>
@@ -1432,6 +1478,39 @@ export function TodayView() {
                 >
                   <Star className="h-4 w-4" />
                 </button>
+              </div>
+            ))}
+            {calendarTasks.map((task) => (
+              <div key={task.id} className="flex items-start gap-3 py-3 dl-row">
+                <button
+                  type="button"
+                  aria-label={`Toggle ${task.title}`}
+                  data-on={Boolean(task.done)}
+                  onClick={() => {
+                    // A missed one that is ticked now was finished today
+                    if (task.date < todayKey) moveCalendarEvent(task.id, todayKey);
+                    toggleCalendarEvent(task.id);
+                  }}
+                  className="dl-check mt-0.5"
+                >
+                  {task.done && <Check className="h-3 w-3" strokeWidth={3} />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={`text-[13.5px] font-medium ${
+                      task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
+                    }`}
+                  >
+                    {task.title}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: `var(--dl-tone-${task.tone})` }} />
+                      {task.category}
+                    </span>
+                    <span>{task.date < todayKey ? `since ${formatDayMonth(task.date)}` : (task.time ?? "Calendar")}</span>
+                  </div>
+                </div>
               </div>
             ))}
           </div>

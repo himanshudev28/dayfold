@@ -2,8 +2,9 @@ import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { createEmptyState } from "../src/lib/seed";
-import type { PlannerState } from "../src/lib/types";
+import type { CalendarEvent, PlannerState } from "../src/lib/types";
 import { PlansView } from "../src/components/views/PlansView";
+import { TodayView } from "../src/components/views/TodayView";
 
 const shown = vi.hoisted(() => ({ planner: {} as Record<string, unknown> }));
 vi.mock("@/lib/store", async (load) => ({
@@ -33,5 +34,43 @@ describe("Plans without a goal", () => {
     expect(text).toContain("No goals yet");
     expect(text).toContain("New goal");
     expect(text).not.toContain("|Open|");
+  });
+});
+
+/** A calendar entry; the page's clock stands at 09:54 on the server. */
+const entry = (id: string, title: string, more: Partial<CalendarEvent>): CalendarEvent => ({
+  id, title, date: TODAY, category: "Me", tone: "violet", kind: "event", ...more,
+});
+
+describe("Calendar entries on Today", () => {
+  const state = {
+    ...createEmptyState(TODAY),
+    calendarEvents: [
+      entry("a", "Dentist", { time: "18:00" }),
+      entry("b", "Buy stamps", { kind: "task" }),
+      entry("c", "Post parcel", { kind: "task", date: "2026-12-26" }),
+      entry("d", "Old and done", { kind: "task", date: "2026-12-26", done: true }),
+      entry("e", "Next day", { kind: "task", date: "2026-12-28" }),
+      entry("f", "Next day class", { date: "2026-12-28", time: "10:00" }),
+    ],
+  };
+  const text = page(TodayView, state);
+
+  it("puts today's timed events into the day", () => {
+    expect(text).toContain("0 blocks · 1 event · 1h planned · next: |Dentist| in 8h 6m");
+    expect(text).toContain("|18:00 · Calendar|");
+    expect(text).toContain("|LEFT|1|/ 1|"); // the hero counts it as well
+    expect(text).toContain("|Left today|1 thing|");
+    expect(text).not.toContain("nothing left today");
+    expect(text).not.toContain("Next day class");
+  });
+
+  it("lists calendar tasks due today, and missed ones until they are ticked", () => {
+    expect(text).toContain("0 of 2 done");
+    expect(text).toContain("|Buy stamps|");
+    expect(text).toContain("|Post parcel|");
+    expect(text).toContain("since 26 Dec");
+    expect(text).not.toContain("Old and done");
+    expect(text).not.toContain("|Next day|");
   });
 });
