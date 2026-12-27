@@ -3,7 +3,8 @@
  * the planner's own data. The sender runs every 15 minutes and may start 15 late,
  * so the texts give clock times and never "in 25 minutes".
  */
-import { addDays, daysInMonth, formatDayMonth, fromKey, monthKey, weekdayIndex } from "../dates";
+import { billOn, dueIn, paidUpTo, tapMonth } from "../bills";
+import { addDays, formatDayMonth, monthKey, weekdayIndex } from "../dates";
 import { rollTo } from "../day";
 import { formatMoney } from "../money";
 import type { NudgeKind } from "../nudges";
@@ -130,11 +131,10 @@ export function planReminders(
 
     for (const [due, when] of [[day, "today"], [addDays(day, 1), "tomorrow"]]) {
       for (const b of state.bills) {
-        if (Math.min(Math.max(b.dueDay, 1), daysInMonth(due)) !== fromKey(due).getDate()) continue;
-        // `paid` is about this month only
-        if (monthKey(due) === monthKey(today) ? b.paid : b.paidMonth === monthKey(due)) continue;
-        // Money marks the bill of the month it is then, so not yet for one due on the 1st
-        const hint = monthKey(due) === monthKey(day) ? " · mark it paid in Money" : "";
+        const month = monthKey(due);
+        if (dueIn(b, month) !== due || month <= paidUpTo(b, today)) continue;
+        // Money marks the payment owed first, which can still be the month before's
+        const hint = tapMonth(billOn(b, today, day), day) === month ? " · mark it paid in Money" : "";
         add("bill", day, MORNING, `bill:${b.id}:${day}`, `${name(b.name)} is due ${when}`,
           `${formatMoney(b.amount)} · ${formatDayMonth(due)}${hint}`);
       }

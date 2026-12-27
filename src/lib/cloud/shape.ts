@@ -2,7 +2,8 @@
  * The planner as cloud documents and back. The cloud stores dates, never day
  * counters, so two devices passing midnight have nothing to disagree about.
  */
-import { addDays, diffDays, monthKey, weekKeys } from "../dates";
+import { billOn, paidUpTo } from "../bills";
+import { addDays, diffDays, weekKeys } from "../dates";
 import {
   birthdayLabel,
   blankRecord,
@@ -216,7 +217,7 @@ export function toDocs(state: PlannerState): Docs {
     bills: encode(
       state.bills.map(({ paid, paidMonth, ...b }) => ({
         ...b,
-        paidMonth: (paid ? monthKey(today) : paidMonth) || undefined,
+        paidMonth: paidUpTo({ ...b, paid, paidMonth }, today) || undefined,
       })),
       "bills",
     ),
@@ -439,10 +440,7 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     plannedMeals: decodeSet(health.plannedMeals),
     waterGoal: health.waterGoal as number,
     stepsGoal: health.stepsGoal as number,
-    bills: list<PlannerState["bills"][number]>(money, "bills").map((b) => ({
-      ...b,
-      paid: b.paidMonth === monthKey(today),
-    })),
+    bills: list<PlannerState["bills"][number]>(money, "bills").map((b) => billOn(b, today)),
     savingsJars: list(money, "jars"),
     monthBaseline: (money.monthBaseline ?? {}) as PlannerState["monthBaseline"],
     dailyBudget: money.budget as number,

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShoppingBasket,
   Sprout,
+  Trash2,
   Users,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
@@ -76,6 +77,7 @@ export function FamilyView() {
     toggleBirthdayGift,
     toggleSharedListItem,
     addSharedListItem,
+    removeSharedListItem,
     waterPlant,
     advancePlantsDays,
     advanceContactsDays,
@@ -413,8 +415,14 @@ export function FamilyView() {
                       {who.name}
                     </span>
                     <Avatar member={who} size={26} />
-                    {/* Room for the delete button, which waits on a store action */}
-                    <span className="h-7 w-7 shrink-0" aria-hidden="true" />
+                    <button
+                      type="button"
+                      aria-label={`Delete ${item.text}`}
+                      onClick={() => removeSharedListItem(item.id)}
+                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </motion.div>
                 );
               })}
@@ -528,7 +536,7 @@ export function FamilyView() {
                   <span className="font-semibold" style={{ color: `var(--dl-tone-${leader.tone})` }}>
                     {leader.name}
                   </span>{" "}
-                  {leader.name === "You" ? "are" : "is"} leading this week
+                  {leader.name === "You" ? "are" : "is"} leading so far
                 </>
               ) : (
                 "No jobs passed on yet"

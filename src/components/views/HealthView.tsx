@@ -222,10 +222,10 @@ export function HealthView() {
 
   const groceries = useMemo(() => {
     const needed = new Set(WEEK_MEALS.filter((m) => meals.includes(m.id)).flatMap((m) => m.ingredients));
-    // A fresh planner has no saved item to hold the tick, so `saved` may be missing
+    // An ingredient has no saved item until it is first ticked
     return [...needed]
       .sort((a, b) => a.localeCompare(b))
-      .map((text) => ({ text, saved: state.groceries.find((g) => g.text === text) }));
+      .map((text) => ({ text, done: state.groceries.some((g) => g.text === text && g.done) }));
   }, [meals, state.groceries]);
 
   useEffect(() => {
@@ -1178,9 +1178,7 @@ export function HealthView() {
             sub="Tap a meal to add it to the list"
             right={
               <span className="dl-chip dl-chip-grey tabular-nums">
-                {groceries.some((g) => !g.saved)
-                  ? `${groceries.length} to buy`
-                  : `${groceries.filter((g) => g.saved?.done).length}/${groceries.length} in basket`}
+                {groceries.filter((g) => g.done).length}/{groceries.length} in basket
               </span>
             }
           />
@@ -1224,7 +1222,7 @@ export function HealthView() {
           )}
           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
             <AnimatePresence initial={false} mode="popLayout">
-              {groceries.map(({ text, saved }) => (
+              {groceries.map(({ text, done }) => (
                 <motion.div
                   layout
                   key={text}
@@ -1234,33 +1232,26 @@ export function HealthView() {
                   exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
                   transition={{ type: "spring", stiffness: 360, damping: 30 }}
                 >
-                  {saved ? (
-                    <button
-                      type="button"
-                      aria-pressed={saved.done}
-                      onClick={(e) => {
-                        toggleGrocery(saved.id);
-                        if (!saved.done) triggerBurst(e, "In the basket", 740);
-                      }}
-                      className="dl-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--dl-surface-2)]"
+                  <button
+                    type="button"
+                    aria-pressed={done}
+                    onClick={(e) => {
+                      toggleGrocery(text);
+                      if (!done) triggerBurst(e, "In the basket", 740);
+                    }}
+                    className="dl-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--dl-surface-2)]"
+                  >
+                    <span className="dl-check" data-on={done}>
+                      {done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+                    </span>
+                    <span
+                      className={`truncate text-[13.5px] ${
+                        done ? "text-[var(--dl-ink-3)] line-through" : "font-medium"
+                      }`}
                     >
-                      <span className="dl-check" data-on={saved.done}>
-                        {saved.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-                      </span>
-                      <span
-                        className={`truncate text-[13.5px] ${
-                          saved.done ? "text-[var(--dl-ink-3)] line-through" : "font-medium"
-                        }`}
-                      >
-                        {text}
-                      </span>
-                    </button>
-                  ) : (
-                    <p className="flex min-w-0 items-center gap-2 px-2 py-1.5 text-[13.5px] font-medium">
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--dl-mint)]" />
-                      <span className="truncate">{text}</span>
-                    </p>
-                  )}
+                      {text}
+                    </span>
+                  </button>
                 </motion.div>
               ))}
             </AnimatePresence>

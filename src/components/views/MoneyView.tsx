@@ -2,11 +2,11 @@
 
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat, TrendingDown } from "lucide-react";
+import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat, Trash2, TrendingDown } from "lucide-react";
 import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
-import { addMonths, billDue, dueIn, paidUpTo } from "./billDue";
+import { addMonths, billDue, dueIn, paidUpTo } from "@/lib/bills";
 import { CURRENCY, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
@@ -139,7 +139,7 @@ function parseAmount(text: string) {
 }
 
 export function MoneyView() {
-  const { state, addExpense, payBill, depositJar, setActiveView, todayKey } = usePlanner();
+  const { state, addExpense, removeExpense, payBill, depositJar, setActiveView, todayKey } = usePlanner();
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
   const [cat, setCat] = useState<Category>("Food");
@@ -420,8 +420,14 @@ export function MoneyView() {
                     </p>
                   </div>
                   <span className="text-[13.5px] font-semibold tabular-nums">-{formatMoney(x.amount, { fixed: true })}</span>
-                  {/* Room for the delete button, which waits on a store action */}
-                  <span className="h-7 w-7 shrink-0" aria-hidden="true" />
+                  <button
+                    type="button"
+                    aria-label={`Delete ${x.label}, ${formatMoney(x.amount)}`}
+                    onClick={() => removeExpense(x.id)}
+                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </motion.div>
               ))}
             </AnimatePresence>

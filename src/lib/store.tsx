@@ -9,6 +9,7 @@ import React, {
   useLayoutEffect,
   useState,
 } from "react";
+import { billDue } from "./bills";
 import { formatMoney } from "./money";
 import { subscribeClock } from "./clock";
 import { createStore, useTracked } from "./tracked";
@@ -26,7 +27,7 @@ import {
 import { cachedUserPlanner, useCloudSync } from "./cloud/useCloudSync";
 import { PENDING_KEY, STALE_MS } from "./books/db";
 import { addBook as shelve, finishBook as closeBook, finishCurrent, removeBook, restoreBook, type NewBook } from "./books/model";
-import { addDays, formatDayMonth, toKey, weekdayIndex } from "./dates";
+import { addDays, formatDayMonth, formatMonth, toKey, weekdayIndex } from "./dates";
 import {
   addGlasses,
   creditFocus,
@@ -131,7 +132,7 @@ interface PlannerContextValue {
   toggleExerciseSet: (exId: string, setIdx: number) => void;
   setSleepTimes: (bedMin: number, wakeMin: number) => void;
   incrementPlate: (key: keyof PlannerState["plate"]) => void;
-  toggleGrocery: (id: string) => void;
+  toggleGrocery: (text: string) => void;
   toggleMilestone: (goalId: string, milestoneId: string) => void;
   selectGoal: (goalId: string) => void;
   addGoal: (title: string, tagline: string) => void;
@@ -140,6 +141,8 @@ interface PlannerContextValue {
     amount: number,
     category: PlannerState["expenses"][number]["category"]
   ) => void;
+  removeExpense: (id: string) => void;
+  removeSharedListItem: (id: string) => void;
   payBill: (billId: string) => void;
   depositJar: (jarId: string, amount: number) => void;
   passTurnChore: (choreId: string) => void;
@@ -920,10 +923,13 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     }));
   }, [setState]);
 
-  const toggleGrocery = useCallback((id: string) => {
+  const toggleGrocery = useCallback((text: string) => {
     setState((s) => ({
       ...s,
-      groceries: s.groceries.map((g) => (g.id === id ? { ...g, done: !g.done } : g)),
+      groceries: s.groceries.some((g) => g.text === text)
+        ? s.groceries.map((g) => (g.text === text ? { ...g, done: !g.done } : g))
+        : // Named after the ingredient, so two devices make the same item
+          [...s.groceries, { id: `g-${text.toLowerCase().replace(/\W+/g, "-")}`, text, done: true }],
     }));
   }, [setState]);
 
@@ -983,11 +989,72 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     [setState, showToast]
   );
 
+  /** Takes one item off a list, with Undo putting it back where it was. */
+  const removeFrom = useCallback(
+    (list: "expenses" | "sharedLists", id: string, title: string, about: (item: { label?: string; text?: string }) => string) => {
+      const items = stateRef.current[list] as { id: string; label?: string; text?: string }[];
+      const at = items.findIndex((x) => x.id === id);
+      if (at < 0) return;
+      const gone = items[at];
+      const day = stateRef.current.currentDate;
+      setState((s) => ({ ...s, [list]: (s[list] as { id: string }[]).filter((x) => x.id !== id) }));
+      showToast({
+        title,
+        subtitle: about(gone),
+        tone: "coral",
+        icon: "heart",
+        action: {
+          label: "Undo",
+          run: () => {
+            setState((s) => {
+              const now = s[list] as { id: string }[];
+              // After midnight today's receipts are another day's
+              if (now.some((x) => x.id === id) || (list === "expenses" && s.currentDate !== day)) return s;
+              return { ...s, [list]: [...now.slice(0, at), gone, ...now.slice(at)] };
+            });
+            setToast(null);
+          },
+        },
+      });
+    },
+    [setState, showToast]
+  );
+  const removeExpense = useCallback(
+    (id: string) => removeFrom("expenses", id, "Receipt deleted", (x) => x.label ?? ""),
+    [removeFrom]
+  );
+  const removeSharedListItem = useCallback(
+    (id: string) => removeFrom("sharedLists", id, "Item deleted", (x) => x.text ?? ""),
+    [removeFrom]
+  );
+
   const payBill = useCallback(
     (billId: string) => {
+      const find = (s: PlannerState) => s.bills.find((b) => b.id === billId);
+      const before = find(stateRef.current);
       setState((s) => tickBill(s, billId));
+      const after = find(stateRef.current);
+      if (!before || !after || before.paid || after.paid) return;
+      // Paid late, this month's is still to pay: its button marks that one, and cannot take this one back
+      showToast({
+        title: `${after.name} paid for ${formatMonth(`${after.paidMonth}-01`)}`,
+        subtitle: `The next one: ${billDue(after, stateRef.current.currentDate).label.toLowerCase()}`,
+        tone: "sun",
+        icon: "check",
+        action: {
+          label: "Undo",
+          run: () => {
+            setState((s) =>
+              find(s)?.paidMonth === after.paidMonth
+                ? gainXp({ ...s, bills: s.bills.map((b) => (b.id === billId ? before : b)) }, -10)
+                : s
+            );
+            setToast(null);
+          },
+        },
+      });
     },
-    [setState]
+    [setState, showToast]
   );
 
   const depositJar = useCallback(
@@ -1469,6 +1536,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     selectGoal,
     addGoal,
     addExpense,
+    removeExpense,
+    removeSharedListItem,
     payBill,
     depositJar,
     passTurnChore,

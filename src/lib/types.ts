@@ -163,7 +163,7 @@ export interface BillItem {
   paid: boolean;
   tone: ToneKey;
   isSub?: boolean;
-  /** "YYYY-MM" of the last month it was paid in. */
+  /** "YYYY-MM" of the last month it was paid for. */
   paidMonth?: string;
   /** Due dates before this day are not counted as overdue. */
   since?: string; // YYYY-MM-DD
