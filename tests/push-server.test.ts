@@ -281,14 +281,17 @@ describe("the route", () => {
   });
 });
 
-describe("push-sw.js", () => {
+describe("phone alerts in public/sw.js", () => {
   const origin = "https://dayfold.example";
   function worker(windows: object[] = []) {
     const on: Record<string, (event: object) => void> = {};
     const showNotification = vi.fn();
     const openWindow = vi.fn();
-    const self = { addEventListener: (type: string, f: never) => (on[type] = f), registration: { showNotification }, location: { origin } };
-    runInNewContext(readFileSync("public/push-sw.js", "utf8"), { self, URL, clients: { matchAll: async () => windows, openWindow } });
+    const self = {
+      addEventListener: (type: string, f: never) => (on[type] = f), registration: { showNotification },
+      location: { origin, href: `${origin}/sw.js?v=a` }, clients: { matchAll: async () => windows, openWindow },
+    };
+    runInNewContext(readFileSync("public/sw.js", "utf8"), { self, URL });
     const fire = async (type: string, event: object) => {
       let done: unknown;
       on[type]({ ...event, waitUntil: (p: unknown) => (done = p) });

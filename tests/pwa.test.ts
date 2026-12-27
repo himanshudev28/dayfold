@@ -74,9 +74,6 @@ function worker(build: string, stores: Stored, network: (path: string) => Respon
     Response,
     TypeError,
     setTimeout: (run: () => void, time: number, value?: unknown) => setTimeout(run, (time / 1000) * SECOND, value),
-    importScripts: () => {
-      throw new Error("no such file");
-    },
     caches: {
       open: async (name: string) => {
         await trouble();
@@ -118,7 +115,8 @@ function worker(build: string, stores: Stored, network: (path: string) => Respon
     if (disk !== "hanging") await Promise.all(waits); // that work never ends
     return response;
   };
-  return { send, request, asked, calls };
+  const listens = (type: string) => type in handlers;
+  return { send, request, listens, asked, calls };
 }
 
 const chunk = (build: string) => `/_next/static/chunks/page-${build}.js`;
@@ -141,7 +139,7 @@ describe("public/sw.js", () => {
   it("leaves everything but the app's own files to the browser", async () => {
     const sw = worker("a", stores, site("a"));
     await sw.send("install");
-    for (const url of ["/api/push/send", "/sw.js", "/push-sw.js", "/clear-cache.txt", "/__/auth/handler"]) {
+    for (const url of ["/api/push/send", "/sw.js", "/clear-cache.txt", "/__/auth/handler"]) {
       expect(await sw.request(url), url).toBeUndefined();
     }
     expect(await sw.request("https://firestore.googleapis.com/v1/x")).toBeUndefined();
@@ -168,6 +166,14 @@ describe("public/sw.js", () => {
     expect((await sw.request("/covers/missing.webp"))!.status).toBe(404);
     expect([...stores.get("dayfold-a")!.keys()]).toEqual(before);
     expect(await stores.get("dayfold-a")!.get("/")!.clone().text()).toBe("page a");
+  });
+
+  // A second script that failed to load once would be missing until the next release
+  it("handles phone alerts in this one file", async () => {
+    const sw = worker("a", stores, site("a"));
+    await sw.send("install");
+    expect(sw.listens("push")).toBe(true);
+    expect(sw.listens("notificationclick")).toBe(true);
   });
 
   it("shows the stored page when the server answers with an error", async () => {

@@ -1,8 +1,8 @@
 /**
- * Keeps Dayfold working offline. Registered as /sw.js?v=<build>, so each build
- * gets its own worker and its own cache, filled in one go while it installs.
+ * Keeps Dayfold working offline, and shows phone alerts. Registered as /sw.js?v=<build>, so
+ * each build gets its own worker and its own cache, filled in one go while it installs.
  * Only the app's files are stored here, never the planner, accounts or books.
- * Wrapped in a function so no name clashes with /push-sw.js.
+ * One file on purpose: an imported script that fails to load once is missing until the next release.
  * To switch it off for everybody, see docs/RELEASE.md.
  */
 (() => {
@@ -14,12 +14,6 @@
   const BUILD_HEADER = "x-dayfold-build";
   // A note in our cache: the build the site serves, when that is not ours
   const SITE_BUILD = "/site-build";
-
-  try {
-    importScripts("/push-sw.js"); // phone alerts
-  } catch {
-    // The app must open offline without them too
-  }
 
   /** Files with no hash in their name. A known, finite set, so the cache stays small. */
   const isPublic = (path) => /^\/(covers|family|icons|pdfjs)\//.test(path) || path === "/manifest.webmanifest";
@@ -239,5 +233,50 @@
       const answer = (ok) => event.ports[0]?.postMessage(ok);
       event.waitUntil(fill(BUILD, "reload").then(prune).then(() => answer(true), () => answer(false)));
     }
+  });
+
+  /** Where a tap on a phone alert leads. All others open Today. */
+  const ALERT_VIEWS = { bill: "#money", birthday: "#family", plant: "#family" };
+
+  self.addEventListener("push", (event) => {
+    let data = {};
+    try {
+      data = event.data?.json() ?? {};
+    } catch {
+      // unreadable: the plain message below
+    }
+    // Every push must show something: iPhone cancels a subscription that stays silent
+    event.waitUntil(
+      self.registration.showNotification(String(data.title || "Dayfold"), {
+        body: String(data.body || "You have a reminder. Tap to open your day."),
+        icon: "/icons/icon-192.png",
+        badge: "/icons/badge.png",
+        // The same reminder sent again replaces the first without a second sound
+        tag: String(data.id || "dayfold"),
+        data: { kind: String(data.kind || "") },
+      }),
+    );
+  });
+
+  self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    // The address is built here from the kind, never taken from the message
+    const kind = event.notification.data?.kind;
+    const view = Object.hasOwn(ALERT_VIEWS, kind) ? ALERT_VIEWS[kind] : "#today";
+    const url = new URL(`/${view}`, self.location.origin).href;
+    event.waitUntil(
+      (async () => {
+        const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+        const open = windows.find((w) => new URL(w.url).origin === self.location.origin);
+        if (!open) return self.clients.openWindow(url);
+        try {
+          const focused = await open.focus();
+          // Only the part after # changes, so the page does not reload
+          if (focused.url !== url) await focused.navigate(url);
+        } catch {
+          await self.clients.openWindow(url); // the window is not ours to move
+        }
+      })(),
+    );
   });
 })();
