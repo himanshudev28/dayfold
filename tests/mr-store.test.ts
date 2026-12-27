@@ -142,3 +142,52 @@ describe("a bill paid before its month begins", () => {
     expect(bill(rollTo(rollTo(paid, "2027-03-01"), "2026-12-31"), "bl1").paid).toBe(true);
   });
 });
+
+describe("XP", () => {
+  const points = (s: PlannerState) => s.level * 100 + s.xp;
+  const start = () => createInitialState("2026-12-27");
+  const later = { ...start().tasks[0], id: "later", date: "2027-01-15" };
+
+  /** What each tick is worth, on and off again. */
+  const ticks: Record<string, [number, (s: PlannerState) => PlannerState]> = {
+    task: [10, (s) => day.tickTask(s, "t1")],
+    "task for a later day": [10, (s) => day.tickTask(s, "later")],
+    habit: [8, (s) => toggleHabit(s, "h1", 6)],
+    bill: [10, (s) => day.tickBill(s, "bl1")],
+    milestone: [15, (s) => day.tickMilestone(s, s.goals[0].id, s.goals[0].milestones.at(-1)!.id)],
+    "gym set": [5, (s) => day.tickSet(s, "ex-open", 1)],
+  };
+  for (const [name, [amount, tick]] of Object.entries(ticks)) {
+    it(`is given for a ${name} and taken back with it`, () => {
+      const open = { ...start().exercises[0], id: "ex-open", sets: [true, false, false] };
+      const s: PlannerState = { ...start(), laterTasks: [later], exercises: [open] };
+      const on = tick(s);
+      expect(points(on) - points(s)).toBe(amount);
+      expect(points(tick(on))).toBe(points(s));
+      let many = s;
+      for (let i = 0; i < 10; i += 1) many = tick(many);
+      expect(points(many)).toBe(points(s));
+    });
+  }
+
+  it("borrows from the level, and never goes below the start", () => {
+    const at = (level: number, xp: number) => ({ ...start(), level, xp });
+    expect(day.gainXp(at(16, 5), -10)).toMatchObject({ level: 15, xp: 95 });
+    expect(day.gainXp(at(16, 95), 10)).toMatchObject({ level: 17, xp: 5 });
+    expect(day.gainXp(at(1, 5), -10)).toMatchObject({ level: 1, xp: 0 });
+  });
+
+  it("is given for each glass that counts, and for nothing past 12", () => {
+    const s = { ...start(), waterGlasses: 0 };
+    const one = day.addGlasses(s, 1, "09:00");
+    expect(points(one) - points(s)).toBe(4);
+    expect(points(day.addGlasses(one, -1, "09:01"))).toBe(points(s));
+    const three = day.addGlasses(s, 3, "09:00");
+    expect(points([1, 2, 3].reduce((next) => day.addGlasses(next, -1, "09:05"), three))).toBe(points(s));
+
+    const full = { ...s, waterGlasses: 12, waterLastTime: "20:00" };
+    expect(day.addGlasses(full, 1, "21:00")).toBe(full);
+    expect(day.addGlasses(s, -1, "09:00")).toBe(s);
+    expect(day.addGlasses({ ...full, waterGlasses: 11 }, 3, "21:00").waterGlasses).toBe(12);
+  });
+});

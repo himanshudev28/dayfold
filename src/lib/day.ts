@@ -178,17 +178,20 @@ export function tickTask(state: PlannerState, id: string): PlannerState {
   const { tasks, laterTasks, currentDate } = state;
   const early = laterTasks.find((t) => t.id === id);
   if (early) {
-    return { ...state, tasks: [...tasks, { ...early, done: true }], laterTasks: laterTasks.filter((t) => t !== early) };
+    const rest = laterTasks.filter((t) => t !== early);
+    return gainXp({ ...state, tasks: [...tasks, { ...early, done: true }], laterTasks: rest }, 10);
   }
   const task = tasks.find((t) => t.id === id);
-  if (task?.done && task.date !== undefined && task.date > currentDate) {
+  if (!task) return state;
+  const next = gainXp(state, task.done ? -10 : 10);
+  if (task.done && task.date !== undefined && task.date > currentDate) {
     return {
-      ...state,
+      ...next,
       tasks: tasks.filter((t) => t !== task),
       laterTasks: splitByDate([...laterTasks, { ...task, done: false }], currentDate).later,
     };
   }
-  return { ...state, tasks: tasks.map((t) => (t === task ? { ...t, done: !t.done } : t)) };
+  return { ...next, tasks: tasks.map((t) => (t === task ? { ...t, done: !t.done } : t)) };
 }
 
 /** The month of the payment a bill waits for: next month's when this month's day was before it was added. */
@@ -200,8 +203,44 @@ export function billMonth({ dueDay, since = "" }: BillItem, today: string): stri
 
 /** Marks a bill paid for the month it is due in, or takes that back. */
 export function tickBill(state: PlannerState, id: string): PlannerState {
-  const tick = (b: BillItem) => ({ ...b, paid: !b.paid, paidMonth: b.paid ? "" : billMonth(b, state.currentDate) });
-  return { ...state, bills: state.bills.map((b) => (b.id === id ? tick(b) : b)) };
+  const bill = state.bills.find((b) => b.id === id);
+  if (!bill) return state;
+  const ticked = { ...bill, paid: !bill.paid, paidMonth: bill.paid ? "" : billMonth(bill, state.currentDate) };
+  return gainXp({ ...state, bills: state.bills.map((b) => (b === bill ? ticked : b)) }, bill.paid ? -10 : 10);
+}
+
+export function tickMilestone(state: PlannerState, goalId: string, id: string): PlannerState {
+  const goal = state.goals.find((g) => g.id === goalId);
+  const milestone = goal?.milestones.find((m) => m.id === id);
+  if (!goal || !milestone) return state;
+  const done = !milestone.done;
+  const milestones = goal.milestones.map((m) => (m === milestone ? { ...m, done } : m));
+  return gainXp(
+    { ...state, goals: state.goals.map((g) => (g === goal ? { ...g, milestones } : g)) },
+    done ? 15 : -15,
+  );
+}
+
+/** Ticks set `i` of an exercise, or takes the tick back. */
+export function tickSet(state: PlannerState, exerciseId: string, i: number): PlannerState {
+  const exercise = state.exercises.find((e) => e.id === exerciseId);
+  if (!exercise) return state;
+  const sets = [...exercise.sets];
+  sets[i] = !sets[i];
+  return gainXp(
+    { ...state, exercises: state.exercises.map((e) => (e === exercise ? { ...e, sets } : e)) },
+    sets[i] ? 5 : -5,
+  );
+}
+
+/** Adds glasses of water, or takes them back. The same object when the count cannot change. */
+export function addGlasses(state: PlannerState, delta: number, at: string): PlannerState {
+  const waterGlasses = Math.max(0, Math.min(12, state.waterGlasses + delta));
+  if (waterGlasses === state.waterGlasses) return state;
+  return gainXp(
+    { ...state, waterGlasses, waterLastTime: delta > 0 ? at : state.waterLastTime },
+    4 * (waterGlasses - state.waterGlasses),
+  );
 }
 
 /**
@@ -314,7 +353,8 @@ export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number
       oldRun: joined ? undefined : old,
     };
   });
-  if (dayIdx === todayIdx) return { ...state, habits };
+  // Only today's tick is worth XP, by the card or by its letter
+  if (dayIdx === todayIdx) return gainXp({ ...state, habits }, on ? 8 : -8);
   // A past day's tick also goes into that day's record, or the next rollover would lose it
   const record = state.days[date] ?? blankRecord(date);
   const others = record.habitsDone.filter((id) => id !== habitId);
@@ -325,9 +365,10 @@ export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number
   };
 }
 
+/** Adds XP, or takes back what an undone tick gave; never below the start of level 1. */
 export function gainXp(state: PlannerState, amount: number): PlannerState {
-  const total = state.xp + amount;
-  return { ...state, xp: total % 100, level: state.level + Math.floor(total / 100) };
+  const total = Math.max(100, state.level * 100 + state.xp + amount);
+  return { ...state, xp: total % 100, level: Math.floor(total / 100) };
 }
 
 /** Credits `minutes` of focus to the current day. */
