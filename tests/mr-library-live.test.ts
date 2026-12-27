@@ -1,6 +1,7 @@
 /* The reader and the Journal in use: typing, tapping, leaving and coming back. */
 import { createElement, Fragment, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { rollTo } from "../src/lib/day";
 import { createEmptyState } from "../src/lib/seed";
 
 /* ---------- Just enough of a page for React: no layout, no styles ---------- */
@@ -115,6 +116,7 @@ const win = Object.assign(new El("window"), {
   HTMLIFrameElement: class {},
   history: { state: null, pushState() {}, back() {} },
   getSelection: () => null,
+  matchMedia: () => ({ matches: true }),
 });
 Object.assign(page, { defaultView: win });
 
@@ -263,6 +265,18 @@ describe("writing in the Journal", async () => {
     expect(pressed.defaultPrevented).toBe(true);
     expect(page.activeElement).toBe(named("Entry text"));
     expect(added).not.toHaveBeenCalled();
+    await leave();
+  });
+  it("opens last year's list from last year's pixels", async () => {
+    const kept = { ...createEmptyState("2026-12-27"), gratitude: ["Kept on 27 December", "", ""] };
+    await open(rollTo(kept, "2027-06-01"));
+    expect(box.textContent).not.toContain("Kept on 27 December");
+    expect(named("Next year").attributes.disabled).toBeDefined();
+    await send(named("Previous year"), "click");
+    expect(box.textContent).toContain("2026 in pixels");
+    expect(named("Previous year").attributes.disabled).toBeDefined();
+    await send(named("Sunday 27 December"), "click");
+    expect(box.textContent).toContain("Kept on 27 December");
     await leave();
   });
   it("opens a saved entry in place, and closes it again", async () => {

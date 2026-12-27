@@ -131,10 +131,10 @@ function useDraft<T>(owner: string, { name, ok, text }: DraftKind<T>) {
   return [draft, keep] as const;
 }
 
-/** How far back the days go: to the first one kept, and at least to 1 January and over the mood chart. */
+/** How far back the days go: to 1 January of the first year with a day kept, and at least over the mood chart. */
 export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) => {
-  const first = Object.keys(days).reduce((a, b) => (b < a ? b : a), `${todayKey.slice(0, 4)}-01-01`);
-  return Math.min(1 - DAYS, diffDays(todayKey, first));
+  const first = Object.keys(days).reduce((a, b) => (b < a ? b : a), todayKey);
+  return Math.min(1 - DAYS, diffDays(todayKey, `${first.slice(0, 4)}-01-01`));
 };
 
 export function JournalView() {
@@ -203,7 +203,13 @@ export function JournalView() {
       </div>
 
       <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} />
-      <YearInPixels key={year} todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
+      <YearInPixels
+        key={year}
+        todayKey={todayKey}
+        firstYear={Number(addDays(todayKey, firstOffset).slice(0, 4))}
+        levelAt={levelAt}
+        onOpen={openDay}
+      />
       <FocusGarden
         flowers={state.gardenFlowers}
         todayIdx={weekdayIndex(todayKey)}
@@ -841,10 +847,12 @@ function Entries({
 /* ---------- 2026 in pixels ---------- */
 function YearInPixels({
   todayKey,
+  firstYear,
   levelAt,
   onOpen,
 }: {
   todayKey: string;
+  firstYear: number;
   levelAt: (key: string) => number;
   onOpen: (offset: number) => void;
 }) {
@@ -853,8 +861,14 @@ function YearInPixels({
   const gridRef = useRef<HTMLDivElement>(null);
   /** The one square Tab lands on; the arrow keys move it (left/right a day, up/down a month). */
   const [picked, setStop] = useState<{ month: number; day: number } | null>(null);
-  const year = Number(todayKey.slice(0, 4));
-  const stop = picked ?? { month: fromKey(todayKey).getMonth(), day: fromKey(todayKey).getDate() };
+  const thisYear = Number(todayKey.slice(0, 4));
+  const [year, setYear] = useState(thisYear);
+  const last = year === thisYear ? fromKey(todayKey) : new Date(year, 11, 31);
+  const stop = picked ?? { month: last.getMonth(), day: last.getDate() };
+  const turn = (step: -1 | 1) => {
+    setYear(year + step);
+    setStop(null);
+  };
   const keyOf = (month: number, day: number) => toKey(new Date(year, month, day));
   const offsetOf = (month: number, day: number) => diffDays(todayKey, keyOf(month, day));
   const rows = MONTHS.map((_, month) =>
@@ -899,6 +913,30 @@ function YearInPixels({
           <>
             <CountUp value={counts.reduce((s, n) => s + n, 0)} /> days logged · one square a day, coloured by mood
           </>
+        }
+        right={
+          firstYear < thisYear && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous year"
+                disabled={year <= firstYear}
+                onClick={() => turn(-1)}
+                className="dl-btn dl-btn-ghost h-8 w-8 px-0"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next year"
+                disabled={year >= thisYear}
+                onClick={() => turn(1)}
+                className="dl-btn dl-btn-ghost h-8 w-8 px-0"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )
         }
       />
       <motion.div

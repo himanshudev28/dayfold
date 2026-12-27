@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { removeUserData, userKey } from "../src/lib/cloud/copy";
 import { fromDocs, toDocs } from "../src/lib/cloud/shape";
+import { addDays } from "../src/lib/dates";
 import { rollTo } from "../src/lib/day";
 import { validateState } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
@@ -99,14 +100,23 @@ describe("days further back", async () => {
   const kept = createInitialState("2026-12-27").days;
   const only = (day: string) => ({ [day]: Object.values(kept)[0] });
 
-  it("reach to the first day with a record, also after New Year", () => {
-    expect(firstDayOffset("2027-02-01", only("2026-12-27"))).toBe(-36);
-    expect(firstDayOffset("2028-01-01", { ...only("2027-05-01"), ...only("2026-12-27") })).toBe(-370);
+  it("reach over every year with a record, also after New Year", () => {
+    expect(addDays("2027-02-01", firstDayOffset("2027-02-01", only("2026-12-27")))).toBe("2026-01-01");
+    const two = { ...only("2027-05-01"), ...only("2026-12-27") };
+    expect(addDays("2028-01-01", firstDayOffset("2028-01-01", two))).toBe("2026-01-01");
   });
   it("reach to 1 January and over the mood chart's 30 days at least", () => {
     expect(firstDayOffset("2026-12-31", {})).toBe(-364);
     expect(firstDayOffset("2027-01-01", {})).toBe(-29);
-    expect(firstDayOffset("2027-01-01", only("2026-12-31"))).toBe(-29);
+    expect(firstDayOffset("2027-03-01", only("2027-02-01"))).toBe(-59);
+  });
+  it("can be picked from an earlier year's pixels, once there is one", async () => {
+    const { JournalView } = await import("../src/components/views/JournalView");
+    const demo = createInitialState(TODAY);
+    expect(show(JournalView, demo)).not.toContain("Previous year");
+    const page = show(JournalView, rollTo(demo, "2027-06-01"));
+    expect(page).toContain("2027 in pixels");
+    expect(page).toContain("Previous year");
   });
 });
 
