@@ -160,3 +160,29 @@ describe("the 30-day bill strip", () => {
     expect(strip(rollTo(state, "2027-01-02"))).toEqual([badge]);
   });
 });
+
+describe("a savings jar's time to go", () => {
+  const bali = (state: PlannerState, change: object) =>
+    words(MoneyView, { ...state, savingsJars: [{ ...state.savingsJars[0], ...change }] }).match(/Bali trip (.*?) · Goal in Plans/)?.[1];
+
+  it("reads as before on first open", () => {
+    const text = words(MoneyView, createInitialState(TODAY));
+    expect(text).toContain("Bali trip 3 mo to go · Mar 2027 ");
+    expect(text).toContain("New laptop 6 mo to go · Jun 2027 ");
+    expect(text).toContain("Rainy-day fund 3 mo to go · Mar 2027 ");
+  });
+
+  it("counts down as money goes in, and as time passes", () => {
+    const state = createInitialState(TODAY);
+    expect(bali(state, { saved: 2850 })).toBe("1 mo to go · Jan 2027");
+    expect(bali(state, { saved: 3200 })).toBe("Goal reached");
+    expect(bali(rollTo(state, "2027-02-01"), {})).toBe("3 mo to go · May 2027");
+  });
+
+  it("promises no month when nothing is put aside", () => {
+    const state = createInitialState(TODAY);
+    const text = words(MoneyView, { ...state, savingsJars: state.savingsJars.map((j) => ({ ...j, monthly: 0 })) });
+    expect(text).toContain("New laptop 36 %");
+    expect(text).not.toContain("mo to go");
+  });
+});

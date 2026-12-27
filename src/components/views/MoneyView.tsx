@@ -6,7 +6,7 @@ import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat,
 import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
-import { billDue, dueIn, paidUpTo } from "./billDue";
+import { addMonths, billDue, dueIn, paidUpTo } from "./billDue";
 import { CURRENCY, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
@@ -119,6 +119,15 @@ function spendTrend(state: PlannerState, todayKey: string) {
     }),
     budgetY: Math.round((166 - MONTH_BUDGET * scale) * 100) / 100,
   };
+}
+
+/** "3 mo to go · Mar 2027" at the jar's monthly pace, or nothing when it has none. */
+function timeToGo(jar: SavingsJar, todayKey: string) {
+  if (jar.saved >= jar.target) return "Goal reached";
+  if (!(jar.monthly > 0)) return "";
+  const months = Math.ceil((jar.target - jar.saved) / jar.monthly);
+  const full = `${addMonths(monthKey(todayKey), months)}-01`;
+  return `${months} mo to go · ${formatMonth(full).slice(0, 3)} ${full.slice(0, 4)}`;
 }
 
 /** Reads "4.5", "₹1,20,000", "Rs. 250", "250 rupees" or "1,50" (decimal comma). A typed $ still counts. Anything else is 0, which keeps Log disabled. */
@@ -592,6 +601,7 @@ export function MoneyView() {
             <Jar
               key={jar.id}
               jar={jar}
+              note={timeToGo(jar, todayKey)}
               onDeposit={(n) => depositJar(jar.id, n)}
               onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
             />
@@ -755,10 +765,12 @@ const JAR_FOAM: Partial<Record<ToneKey, string>> = { sky: "#bfe6ff", violet: "#d
 
 function Jar({
   jar,
+  note,
   onDeposit,
   onOpenPlans,
 }: {
   jar: SavingsJar;
+  note: string;
   onDeposit: (amount: number) => void;
   onOpenPlans?: () => void;
 }) {
@@ -788,8 +800,7 @@ function Jar({
         title={jar.name}
         sub={
           <>
-            {/* The seed text ends in a cut-off "G..." where the live demo has a link */}
-            {jar.subtitle.replace(/ · G\.\.\.$/, "")}
+            {note}
             {onOpenPlans && (
               // A link rather than a button, so the line can cut off mid-text when the card is narrow
               <a

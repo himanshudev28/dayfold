@@ -3,7 +3,8 @@ import { BillItem } from "@/lib/types";
 
 type Bill = Pick<BillItem, "dueDay" | "paid" | "paidMonth" | "since">;
 
-const addMonths = (month: string, n: number) => {
+/** The month `n` months after `month`, both "YYYY-MM". */
+export const addMonths = (month: string, n: number) => {
   const first = fromKey(`${month}-01`);
   first.setMonth(first.getMonth() + n);
   return monthKey(toKey(first));
