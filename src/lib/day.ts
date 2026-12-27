@@ -386,6 +386,26 @@ export function creditFocus(state: PlannerState, minutes: number): PlannerState 
   );
 }
 
+/** The days firestore.rules takes. Any other comes from a wrong clock. */
+const FIRST_DAY = "2020-01-01";
+const LAST_DAY = "2099-12-31";
+const isReal = (key: string) => key >= FIRST_DAY && key <= LAST_DAY;
+
+/** Days made under a wrong clock, moved to the nearest free ones the server takes, or they could never be saved online. */
+function moveUnreal(state: PlannerState): PlannerState {
+  const wrong = Object.keys(state.days).filter((key) => !isReal(key)).sort();
+  if (!wrong.length) return state;
+  const days = { ...state.days };
+  for (const key of wrong) {
+    const early = key < FIRST_DAY;
+    let to = early ? FIRST_DAY : LAST_DAY;
+    while (days[to] || to === state.currentDate) to = addDays(to, early ? 1 : -1);
+    days[to] = { ...days[key], date: to };
+    delete days[key];
+  }
+  return { ...state, days };
+}
+
 /**
  * Brings the state up to the moment `now`: a finished focus timer is credited
  * (once, to the day it ended on) and the day is rolled over.
@@ -399,5 +419,8 @@ export function settle(state: PlannerState, now: Date, toKeyOf: (d: Date) => str
     next = creditFocus(next, mode);
     next = { ...next, focusTimer: { ...next.focusTimer, endsAt: null, secondsLeft: mode * 60 } };
   }
-  return rollTo(next, toKeyOf(now));
+  const today = toKeyOf(now);
+  // A clock that is years off is put right later: until then the current day stays
+  if (isReal(today) || !isReal(next.currentDate)) next = rollTo(next, today);
+  return isReal(next.currentDate) ? moveUnreal(next) : next;
 }
