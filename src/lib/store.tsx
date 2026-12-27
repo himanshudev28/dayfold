@@ -26,8 +26,8 @@ import {
 import { cachedUserPlanner, useCloudSync } from "./cloud/useCloudSync";
 import { PENDING_KEY, STALE_MS } from "./books/db";
 import { addBook as shelve, finishBook as closeBook, finishCurrent, removeBook, restoreBook, type NewBook } from "./books/model";
-import { addDays, formatDayMonth, monthKey, toKey, weekdayIndex } from "./dates";
-import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, tickTask, toggleHabit } from "./day";
+import { addDays, formatDayMonth, toKey, weekdayIndex } from "./dates";
+import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, tickBill, tickTask, toggleHabit } from "./day";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
@@ -918,12 +918,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const payBill = useCallback(
     (billId: string) => {
-      setState((s) => ({
-        ...s,
-        bills: s.bills.map((b) =>
-          b.id === billId ? { ...b, paid: !b.paid, paidMonth: b.paid ? "" : monthKey(s.currentDate) } : b
-        ),
-      }));
+      setState((s) => tickBill(s, billId));
       addXp(10);
     },
     [setState, addXp]

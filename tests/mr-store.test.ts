@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as day from "../src/lib/day";
+import { billDue } from "../src/components/views/billDue";
 import { fromDocs, toDocs } from "../src/lib/cloud/shape";
 import { createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
@@ -113,5 +114,31 @@ describe("a habit's streak", () => {
     const sunday = tick(blank("2027-01-03"), 5, 6);
     const tuesday = rollTo(rollTo(sunday, "2027-01-04"), "2027-01-05");
     expect(streak(tick(tuesday, 1, 0))).toBe(4);
+  });
+});
+
+describe("a bill paid before its month begins", () => {
+  const bill = (s: PlannerState, id = "bl2") => s.bills.find((b) => b.id === id)!;
+  /** 31 December in a planner started on the 27th: rent (the 2nd) is next due in January. */
+  const newYearsEve = () => rollTo(createInitialState("2026-12-27"), "2026-12-31");
+
+  it("stays paid on the 1st, until the month after", () => {
+    expect(billDue(bill(newYearsEve()), "2026-12-31").label).toBe("Due in 2 days");
+    const paid = day.tickBill(newYearsEve(), "bl2");
+    expect(bill(paid)).toMatchObject({ paid: true, paidMonth: "2027-01" });
+    const january = rollTo(paid, "2027-01-01");
+    expect(bill(january)).toMatchObject({ paid: true, paidMonth: "2027-01" });
+    expect(bill(synced(january))).toMatchObject({ paid: true, paidMonth: "2027-01" });
+    expect(bill(rollTo(january, "2027-02-01")).paid).toBe(false);
+    expect(bill(rollTo(paid, "2027-02-01")).paid).toBe(false);
+  });
+
+  it("can be taken back, and a bill due this month is paid for this month only", () => {
+    expect(bill(day.tickBill(day.tickBill(newYearsEve(), "bl2"), "bl2"))).toMatchObject({ paid: false, paidMonth: "" });
+    const paid = day.tickBill(newYearsEve(), "bl1");
+    expect(bill(paid, "bl1")).toMatchObject({ paid: true, paidMonth: "2026-12" });
+    expect(bill(rollTo(paid, "2027-01-01"), "bl1").paid).toBe(false);
+    // A clock that ran ahead and was put right
+    expect(bill(rollTo(rollTo(paid, "2027-03-01"), "2026-12-31"), "bl1").paid).toBe(true);
   });
 });

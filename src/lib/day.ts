@@ -1,6 +1,6 @@
 /** Pure day logic: no React, no storage. */
-import { addDays, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
-import type { TaskItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
+import { addDays, daysInMonth, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
+import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
 
 declare module "./types" {
   interface HabitItem {
@@ -191,6 +191,19 @@ export function tickTask(state: PlannerState, id: string): PlannerState {
   return { ...state, tasks: tasks.map((t) => (t === task ? { ...t, done: !t.done } : t)) };
 }
 
+/** The month of the payment a bill waits for: next month's when this month's day was before it was added. */
+export function billMonth({ dueDay, since = "" }: BillItem, today: string): string {
+  const first = `${monthKey(today)}-01`;
+  const due = addDays(first, Math.min(Math.max(dueDay, 1), daysInMonth(first)) - 1);
+  return monthKey(due >= today || due >= since ? due : addDays(first, daysInMonth(first)));
+}
+
+/** Marks a bill paid for the month it is due in, or takes that back. */
+export function tickBill(state: PlannerState, id: string): PlannerState {
+  const tick = (b: BillItem) => ({ ...b, paid: !b.paid, paidMonth: b.paid ? "" : billMonth(b, state.currentDate) });
+  return { ...state, bills: state.bills.map((b) => (b.id === id ? tick(b) : b)) };
+}
+
 /**
  * Moves the "today" fields to `newKey`, archiving the old day first.
  * Returns the same object when there is nothing to do.
@@ -263,8 +276,8 @@ export function rollTo(state: PlannerState, newKey: string): PlannerState {
 
   if (monthKey(oldKey) !== monthKey(newKey)) {
     next.bills = state.bills.map((b) => {
-      const paidMonth = b.paid ? monthKey(oldKey) : (b.paidMonth ?? "");
-      return { ...b, paidMonth, paid: paidMonth === monthKey(newKey) };
+      const paidMonth = b.paidMonth || (b.paid ? monthKey(oldKey) : "");
+      return { ...b, paidMonth, paid: paidMonth === billMonth(b, newKey) };
     });
   }
   return next;
