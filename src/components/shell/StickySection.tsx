@@ -204,7 +204,7 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
                   key={item.id}
                   initial={{ opacity: 0, x: -16 }}
                   animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0 }}
+                  exit={{ opacity: 0, transition: { duration: 0.12 } }}
                   transition={{ type: "spring", stiffness: 380, damping: 32 }}
                 >
                   {editing === item.id ? (
@@ -237,7 +237,7 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
                         }}
                         aria-label={`Edit: ${item.text}`}
                         onClick={() => setEditing(item.id)}
-                        className={`min-w-0 flex-1 cursor-text py-[9px] text-left text-[13px] leading-[18px] wrap-anywhere pointer-coarse:py-[13px] ${
+                        className={`min-w-0 flex-1 cursor-text rounded-lg px-1 py-[9px] text-left -outline-offset-2 text-[13px] leading-[18px] wrap-anywhere pointer-coarse:py-[13px] ${
                           done ? "text-[var(--dl-ink-2)] line-through" : "text-[var(--dl-ink)]"
                         }`}
                       >

@@ -767,7 +767,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     if (!result) return;
     setState(result.state);
     showToast({
-      title: "Removed from Sticky",
+      title: "Sticky removed",
       subtitle: result.removed.item.text,
       tone: "coral",
       icon: "heart",
