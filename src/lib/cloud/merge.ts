@@ -154,6 +154,15 @@ export function merge3(
     if (typeof out.saved === "number" && typeof out.target === "number") out.saved = Math.min(out.target, out.saved);
     return out;
   }
+  // Three good things: each line on its own. A day without any has none stored
+  if (key === "gratitude") {
+    const line = (v: Json | undefined, i: number) => (Array.isArray(v) ? (v[i] ?? "") : "");
+    const length = Math.max(...all.map((v) => (Array.isArray(v) ? v.length : 0)));
+    const out = Array.from({ length }, (_, i) =>
+      line(local, i) === line(base, i) ? line(server, i) : line(local, i),
+    );
+    return out.some((x) => String(x).trim()) ? out : undefined;
+  }
   // Exercise sets: each tick on its own
   if (
     Array.isArray(local) &&

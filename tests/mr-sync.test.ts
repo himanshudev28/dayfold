@@ -1,6 +1,6 @@
 /* Morning review, cloud sync: one test for each way two devices could lose something. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { creditFocus, gainXp } from "../src/lib/day";
+import { creditFocus, gainXp, saveGratitudeFor, toggleHabit } from "../src/lib/day";
 import { PUSH_DELAY } from "../src/lib/cloud/sync";
 import type { PlannerState } from "../src/lib/types";
 import { createCloud } from "./helpers/cloud";
@@ -83,5 +83,29 @@ describe("running totals changed on both devices", () => {
     const written = server.written.length;
     for (let i = 0; i < 3; i++) for (const c of [a, b]) await c.sync();
     expect(server.written.length).toBe(written);
+  });
+});
+
+describe("gratitude written on both devices", () => {
+  const write = (...lines: string[]) => (s: PlannerState) => saveGratitudeFor(s, lines);
+
+  it("keeps the lines of both", async () => {
+    const { a: phone, b: laptop } = pair();
+    laptop.edit(write("laptop one", "laptop two", ""));
+    await laptop.sync();
+    phone.edit(write("", "", "phone three"));
+    await phone.sync();
+    await laptop.sync();
+    for (const { state } of [phone, laptop]) {
+      expect(state.gratitude).toEqual(["laptop one", "laptop two", "phone three"]);
+    }
+  });
+
+  it("keeps a line added while the others were being cleared, and takes the clearing", async () => {
+    const { a, b } = pair({ gratitude: ["old", "", ""] });
+    a.edit((s) => ({ ...s, gratitude: ["", "", ""] }));
+    b.edit(write("old", "new", ""));
+    for (let i = 0; i < 2; i++) for (const c of [a, b]) await c.sync();
+    for (const { state } of [a, b]) expect(state.gratitude).toEqual(["", "new", ""]);
   });
 });
