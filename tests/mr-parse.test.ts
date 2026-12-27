@@ -75,3 +75,37 @@ describe("an hour without am or pm", () => {
     expect(event("Standup at 9", 20 * 60)).toBe("Standup|2026-12-26|21:00");
   });
 });
+
+describe("dates that were only half understood", () => {
+  it.each([
+    ["Renew passport 12 Mar 2028", { kind: "task", title: "Renew passport", date: "2028-03-12" }],
+    ["Renew passport Mar 12, 2028", { kind: "task", title: "Renew passport", date: "2028-03-12" }],
+    ["Party 26 Dec 2027", { kind: "task", title: "Party", date: "2027-12-26" }],
+    ["Submit report in 3 days", { kind: "task", title: "Submit report", date: "2026-12-29" }],
+    ["Submit report in two weeks", { kind: "task", title: "Submit report", date: "2027-01-09" }],
+  ])("%s", (text, expected) => {
+    expect(run(text)).toEqual(expected);
+  });
+  it.each([
+    ["Call mum day after tomorrow at 6", "Call mum|2026-12-28|18:00"],
+    ["Call mum the day after tomorrow at 6", "Call mum|2026-12-28|18:00"],
+    ["Submit report in 3 days at 5pm", "Submit report|2026-12-29|17:00"],
+    ["Dentist Mon 5pm", "Dentist|2026-12-28|17:00"],
+    ["Dentist Thurs at 5", "Dentist|2026-12-31|17:00"],
+    ["Dentist Wed 5pm", "Dentist|2026-12-30|17:00"],
+    ["Brunch Sun 11:30", "Brunch|2026-12-27|11:30"],
+    // Several days cannot be set up, so they stay in the title
+    ["Gym Mon-Fri at 7", "Gym Mon-Fri|2026-12-28|19:00"],
+    ["Gym every Mon at 7", "Gym every Mon|2026-12-28|19:00"],
+  ])("%s", (text, expected) => {
+    expect(event(text)).toBe(expected);
+  });
+  it("leaves ordinary words and round amounts alone", () => {
+    for (const text of ["Sit in the sun", "The cat sat down", "Plan to wed", "Check in 3 bags"]) {
+      expect(run(text)).toEqual({ kind: "task", title: text });
+    }
+    expect(spend("Dinner 26 Dec 1200")).toBe("1200 Dinner");
+    expect(spend("Dinner 26 Dec 2000")).toBe("2000 Dinner");
+    expect(spend("Netflix 649 26 Dec 2026")).toBe("649 Netflix");
+  });
+});

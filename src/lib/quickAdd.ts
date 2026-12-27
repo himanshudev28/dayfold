@@ -143,11 +143,16 @@ const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|jul
 const DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const LEAD = String.raw`(?:\b(?:on|by|due)\s+)?`;
 
-const DAY_MONTH = String.raw`${LEAD}\b(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTH})\b`;
-const MONTH_DAY = String.raw`${LEAD}\b(${MONTH})\s+(\d{1,2})(?:st|nd|rd|th)?\b`;
-const RELATIVE = String.raw`${LEAD}\b(today|tonight|tomorrow|tmrw|this(?=\s+(?:morning|afternoon|evening)\b))\b(?:\s+(?:morning|afternoon|evening|night)\b)?`;
-// Short names only after a joining word: "sat", "sun" and "wed" are words too
-const WEEKDAY = String.raw`(?:\b(?:on|by|due|next|this)\s+(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b|(?:\b(?:on|by|due|next|this)\s+)?\b(${DAY_NAMES.join("|")})\b)`;
+// From 2020 on, so "26 Dec 2000" can still be an amount in Expense mode
+const YEAR = String.raw`(?:,?\s*\b(20[2-9]\d)\b)?`;
+
+const DAY_MONTH = String.raw`${LEAD}\b(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTH})\b${YEAR}`;
+const MONTH_DAY = String.raw`${LEAD}\b(${MONTH})\s+(\d{1,2})(?:st|nd|rd|th)?\b${YEAR}`;
+const RELATIVE = String.raw`${LEAD}\b((?:the\s+)?day\s+after\s+(?:tomorrow|tmrw)|today|tonight|tomorrow|tmrw|this(?=\s+(?:morning|afternoon|evening)\b))\b(?:\s+(?:morning|afternoon|evening|night)\b)?`;
+// "sat", "sun" and "wed" are words too, so on their own they need a time after them
+const SHORT_DAY = "mon|tues?|wed|thu(?:rs?)?|fri|sat|sun";
+const WEEKDAY = String.raw`(?:\b(?:on|by|due|next|this)\s+(${SHORT_DAY})\b|(?:\b(?:on|by|due|next|this)\s+)?\b(${DAY_NAMES.join("|")})\b|\b(mon|tues?|thu(?:rs?)?|fri|(?:wed|sat|sun)(?=,?\s+(?:(?:at\s+|@\s*)\d|\d{1,2}(?:[.:][0-5]\d)?\s*[ap]\.?m\b|\d{1,2}:[0-5]\d|(?:at\s+)?noon\b)))\b)`;
+const MORE_DAYS = new RegExp(String.raw`^\s*(?:[-–/,&+]|and\b|to\b)?\s*(?:${SHORT_DAY}|${DAY_NAMES.join("|")})\b`, "i");
 
 // Day first. With no year and nothing like "on" before it, a dash reads as a range ("5-6 pm")
 // and a measure after it as a fraction ("1/2 cup")
@@ -182,9 +187,9 @@ function readDate(text: string, todayKey: string): When {
     const month = MONTH_NAMES.indexOf(m[monthAt].slice(0, 3).toLowerCase()) + 1;
     const inYear = (year: number) =>
       `${year}-${String(month).padStart(2, "0")}-${m[dayAt].padStart(2, "0")}`;
-    const year = Number(todayKey.slice(0, 4));
+    const year = Number(m[3] ?? todayKey.slice(0, 4));
     let date = inYear(year);
-    if (date < todayKey || !isDateKey(date)) date = inYear(year + 1);
+    if (!m[3] && (date < todayKey || !isDateKey(date))) date = inYear(year + 1);
     if (isDateKey(date)) return { rest: cut(m), date };
   }
 
@@ -203,16 +208,22 @@ function readDate(text: string, todayKey: string): When {
   const relative = new RegExp(RELATIVE, "i").exec(text);
   if (relative) {
     const word = relative[1].toLowerCase();
-    return { rest: cut(relative), date: word.startsWith("tom") || word === "tmrw" ? addDays(todayKey, 1) : todayKey };
+    const ahead = /\bafter\b/.test(word) ? 2 : word.startsWith("tom") || word === "tmrw" ? 1 : 0;
+    return { rest: cut(relative), date: addDays(todayKey, ahead) };
   }
 
-  // "every Monday" stays in the title: repeating is not something we can set up
+  const later = new RegExp(String.raw`\bin\s+${COUNT}\s+(day|week)s?\b`, "i").exec(text);
+  const days = later ? countOf(later[1]) * (later[2].toLowerCase() === "week" ? 7 : 1) : 0;
+  if (later && days <= 3660) return { rest: cut(later), date: addDays(todayKey, days) };
+
+  // "every Monday" and "Mon-Fri" stay in the title: repeating is not something we can set up
   const weekday = new RegExp(WEEKDAY, "i").exec(text);
   if (weekday) {
-    const name = (weekday[1] ?? weekday[2]).slice(0, 3).toLowerCase();
+    const name = (weekday[1] ?? weekday[2] ?? weekday[3]).slice(0, 3).toLowerCase();
     const target = DAY_NAMES.findIndex((d) => d.startsWith(name));
     const ahead = (target - weekdayIndex(todayKey) + 7) % 7 || 7;
-    const repeats = /\bevery\s+$/i.test(text.slice(0, weekday.index));
+    const repeats =
+      /\bevery\s+$/i.test(text.slice(0, weekday.index)) || MORE_DAYS.test(text.slice(weekday.index + weekday[0].length));
     return { rest: repeats ? text : cut(weekday), date: addDays(todayKey, ahead) };
   }
   return { rest: text };
