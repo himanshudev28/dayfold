@@ -1,14 +1,14 @@
 import type { Page } from "@playwright/test";
 import { createInitialState } from "../src/lib/seed";
 import type { StickyItem } from "../src/lib/types";
-import { expect, open, ready, saved, seedPlanner, settle, test } from "./helpers";
+import { expect, open, ready, saved, seedPlanner, settle, STORAGE_KEY, test } from "./helpers";
 
 /* The section is drawn in the sidebar and in the drawer; by role only the one on screen is found */
 const sticky = (page: Page) => page.getByRole("region", { name: "Sticky" });
 const field = (page: Page) => sticky(page).getByLabel("New sticky item");
 const row = (page: Page, text: string) => sticky(page).getByRole("button", { name: `Edit: ${text}`, exact: true });
 const editor = (page: Page) => sticky(page).getByLabel("Edit sticky item");
-const items = async (page: Page) => (await saved(page)).sticky as StickyItem[];
+const items = async (page: Page) => ((await saved(page)).sticky ?? []) as StickyItem[];
 const texts = async (page: Page) => (await items(page)).map((x) => x.text);
 const FULL = "30 is the most that fits. Remove one to add another.";
 
@@ -133,6 +133,22 @@ test("a planner saved before Sticky opens with an empty list that says what it i
   await field(page).press("Enter");
   await expect(row(page, "First one")).toBeVisible();
   await expect(sticky(page)).not.toContainText("Nothing here yet");
+});
+
+test("a tab still open on the older version cannot wipe the list", async ({ page, context }) => {
+  await withList(page, [note("a", "keep me")]);
+  await open(page);
+  // Saves like that version did: everything but the list
+  const older = await context.newPage();
+  await older.goto("/clear-cache.txt");
+  await older.evaluate((key) => {
+    const state = JSON.parse(window.localStorage.getItem(key)!);
+    delete state.sticky;
+    window.localStorage.setItem(key, JSON.stringify({ ...state, steps: 4444 }));
+  }, STORAGE_KEY);
+  await expect.poll(() => texts(page)).toEqual(["keep me"]);
+  expect((await saved(page)).steps).toBe(4444);
+  await expect(row(page, "keep me")).toBeVisible();
 });
 
 test("the limits are told quietly, and nothing typed is lost", async ({ page }) => {

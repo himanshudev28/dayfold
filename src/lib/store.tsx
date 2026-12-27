@@ -30,7 +30,9 @@ import { addDays, formatDayMonth, monthKey, toKey, weekdayIndex } from "./dates"
 import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, toggleHabit } from "./day";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
-import { addSticky as stick, changeSticky, removeSticky as unstick, restoreSticky, type StickyChange } from "./sticky";
+import {
+  addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
+} from "./sticky";
 import {
   GoalExtras,
   PlannerState,
@@ -359,13 +361,17 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       if (e.key !== key || e.newValue === null) return;
       // An edit made here a moment ago is the newer one: save it instead
       if (writer.pending()) return writer.flush();
+      const take = (theirs: PlannerState) => {
+        const next = keepSticky(theirs, stateRef.current);
+        // A tab still on an older Dayfold dropped the Sticky list: then it is written back
+        if (next === theirs) fromOtherTab.current = theirs;
+        setState(next);
+      };
       const owner = ownerOf(key);
       if (owner) {
         // Takes their planner together with what they have agreed with the server
         const theirs = readUserCopy(window.localStorage, owner, toKey(new Date()));
-        if (!theirs) return;
-        fromOtherTab.current = theirs;
-        setState(theirs);
+        if (theirs) take(theirs);
         return;
       }
       const raw = e.newValue;
@@ -380,8 +386,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       } else if (loaded.problem && loaded.problem !== "repaired") {
         return;
       }
-      fromOtherTab.current = loaded.state;
-      setState(loaded.state);
+      take(loaded.state);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);

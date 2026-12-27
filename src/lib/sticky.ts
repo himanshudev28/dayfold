@@ -64,16 +64,19 @@ export function restoreSticky(state: PlannerState, { item, at }: RemovedSticky):
   return { ...state, sticky: items, removedStickyIds: (state.removedStickyIds ?? []).filter((x) => x !== item.id) };
 }
 
+/** A planner saved by a Dayfold from before Sticky says nothing about the list, so the one here stays. */
+export const keepSticky = (saved: PlannerState, here: PlannerState): PlannerState =>
+  saved.sticky === undefined && here.sticky !== undefined
+    ? { ...saved, sticky: here.sticky, removedStickyIds: here.removedStickyIds }
+    : saved;
+
 /**
- * The Sticky list after a backup is restored over `current`. A backup from before
- * Sticky says nothing about it, so the list stays. Otherwise the backup's list
- * replaces it, and what the backup does not have counts as deleted, or another
- * device would bring it back.
+ * The list after a backup is restored over `current`: the backup's own, if it has
+ * one. What that does not have counts as deleted, or another device would bring it
+ * back.
  */
 export function stickyAfterRestore(backup: PlannerState, current: PlannerState): PlannerState {
-  if (backup.sticky === undefined) {
-    return { ...backup, sticky: current.sticky, removedStickyIds: current.removedStickyIds };
-  }
+  if (backup.sticky === undefined) return keepSticky(backup, current);
   const here = new Set(backup.sticky.map((x) => x.id));
   const gone = [
     ...(backup.removedStickyIds ?? []),

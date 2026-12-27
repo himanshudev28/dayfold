@@ -7,7 +7,8 @@ import { rollTo } from "../src/lib/day";
 import { CORRUPT_KEY, loadState, saveState, STORAGE_KEY, V2_KEY } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import {
-  addSticky, changeSticky, MAX_REMOVED_STICKY, MAX_STICKY, MAX_STICKY_TEXT, removeSticky, restoreSticky, stickyFull,
+  addSticky, changeSticky, keepSticky, MAX_REMOVED_STICKY, MAX_STICKY, MAX_STICKY_TEXT, removeSticky, restoreSticky,
+  stickyFull,
 } from "../src/lib/sticky";
 import type { PlannerState, StickyItem } from "../src/lib/types";
 import { createCloud, memory, type Client } from "./helpers/cloud";
@@ -155,6 +156,18 @@ describe("loading", () => {
     expect(state.removedStickyIds).toEqual(["x"]);
     expect(store.getItem(CORRUPT_KEY)).toBe(raw);
     expect(load({ ...empty(), sticky: "gone" }).state.sticky).toEqual([]);
+  });
+});
+
+describe("a tab that is still on the older Dayfold", () => {
+  it("saves without the list, and the list here stays", () => {
+    const here = remove("x")(empty(item("a"), item("x")));
+    const theirs = { ...before(here), steps: 9 };
+    expect(keepSticky(theirs, here)).toEqual({ ...here, steps: 9 });
+    // A tab that knows the list is believed, also when it has emptied it
+    const emptied = remove("a")(here);
+    expect(keepSticky(emptied, here)).toBe(emptied);
+    expect(keepSticky(theirs, theirs)).toBe(theirs);
   });
 });
 
