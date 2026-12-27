@@ -1,6 +1,13 @@
 /** Pure day logic: no React, no storage. */
-import { addDays, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
-import type { TaskItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
+import { addDays, daysInMonth, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
+import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
+
+declare module "./types" {
+  interface HabitItem {
+    /** The run before a gap, kept so that filling the gap joins the two again. */
+    oldRun?: Run;
+  }
+}
 
 export const EMPTY_GRATITUDE = ["", "", ""];
 const EMPTY_PLATE = { vegetables: 0, protein: 0, grains: 0, fruit: 0 };
@@ -49,6 +56,9 @@ export const runLength = (run: Run | undefined, today: string) =>
   run && run.on >= addDays(today, -1) ? run.n : 0;
 
 const hasText = (lines: string[]) => lines.some((g) => g.trim());
+
+const firstDay = (run: Run) => addDays(run.on, 1 - run.n);
+const covers = (run: Run, date: string) => date >= firstDay(run) && date <= run.on;
 
 export const habitRun = (h: HabitItem, today: string) => runOf(h.run, h.streak, h.doneToday, today);
 export const gratitudeRun = (s: PlannerState) =>
@@ -161,6 +171,79 @@ export function splitByDate(tasks: TaskItem[], today: string) {
 }
 
 /**
+ * Ticks a task, or takes the tick back. A scheduled task ticked early is finished
+ * today; it keeps its date, so that unticking it can put it back on its day.
+ */
+export function tickTask(state: PlannerState, id: string): PlannerState {
+  const { tasks, laterTasks, currentDate } = state;
+  const early = laterTasks.find((t) => t.id === id);
+  if (early) {
+    const rest = laterTasks.filter((t) => t !== early);
+    return gainXp({ ...state, tasks: [...tasks, { ...early, done: true }], laterTasks: rest }, 10);
+  }
+  const task = tasks.find((t) => t.id === id);
+  if (!task) return state;
+  const next = gainXp(state, task.done ? -10 : 10);
+  if (task.done && task.date !== undefined && task.date > currentDate) {
+    return {
+      ...next,
+      tasks: tasks.filter((t) => t !== task),
+      laterTasks: splitByDate([...laterTasks, { ...task, done: false }], currentDate).later,
+    };
+  }
+  return { ...next, tasks: tasks.map((t) => (t === task ? { ...t, done: !t.done } : t)) };
+}
+
+/** The month of the payment a bill waits for: next month's when this month's day was before it was added. */
+export function billMonth({ dueDay, since = "" }: BillItem, today: string): string {
+  const first = `${monthKey(today)}-01`;
+  const due = addDays(first, Math.min(Math.max(dueDay, 1), daysInMonth(first)) - 1);
+  return monthKey(due >= today || due >= since ? due : addDays(first, daysInMonth(first)));
+}
+
+/** Marks a bill paid for the month it is due in, or takes that back. */
+export function tickBill(state: PlannerState, id: string): PlannerState {
+  const bill = state.bills.find((b) => b.id === id);
+  if (!bill) return state;
+  const ticked = { ...bill, paid: !bill.paid, paidMonth: bill.paid ? "" : billMonth(bill, state.currentDate) };
+  return gainXp({ ...state, bills: state.bills.map((b) => (b === bill ? ticked : b)) }, bill.paid ? -10 : 10);
+}
+
+export function tickMilestone(state: PlannerState, goalId: string, id: string): PlannerState {
+  const goal = state.goals.find((g) => g.id === goalId);
+  const milestone = goal?.milestones.find((m) => m.id === id);
+  if (!goal || !milestone) return state;
+  const done = !milestone.done;
+  const milestones = goal.milestones.map((m) => (m === milestone ? { ...m, done } : m));
+  return gainXp(
+    { ...state, goals: state.goals.map((g) => (g === goal ? { ...g, milestones } : g)) },
+    done ? 15 : -15,
+  );
+}
+
+/** Ticks set `i` of an exercise, or takes the tick back. */
+export function tickSet(state: PlannerState, exerciseId: string, i: number): PlannerState {
+  const exercise = state.exercises.find((e) => e.id === exerciseId);
+  if (!exercise) return state;
+  const sets = [...exercise.sets];
+  sets[i] = !sets[i];
+  return gainXp(
+    { ...state, exercises: state.exercises.map((e) => (e === exercise ? { ...e, sets } : e)) },
+    sets[i] ? 5 : -5,
+  );
+}
+
+/** Adds glasses of water, or takes them back. The same object when the count cannot change. */
+export function addGlasses(state: PlannerState, delta: number, at: string): PlannerState {
+  const waterGlasses = Math.max(0, Math.min(12, state.waterGlasses + delta));
+  if (waterGlasses === state.waterGlasses) return state;
+  return gainXp(
+    { ...state, waterGlasses, waterLastTime: delta > 0 ? at : waterGlasses ? state.waterLastTime : "" },
+    4 * (waterGlasses - state.waterGlasses),
+  );
+}
+
+/**
  * Moves the "today" fields to `newKey`, archiving the old day first.
  * Returns the same object when there is nothing to do.
  */
@@ -232,8 +315,8 @@ export function rollTo(state: PlannerState, newKey: string): PlannerState {
 
   if (monthKey(oldKey) !== monthKey(newKey)) {
     next.bills = state.bills.map((b) => {
-      const paidMonth = b.paid ? monthKey(oldKey) : (b.paidMonth ?? "");
-      return { ...b, paidMonth, paid: paidMonth === monthKey(newKey) };
+      const paidMonth = b.paidMonth || (b.paid ? monthKey(oldKey) : "");
+      return { ...b, paidMonth, paid: paidMonth === billMonth(b, newKey) };
     });
   }
   return next;
@@ -246,25 +329,33 @@ export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number
   const habit = state.habits.find((h) => h.id === habitId);
   if (!habit || dayIdx < 0 || dayIdx > todayIdx) return state;
   const on = !habit.days[dayIdx];
-  const date = weekKeys(today)[dayIdx];
+  const week = weekKeys(today);
+  const date = week[dayIdx];
   const habits = state.habits.map((h) => {
     if (h.id !== habitId) return h;
     const days = [...h.days];
     days[dayIdx] = on;
-    const run = habitRun(h, today);
-    // Ticking yesterday after a missed rollover picks the old run up again
-    const revives = on && run && !runLength(run, today) && date === addDays(run.on, 1) && date >= addDays(today, -1);
-    const streak = revives ? run.n + 1 : Math.max(0, h.streak + (on ? 1 : -1));
-    const latest = days[todayIdx] ? today : addDays(today, -1);
+    // The demo's runs, and those from v2, go back further than the records: an old one is kept, not counted again
+    let old = h.oldRun ?? habitRun(h, today) ?? { n: 0, on: date };
+    if (!on && covers(old, date)) old = { n: diffDays(firstDay(old), date), on: addDays(date, -1) };
+    const ticked = (key: string) =>
+      covers(old, key) || (key >= week[0] ? days[weekdayIndex(key)] : state.days[key]?.habitsDone.includes(h.id));
+    const run = { n: 0, on: days[todayIdx] ? today : addDays(today, -1) };
+    if (dayIdx === todayIdx) run.n = Math.max(0, h.streak + (on ? 1 : -1));
+    else while (ticked(addDays(run.on, -run.n))) run.n += 1;
+    const joined = !old.n || (covers(run, firstDay(old)) && covers(run, old.on));
     return {
       ...h,
       days,
       doneToday: dayIdx === todayIdx ? on : h.doneToday,
-      streak,
-      run: { n: streak, on: latest },
+      isNew: h.isNew && !run.n, // until its first streak
+      streak: run.n,
+      run,
+      oldRun: joined ? undefined : old,
     };
   });
-  if (dayIdx === todayIdx) return { ...state, habits };
+  // Only today's tick is worth XP, by the card or by its letter
+  if (dayIdx === todayIdx) return gainXp({ ...state, habits }, on ? 8 : -8);
   // A past day's tick also goes into that day's record, or the next rollover would lose it
   const record = state.days[date] ?? blankRecord(date);
   const others = record.habitsDone.filter((id) => id !== habitId);
@@ -275,9 +366,10 @@ export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number
   };
 }
 
+/** Adds XP, or takes back what an undone tick gave; never below the start of level 1. */
 export function gainXp(state: PlannerState, amount: number): PlannerState {
-  const total = state.xp + amount;
-  return { ...state, xp: total % 100, level: state.level + Math.floor(total / 100) };
+  const total = Math.max(100, state.level * 100 + state.xp + amount);
+  return { ...state, xp: total % 100, level: Math.floor(total / 100) };
 }
 
 /** Credits `minutes` of focus to the current day. */

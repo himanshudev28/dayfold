@@ -26,8 +26,20 @@ import {
 import { cachedUserPlanner, useCloudSync } from "./cloud/useCloudSync";
 import { PENDING_KEY, STALE_MS } from "./books/db";
 import { addBook as shelve, finishBook as closeBook, finishCurrent, removeBook, restoreBook, type NewBook } from "./books/model";
-import { addDays, formatDayMonth, monthKey, toKey, weekdayIndex } from "./dates";
-import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, toggleHabit } from "./day";
+import { addDays, formatDayMonth, toKey, weekdayIndex } from "./dates";
+import {
+  addGlasses,
+  creditFocus,
+  gainXp,
+  saveGratitudeFor,
+  settle,
+  splitByDate,
+  tickBill,
+  tickMilestone,
+  tickSet,
+  tickTask,
+  toggleHabit,
+} from "./day";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
@@ -558,25 +570,18 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const addWater = useCallback(
     (delta = 1) => {
       const at = formatTimeHHMM(new Date());
-      setState((s) => {
-        const next = Math.max(0, Math.min(12, s.waterGlasses + delta));
-        return {
-          ...s,
-          waterGlasses: next,
-          waterLastTime: delta > 0 ? at : s.waterLastTime,
-        };
+      const before = stateRef.current;
+      setState((s) => addGlasses(s, delta, at));
+      if (delta <= 0) return;
+      const full = stateRef.current === before;
+      showToast({
+        title: full ? "12 glasses already" : "Glass logged",
+        subtitle: full ? "That is as many as a day counts." : "Nice job staying hydrated.",
+        tone: "sky",
+        icon: "water",
       });
-      if (delta > 0) {
-        addXp(4);
-        showToast({
-          title: "Glass logged",
-          subtitle: "Nice job staying hydrated.",
-          tone: "sky",
-          icon: "water",
-        });
-      }
     },
-    [setState, addXp, showToast]
+    [setState, showToast]
   );
 
   const addSteps = useCallback(
@@ -594,23 +599,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTask = useCallback(
     (id: string) => {
-      setState((s) => {
-        // A scheduled task ticked early is finished today
-        const early = s.laterTasks.find((t) => t.id === id);
-        if (early) {
-          const { date, ...task } = early;
-          void date;
-          return {
-            ...s,
-            tasks: [...s.tasks, { ...task, done: true }],
-            laterTasks: s.laterTasks.filter((t) => t.id !== id),
-          };
-        }
-        return { ...s, tasks: s.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) };
-      });
-      addXp(10);
+      setState((s) => tickTask(s, id));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const toggleStarTask = useCallback((id: string) => {
@@ -732,9 +723,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const toggleHabitToday = useCallback(
     (habitId: string) => {
       setState((s) => toggleHabit(s, habitId, weekdayIndex(s.currentDate)));
-      addXp(8);
     },
-    [setState, addXp]
+    [setState]
   );
 
   const setMood = useCallback(
@@ -862,18 +852,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const toggleExerciseSet = useCallback(
     (exId: string, setIdx: number) => {
-      setState((s) => ({
-        ...s,
-        exercises: s.exercises.map((ex) => {
-          if (ex.id !== exId) return ex;
-          const sets = [...ex.sets];
-          sets[setIdx] = !sets[setIdx];
-          return { ...ex, sets };
-        }),
-      }));
-      addXp(5);
+      setState((s) => tickSet(s, exId, setIdx));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const setSleepTimes = useCallback((bedMin: number, wakeMin: number) => {
@@ -900,22 +881,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const toggleMilestone = useCallback(
     (goalId: string, milestoneId: string) => {
-      setState((s) => ({
-        ...s,
-        goals: s.goals.map((g) =>
-          g.id === goalId
-            ? {
-                ...g,
-                milestones: g.milestones.map((m) =>
-                  m.id === milestoneId ? { ...m, done: !m.done } : m
-                ),
-              }
-            : g
-        ),
-      }));
-      addXp(15);
+      setState((s) => tickMilestone(s, goalId, milestoneId));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const selectGoal = useCallback((goalId: string) => {
@@ -969,15 +937,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const payBill = useCallback(
     (billId: string) => {
-      setState((s) => ({
-        ...s,
-        bills: s.bills.map((b) =>
-          b.id === billId ? { ...b, paid: !b.paid, paidMonth: b.paid ? "" : monthKey(s.currentDate) } : b
-        ),
-      }));
-      addXp(10);
+      setState((s) => tickBill(s, billId));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const depositJar = useCallback(
