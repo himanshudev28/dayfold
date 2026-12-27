@@ -12,7 +12,12 @@ interface Box {
   props: Props;
   parent: Box | null;
   kids: (Box | string)[];
+  value: string;
+  style: Record<string, string>;
+  setSelectionRange(): void;
+  contains(other: Box): boolean;
   focus(): void;
+  blur(): void;
   scrollTo(): void;
   closest(selector: string): Box | null;
   querySelector(selector: string): Box | null;
@@ -57,6 +62,8 @@ const react = vi.hoisted(() => {
     useCallback: (f: unknown) => (at.i++, f),
     useMemo: (f: () => unknown) => (at.i++, f()),
     useDeferredValue: (v: unknown) => v,
+    useId: () => `id${at.i++}`,
+    useSyncExternalStore: (_: unknown, get: () => unknown) => (at.i++, get()),
     useEffect: effect,
     useLayoutEffect: effect,
   };
@@ -71,7 +78,7 @@ vi.mock("react-dom", () => ({ createPortal: (children: unknown) => children }));
 vi.mock("framer-motion", () => ({
   AnimatePresence: ({ children }: Props) => children,
   MotionConfig: ({ children }: Props) => children,
-  motion: { div: "div", button: "button", aside: "aside" },
+  motion: { div: "div", button: "button", aside: "aside", li: "li" },
   useReducedMotion: () => false,
 }));
 
@@ -149,6 +156,17 @@ function newBox(tag: string): Box {
     props: {},
     parent: null,
     kids: [],
+    value: "",
+    style: {},
+    setSelectionRange: nothing,
+    contains: (other) => other === box || inside(box).includes(other),
+    blur: () => {
+      doc.activeElement = page;
+      for (let b: Box | null = box; b; b = b.parent) {
+        const at = b;
+        (b.props.onBlur as ((e: unknown) => void) | undefined)?.({ currentTarget: at, relatedTarget: null });
+      }
+    },
     focus: () => {
       if (box === page || inside(page).includes(box)) doc.activeElement = box;
     },
@@ -197,8 +215,8 @@ function draw() {
       seen.add(here);
       Object.assign(box, { props, parent });
       box.kids = grow(props.children, here, box);
-      const ref = props.ref as { current: unknown } | undefined;
-      if (ref) refs.push(() => (ref.current = box));
+      const ref = props.ref as { current: unknown } | ((box: Box) => void) | undefined;
+      if (ref) refs.push(() => (typeof ref === "function" ? ref(box) : (ref.current = box)));
       return [box];
     };
     page.kids = grow(root(), "", page);
@@ -634,5 +652,107 @@ describe("the first paint for someone who chose dark", () => {
     const dark = rule('.dl[data-theme="dark"]').match(/--dl-bg: (#\w{6});/)![1];
     expect(rule('html[data-start="dark"]')).toContain(`background: ${dark};`);
     expect(rule('html[data-start="dark"] .dl')).toContain("visibility: hidden;");
+  });
+});
+
+describe("the Day notes drawer", () => {
+  let wide: { matches: boolean; grow: () => void };
+  const updateSticky = vi.fn();
+  /** Opened from a button, on a screen where the sidebar is not shown. */
+  async function openNotes(more: Record<string, unknown> = {}) {
+    const { DayNotesSidebar } = await vi.importActual<typeof import("../src/components/shell/DayNotesSidebar")>(
+      "../src/components/shell/DayNotesSidebar",
+    );
+    const listeners = new Set<() => void>();
+    wide = {
+      matches: false,
+      grow: () => {
+        wide.matches = true;
+        listeners.forEach((run) => run());
+        draw();
+      },
+    };
+    Object.assign(window, {
+      matchMedia: (query: string) => ({
+        get matches() {
+          return query === "(min-width: 80rem)" && wide.matches;
+        },
+        addEventListener: (_: string, run: () => void) => listeners.add(run),
+        removeEventListener: (_: string, run: () => void) => listeners.delete(run),
+      }),
+    });
+    updateSticky.mockClear();
+    const set = (open: boolean) => (planner.now = { ...planner.now, notesDrawerOpen: open });
+    planner.now = { ...planner.now, notice: null, account: null, firstSignIn: null, updateSticky, setNotesDrawerOpen: set, ...more };
+    showFromButton(DayNotesSidebar);
+    set(true);
+    draw();
+  }
+  const isOpen = () => page.querySelectorAll('[aria-modal="true"]').length === 1;
+  const inDrawer = (selector: string, words?: RegExp) =>
+    dialog().querySelectorAll(selector).find((b) => !words || words.test(String(b.props["aria-label"] ?? text(b))))!;
+  const startEdit = () => {
+    click(inDrawer("button", /^Edit: /));
+    expect(focused().props["aria-label"]).toBe("Edit sticky item");
+  };
+
+  it("is a dialog with a name, and has the keyboard to itself", async () => {
+    await openNotes();
+    expect(dialog().props).toMatchObject({ role: "dialog", "aria-label": "Day notes" });
+    expect(focused()).toBe(inDrawer('button[aria-label="Close notes"]'));
+    expect(find('button[aria-label="Close overlay"]').props.tabIndex).toBe(-1);
+    for (let i = 0; i < 40; i++) {
+      press("Tab");
+      expect(dialog().contains(focused())).toBe(true);
+    }
+    press("k", { metaKey: true });
+    expect(shortcuts).not.toContain("k");
+  });
+
+  it("closes with Escape and gives the focus back", async () => {
+    await openNotes();
+    press("Escape");
+    expect([isOpen(), focused().props.id, shortcuts]).toEqual([false, "opener", []]);
+  });
+
+  it("lets Escape end an edit in the Sticky list first, without saving it", async () => {
+    await openNotes();
+    startEdit();
+    press("Escape");
+    expect([isOpen(), String(focused().props["aria-label"]).slice(0, 5)]).toEqual([true, "Edit:"]);
+    expect([updateSticky.mock.calls, shortcuts]).toEqual([[], []]);
+    press("Escape");
+    expect(isOpen()).toBe(false);
+  });
+
+  it("closes where the sidebar is shown instead, and keeps what was being edited", async () => {
+    await openNotes();
+    startEdit();
+    (focused().props.onChange as (e: unknown) => void)({ target: { value: "half typed" } });
+    draw();
+    wide.grow();
+    expect(isOpen()).toBe(false);
+    expect(updateSticky).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ text: "half typed" }));
+    press("Tab");
+    expect(shortcuts).toEqual(["Tab"]); // nobody holds it any more
+    // Asked for on a screen that wide already
+    planner.now = { ...planner.now, notesDrawerOpen: true };
+    draw(); // opens, and is told how wide it is
+    draw();
+    expect(isOpen()).toBe(false);
+  });
+
+  it("leaves the keyboard to the first sign-in question", async () => {
+    await openNotes({ firstSignIn: { hasGuestChanges: true } });
+    press("Tab");
+    expect([isOpen(), shortcuts]).toEqual([true, ["Tab"]]);
+  });
+
+  it("keeps a long link in a note inside the panel", async () => {
+    const link = `https://example.com/${"a".repeat(200)}`;
+    const state = createInitialState(TODAY);
+    await openNotes({ state: { ...state, notes: [{ id: "n", time: "09:00", text: link }] } });
+    const note = inDrawer("p", /^https:/);
+    expect(["min-w-0", "flex-1", "[overflow-wrap:anywhere]"].every((name) => has(note, name))).toBe(true);
   });
 });
