@@ -97,6 +97,15 @@ describe("paying a bill", () => {
     expect(row("Electricity")).toBe("Overdue by 1 day");
   });
 
+  it("late offers Undo, as its button is for the next one by then", () => {
+    goTo("2027-01-01");
+    const before = state();
+    pay("Electricity");
+    expect(state()).not.toEqual(before);
+    undo();
+    expect(state()).toEqual(before);
+  });
+
   it("can be taken back without forgetting the month before", () => {
     pay("Rent");
     pay("Rent");
@@ -122,6 +131,13 @@ describe("a mistake on a list", () => {
     undo();
     undo();
     expect(state().expenses).toEqual(before);
+  });
+
+  it("a receipt does not come back into another day", () => {
+    api.removeExpense(state().expenses[0].id);
+    goTo("2026-12-28");
+    undo();
+    expect(state().expenses).toEqual([]);
   });
 
   it("so can a shared item", () => {

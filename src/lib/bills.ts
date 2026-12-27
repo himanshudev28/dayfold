@@ -12,7 +12,7 @@ declare module "./types" {
   }
 }
 
-type Bill = Pick<BillItem, "dueDay" | "paid" | "paidMonth" | "since">;
+type Bill = Pick<BillItem, "dueDay" | "paid" | "paidMonth" | "paidBefore" | "since">;
 
 /** The month `n` months after `month`, both "YYYY-MM". */
 export const addMonths = (month: string, n: number) => {
@@ -42,7 +42,10 @@ export function paidUpTo(bill: Bill, todayKey: string) {
 /** The bill as it stands on `day`, when nothing more is paid between `todayKey` and then. */
 export function billOn<T extends Bill>(bill: T, todayKey: string, day = todayKey): T {
   const paidMonth = paidUpTo(bill, todayKey);
-  return { ...bill, paidMonth, paid: paidMonth >= monthKey(day) };
+  const next: T = { ...bill, paidMonth, paid: paidMonth >= monthKey(day) };
+  // Only a payment that can still be taken back needs it
+  if (!next.paid) delete next.paidBefore;
+  return next;
 }
 
 /**
