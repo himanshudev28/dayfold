@@ -114,6 +114,9 @@ function dict<T>(item: Check<T>, keyOk: (k: string) => boolean, valueOk: (v: unk
 }
 
 const anyKey = () => true;
+/** An earlier version could save under no id at all. No screen shows that, so it goes without counting as lost. */
+const named = (check: Check<unknown>): Check<unknown> => (v, fallback, ctx) =>
+  check(isObj(v) && "" in v ? Object.fromEntries(Object.entries(v).filter(([key]) => key !== "")) : v, fallback, ctx);
 const TONES = ["blue", "violet", "coral", "green", "sky", "sun", "pink", "ink"] as const;
 const tone = oneOf(TONES);
 const category = oneOf(["Work", "Me", "Family", "Health", "Money", "Trips"] as const, "Me");
@@ -207,7 +210,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   packed: dict(bool, anyKey, (v) => typeof v === "boolean"),
   plannedMeals: strings,
   weeklyReviews: dict(shape({ highlight: str, nextFocus: str }), isDateKey, isObj),
-  goalExtras: dict(
+  goalExtras: named(dict(
     shape({
       target: optional(str),
       notes: optional(str),
@@ -216,7 +219,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     }),
     anyKey,
     isObj,
-  ),
+  )),
   focusTimer: shape({
     mode: oneOf([25, 50] as const),
     taskId: scalar((v) => v === null || typeof v === "string", null),
@@ -240,6 +243,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     days: week(bools, false),
     doneToday: bool,
     run,
+    oldRun: run,
   }),
   notes,
   focusSessionsDone: num,
@@ -350,6 +354,8 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   }),
   bookQueueIds: strings,
   removedBookIds: optional(strings),
+  sticky: optional(items({ ...tick, kind: oneOf(["note", "todo"] as const) })),
+  removedStickyIds: optional(strings),
   spanishStreak: num,
   spanishXp: num,
   flashcardIndex: (v, fallback, ctx) =>
@@ -522,6 +528,41 @@ export function backUpBeforeReset(store: Store, state: PlannerState, key = BEFOR
   }
 }
 
+/**
+ * The Sticky list again, beside the planner: a tab still on a Dayfold from before
+ * Sticky saves the planner without it. `base` is what the server had agreed to then.
+ * It never stops the planner from being saved: with no room for it there is no copy,
+ * and no outdated one either.
+ */
+export function saveStickyCopy(store: Store, key: string, state: PlannerState, base?: unknown) {
+  const at = `${key}:sticky`;
+  try {
+    const { sticky, removedStickyIds } = state;
+    const raw = sticky ? JSON.stringify({ sticky, removedStickyIds, base }) : null;
+    if (store.getItem(at) === raw) return;
+    if (raw !== null) return store.setItem(at, raw);
+  } catch {
+    // no room
+  }
+  try {
+    (store as Partial<Storage>).removeItem?.(at);
+  } catch {
+    // storage cannot be reached at all
+  }
+}
+
+export function readStickyCopy(store: Store, key: string) {
+  const raw = store.getItem(`${key}:sticky`);
+  const found = raw === null ? null : parseObject(raw);
+  if (!found) return null;
+  const ctx: Ctx = { lost: 0 };
+  return {
+    sticky: CHECKS.sticky(found.sticky, [], ctx) as PlannerState["sticky"],
+    removedStickyIds: CHECKS.removedStickyIds(found.removedStickyIds, undefined, ctx) as string[] | undefined,
+    base: isObj(found.base) ? found.base : undefined,
+  };
+}
+
 export function loadState(store: Store, todayKey: string, key: string = STORAGE_KEY): Loaded {
   let canSave = true;
   let problem: Loaded["problem"] = null;
@@ -538,6 +579,10 @@ export function loadState(store: Store, todayKey: string, key: string = STORAGE_
       const parsed = parseObject(v3);
       // Without its day it is not a planner; accepting it would hide the v2 data
       if (parsed && isDateKey(parsed.currentDate)) {
+        if (parsed.sticky === undefined) {
+          const kept = readStickyCopy(store, key);
+          if (kept) Object.assign(parsed, { sticky: kept.sticky, removedStickyIds: kept.removedStickyIds });
+        }
         const newer = typeof parsed.schemaVersion === "number" && parsed.schemaVersion > 3;
         const { state, lost } = validateState(parsed, fallbackState(parsed.currentDate));
         if (newer) return { state, canSave: false, problem: "newer" };
@@ -569,8 +614,10 @@ export function loadState(store: Store, todayKey: string, key: string = STORAGE_
 export function saveState(store: Store, state: PlannerState, key: string = STORAGE_KEY): boolean {
   try {
     store.setItem(key, JSON.stringify(state));
-    return true;
   } catch {
     return false;
   }
+  // A signed-in user's is written with the rest of their copy
+  if (key === STORAGE_KEY) saveStickyCopy(store, key, state);
+  return true;
 }

@@ -414,33 +414,45 @@ function Panel({ onClose }: { onClose: () => void }) {
 
 /** Asked once, when the account has no planner online yet. Nothing is uploaded before an answer. */
 export function FirstSignInDialog() {
-  const { firstSignIn, chooseFirstSignIn, signOut, account, state } = usePlanner();
+  const { firstSignIn } = usePlanner();
+  // A component of its own, so the next person's question starts clean
+  return firstSignIn ? <FirstQuestion bring={firstSignIn.hasGuestChanges} /> : null;
+}
+
+function FirstQuestion({ bring }: { bring: boolean }) {
+  const { chooseFirstSignIn, signOut, account, state } = usePlanner();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   /** Titles whose PDF did not fit; choosing again then goes ahead without them. */
   const [left, setLeft] = useState<string[]>([]);
+  const choose = async (choice: "bring" | "fresh") => {
+    setBusy(true);
+    setFailed(false);
+    await chooseFirstSignIn(choice);
+    // An answer that went through has closed this question
+    setFailed(true);
+    setBusy(false);
+  };
   /** The PDFs on this device's shelf go along with the planner. */
   const bringAll = async () => {
     setBusy(true);
     const books = state.books.filter((b) => b.fileHash);
     if (account && books.length && !left.length) {
       const hashes = books.map((b) => b.fileHash!);
-      const failed = await import("@/lib/books/db")
+      const missing = await import("@/lib/books/db")
         .then((db) => db.copyFiles("guest", account.uid, hashes))
         .catch(() => hashes);
-      if (failed.length) {
-        setLeft(books.filter((b) => failed.includes(b.fileHash!)).map((b) => b.title));
+      if (missing.length) {
+        setLeft(books.filter((b) => missing.includes(b.fileHash!)).map((b) => b.title));
         return setBusy(false);
       }
     }
-    await chooseFirstSignIn("bring");
-    setBusy(false);
+    await choose("bring");
   };
   const notNow = () => {
     if (!busy) void signOut(true);
   };
-  const ref = useDialog<HTMLDivElement>(Boolean(firstSignIn), notNow);
-  if (!firstSignIn) return null;
-  const bring = firstSignIn.hasGuestChanges;
+  const ref = useDialog<HTMLDivElement>(true, notNow);
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center px-4">
       {/* No click-away: this needs an answer */}
@@ -465,6 +477,11 @@ export function FirstSignInDialog() {
             {left.join(", ")}. {left.length === 1 ? "It stays" : "They stay"} in this browser&apos;s guest planner.
           </p>
         )}
+        {failed && (
+          <p role="alert" className="mt-2 text-[13px] font-semibold text-[var(--dl-coral)]">
+            Your planner could not be started. Check the connection and this browser&apos;s free space, then choose again.
+          </p>
+        )}
         <div className="mt-5 flex flex-col gap-2">
           <button
             type="button"
@@ -479,7 +496,7 @@ export function FirstSignInDialog() {
             type="button"
             data-autofocus={!bring || undefined}
             disabled={busy}
-            onClick={() => chooseFirstSignIn("fresh")}
+            onClick={() => void choose("fresh")}
             className={bring ? GHOST : PRIMARY}
           >
             Start fresh

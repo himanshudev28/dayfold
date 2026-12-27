@@ -39,6 +39,9 @@ import { removeThisDevice } from "../push/device";
 const LAST_UID_KEY = "dayfold_last_uid";
 const USAGE_KEY = "dayfold_cloud_usage";
 const todaysUsage = () => createUsage(window.localStorage, USAGE_KEY, () => toKey(new Date()));
+/** Waits between attempts to open an account: doubled each time, up to the last. */
+const FIRST_WAIT = 60 * 1000;
+const MAX_WAIT = 15 * 60 * 1000;
 const OFF: SyncReport = { syncStatus: "off", syncMessage: null, lastSyncedAt: null, pendingCount: 0 };
 
 /** The signed-in copy to show straight away on reload, before Firebase has loaded. */
@@ -48,6 +51,20 @@ export function cachedUserPlanner(store: Storage, todayKey: string) {
   if (!uid || !hasBase(store, uid)) return null;
   const state = readUserCopy(store, uid, todayKey);
   return state && { key: userKey(uid), uid, state };
+}
+
+/** Journal text not saved yet comes along with the planner. */
+function bringDrafts(store: Storage, uid: string) {
+  try {
+    for (const name of ["entry", "good"]) {
+      const text = store.getItem(`${STORAGE_KEY}_draft_${name}`);
+      if (text === null) continue;
+      store.setItem(`${userKey(uid)}_draft_${name}`, text);
+      store.removeItem(`${STORAGE_KEY}_draft_${name}`);
+    }
+  } catch {
+    // storage is full: the text stays with the guest planner
+  }
 }
 
 interface Options {
@@ -83,6 +100,9 @@ export function useCloudSync(options: Options) {
   const choosing = useRef(false);
   const signingOut = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wait = useRef(FIRST_WAIT);
+  /** The account was read, all of it, and could not be opened. */
+  const unreadable = useRef(false);
 
   const setReport = useCallback((next: SyncReport) => {
     setReportState((old) =>
@@ -100,8 +120,17 @@ export function useCloudSync(options: Options) {
     [keyRef, onSwap, setState, writer],
   );
 
+  /** Forgets the attempts to open an account that failed. */
+  const stopRetrying = useCallback(() => {
+    if (retry.current) clearTimeout(retry.current);
+    retry.current = null;
+    wait.current = FIRST_WAIT;
+    unreadable.current = false;
+  }, []);
+
   const run = useCallback(
     (uid: string, remote: Remote) => {
+      stopRetrying();
       engine.current?.stop();
       window.localStorage.setItem(LAST_UID_KEY, uid);
       engine.current = createSync({
@@ -119,7 +148,7 @@ export function useCloudSync(options: Options) {
       });
       engine.current.start();
     },
-    [setReport, setState, stateRef],
+    [setReport, setState, stateRef, stopRetrying],
   );
 
   const toGuest = useCallback(() => {
@@ -129,7 +158,7 @@ export function useCloudSync(options: Options) {
     accountRef.current = null;
     opening.current = null;
     awaitingChoice.current = false;
-    if (retry.current) clearTimeout(retry.current);
+    stopRetrying();
     setAccount(null);
     setRemembered("");
     setFirstSignIn(null);
@@ -138,7 +167,7 @@ export function useCloudSync(options: Options) {
     const loaded = loadState(window.localStorage, toKey(new Date()));
     canSave.current = loaded.canSave;
     show(STORAGE_KEY, loaded.state);
-  }, [canSave, keyRef, setReport, show]);
+  }, [canSave, keyRef, setReport, show, stopRetrying]);
 
   /** The guest planner as stored: the only thing that may go into a new account. */
   const storedGuest = useCallback(() => {
@@ -182,8 +211,9 @@ export function useCloudSync(options: Options) {
           awaitingChoice.current = true;
           setFirstSignIn({ hasGuestChanges: changed });
         }
-      } catch {
+      } catch (error) {
         if (!current()) return;
+        unreadable.current = (error as Error | null)?.message === "unreadable";
         setReport({
           ...OFF,
           syncStatus: navigator.onLine ? "error" : "offline",
@@ -191,7 +221,17 @@ export function useCloudSync(options: Options) {
             ? "Your saved planner could not be loaded. Trying again shortly."
             : "Connect to the internet to load your saved planner.",
         });
-        retry.current = setTimeout(() => void open(uid), 60 * 1000);
+        const later = () => {
+          if (retry.current) clearTimeout(retry.current);
+          retry.current = setTimeout(() => {
+            retry.current = null;
+            // Each attempt reads the whole account, from an allowance all users share
+            if (unreadable.current && todaysUsage().exceeded()) later();
+            else void open(uid);
+          }, wait.current);
+          wait.current = Math.min(wait.current * 2, MAX_WAIT);
+        };
+        later();
       } finally {
         if (opening.current === uid) opening.current = null;
       }
@@ -247,8 +287,10 @@ export function useCloudSync(options: Options) {
     const wake = () => {
       engine.current?.wake();
       if (!navigator.onLine) return;
-      if (accountRef.current) void open(accountRef.current.uid);
-      else if (wasSignedIn()) void watch();
+      if (accountRef.current) {
+        // Back online is worth another try; an account that cannot be read waits its turn
+        if (!(unreadable.current && retry.current)) void open(accountRef.current.uid);
+      } else if (wasSignedIn()) void watch();
     };
     const onStorage = (e: StorageEvent) => {
       // Signed out in another tab: its copy is gone, so leave it
@@ -305,6 +347,7 @@ export function useCloudSync(options: Options) {
           notify("Could not start sync", "Browser storage is full or blocked.");
           return;
         }
+        if (found.kind === "empty" && choice === "bring") bringDrafts(store, uid);
         awaitingChoice.current = false;
         setFirstSignIn(null);
         show(userKey(uid), next);

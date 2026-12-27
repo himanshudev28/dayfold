@@ -88,10 +88,27 @@ export function restoreBook(state: PlannerState, { book, at, queuedAt }: Removed
   return { ...state, books, bookQueueIds, removedBookIds: (state.removedBookIds ?? []).filter((x) => x !== book.id) };
 }
 
+/** The day a book was finished (YYYY-MM-DD). One without was read in 2026, before the day was kept. */
+type Dated = { finishedOn?: string };
+const dayRead = (b: BookItem & Dated) => (typeof b.finishedOn === "string" ? b.finishedOn : "2026");
+export const readOn = (day: string): Partial<BookItem> & Dated => ({ finishedOn: day });
+
+/** How many books were finished in a year. */
+export const readIn = (state: PlannerState, year: string) =>
+  state.books.filter((b) => b.status === "read" && dayRead(b).slice(0, 4) === year).length;
+
+/** Books that became read without a day of their own, as the drawer's status buttons leave them. */
+export const newlyRead = (before: BookItem[], now: BookItem[]) =>
+  now.filter(
+    (b) => b.status === "read" && before.some((x) => x.id === b.id && x.status !== "read" && dayRead(x) === dayRead(b)),
+  );
+
+const finished = (b: BookItem, on: string): BookItem => ({ ...b, status: "read", currentPage: b.pages, ...readOn(on) });
+
 export function finishBook(state: PlannerState, id: string): PlannerState {
   return {
     ...state,
-    books: state.books.map((b) => (b.id === id ? { ...b, status: "read", currentPage: b.pages } : b)),
+    books: state.books.map((b) => (b.id === id ? finished(b, state.currentDate) : b)),
     bookQueueIds: state.bookQueueIds.filter((x) => x !== id),
   };
 }
@@ -104,7 +121,7 @@ export function finishCurrent(state: PlannerState): PlannerState {
   return {
     ...state,
     books: state.books.map((b) => {
-      if (b.id === current.id) return { ...b, status: "read", currentPage: b.pages };
+      if (b.id === current.id) return finished(b, state.currentDate);
       if (b.id === nextId) return { ...b, status: "reading" };
       return b;
     }),
@@ -121,8 +138,11 @@ export function pagesRead(read: number, from: number, to: number) {
   return to === from + 1 && from <= Math.max(1, read) ? Math.max(read, to) : read;
 }
 
-/** The page to open at: where this device stopped, unless more has been read elsewhere since. */
-export function resumeAt(pages: number, read: number, at?: number, readThen?: number) {
-  const page = at === undefined || read > (readThen ?? 0) && read > at ? read : at;
+/**
+ * The page to open at: where this device stopped, unless more has been read
+ * elsewhere since, or the book was put back to an earlier page to read again.
+ */
+export function resumeAt(pages: number, read: number, at?: number, readThen = 0) {
+  const page = at === undefined || read < readThen || (read > readThen && read > at) ? read : at;
   return Math.max(1, Math.min(pages, page || 1));
 }

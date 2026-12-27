@@ -9,10 +9,23 @@ import { backUpBeforeReset, validateState, type Store } from "../persist";
 import { isDateKey, toKey } from "../dates";
 import { settle } from "../day";
 import { createEmptyState } from "../seed";
+import { stickyAfterRestore } from "../sticky";
 import type { PlannerState } from "../types";
 import { metaOf, saveUserCopy, saveUserState, userKey, type Cursor, type Note } from "./copy";
-import { countChanges, diffDocs, equal, isCollection, merge3, mergeDocs, type Doc, type DocChange, type Docs } from "./merge";
-import { fromDocs, toDocs } from "./shape";
+import {
+  countChanges,
+  diffDocs,
+  equal,
+  isCollection,
+  merge3,
+  mergeDocs,
+  weave,
+  type Collection,
+  type Doc,
+  type DocChange,
+  type Docs,
+} from "./merge";
+import { fromDocs, rememberRemoved, toDocs } from "./shape";
 import type { createUsage } from "./usage";
 
 export * from "./copy";
@@ -69,6 +82,8 @@ export const PUSH_DELAY = 2500;
 const OVERLAP = 2 * 60 * 1000;
 const FIRST_WAIT = 60 * 1000;
 const MAX_WAIT = 15 * 60 * 1000;
+/** How long a hidden page still waits for the server's first answer, to send what is waiting. */
+const LAST_CALL = 10 * 1000;
 /** Days sent along with the open tasks in one transaction, well under Firestore's 500. */
 const GROUP_DAYS = 400;
 /** Times a document may be sent with no edit here in between. */
@@ -174,6 +189,7 @@ export function createSync(options: {
   let pushing: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let leaving: ReturnType<typeof setTimeout> | null = null;
   let failure: string | null = null;
   let full = false; // the device copy could not be saved
   let wait = FIRST_WAIT;
@@ -198,7 +214,31 @@ export function createSync(options: {
   const blocked = (name: string, local: Docs) =>
     (refused.has(name) && equal(refused.get(name), local[name] ?? {})) ||
     (repeats.get(name) ?? 0) >= MAX_REPEATS;
-  const sendable = (local = toDocs(host.get())) => pending(local).filter((c) => !blocked(c.doc, local));
+  /**
+   * The documents as they may be sent now. A task that moved into one the server
+   * will not take stays where the server has it: sending only the half that
+   * removes it would leave it nowhere online.
+   */
+  function outgoing(local: Docs): Docs {
+    const tasksIn = (doc: Doc | undefined): Collection =>
+      isCollection(doc?.tasks) ? doc.tasks : { items: {}, order: [] };
+    const stuck = new Set(
+      Object.keys(local).filter((n) => blocked(n, local)).flatMap((n) => Object.keys(tasksIn(local[n]).items)),
+    );
+    if (!stuck.size) return local;
+    const out = { ...local };
+    for (const [name, doc] of Object.entries(meta().base)) {
+      const had = tasksIn(doc);
+      const now = tasksIn(local[name]);
+      const kept = Object.keys(had.items).filter((id) => stuck.has(id) && !(id in now.items));
+      if (!kept.length || blocked(name, local)) continue;
+      const items: Doc = { ...now.items, ...Object.fromEntries(kept.map((id) => [id, had.items[id]])) };
+      out[name] = { ...local[name], tasks: { items, order: weave(now.order, had.order).filter((id) => id in items) } };
+    }
+    return out;
+  }
+  const sendable = (local = toDocs(host.get())) =>
+    pending(outgoing(local)).filter((c) => !blocked(c.doc, local));
 
   function report(local = toDocs(host.get())) {
     if (stopped) return;
@@ -243,7 +283,13 @@ export function createSync(options: {
     done.forEach((f) => f());
   };
 
+  function stay() {
+    if (leaving) clearTimeout(leaving);
+    leaving = null;
+  }
+
   function detach() {
+    stay();
     stopListening?.();
     stopListening = null;
     pulled = false; // pull again before the next push
@@ -271,12 +317,22 @@ export function createSync(options: {
   }
 
   /**
+   * What these documents are measured from: the copy last agreed, or an empty
+   * planner's, so a default nobody chose never replaces what is online.
+   */
+  function startOf(names: string[]): Docs {
+    const { base } = meta();
+    const blank = names.every((n) => base[n]) ? {} : toDocs(createEmptyState(host.get().currentDate));
+    return Object.fromEntries(names.map((n) => [n, base[n] ?? blank[n] ?? {}]));
+  }
+
+  /**
    * Takes server copies into the planner and into `base`, together. `agreed`
    * replaces the base of documents the server is now known to have had from us.
    */
   function fold(docs: Docs, agreed: Docs) {
     const m = meta();
-    const base = { ...m.base, ...agreed };
+    const base = { ...m.base, ...startOf(Object.keys(docs)), ...agreed };
     const before = host.get();
     const local = toDocs(before);
     const merged = mergeDocs(base, local, docs);
@@ -330,7 +386,7 @@ export function createSync(options: {
       } else if (m.inFlight[name]) {
         /* A write of ours is not there yet. What it will be agreed as takes in
            what arrived meanwhile, or finishing it would forget we have seen this */
-        const from = m.base[name] ?? {};
+        const from = startOf([name])[name];
         m.inFlight[name] = m.inFlight[name].map((n) => ({ ...n, sent: (merge3(from, n.sent, doc) ?? {}) as Doc }));
       }
       docs[name] = doc;
@@ -348,7 +404,8 @@ export function createSync(options: {
     if (batch.synced && !pulled && stopListening) {
       pulled = true;
       lastSyncedAt = Date.now();
-      schedule();
+      if (host.visible()) schedule();
+      else leave();
       settleWaiting();
     }
     if (usage.exceeded()) detach();
@@ -381,9 +438,9 @@ export function createSync(options: {
   /** One transaction: read, merge with what is there, write what differs. */
   async function send(names: string[]) {
     const m = meta();
-    const local = toDocs(host.get());
+    const local = outgoing(toDocs(host.get()));
     const sent: Docs = Object.fromEntries(names.map((n) => [n, local[n] ?? {}]));
-    const was: Docs = Object.fromEntries(names.map((n) => [n, m.base[n] ?? {}]));
+    const was = startOf(names);
     const earlier: Record<string, Note[]> = Object.fromEntries(names.map((n) => [n, m.inFlight[n] ?? []]));
     const seq = (lastSeq = Math.max(Date.now(), lastSeq + 1));
     // Noted before it is sent: the answer may never arrive
@@ -415,7 +472,9 @@ export function createSync(options: {
          writing now could bring the task back, or lose what both started from */
       behind = putOff < MAX_REPEATS && changedTasks(Object.keys(theirs), base, theirs).size > 0;
       if (behind) return [];
-      result = mergeDocs(base, sent, theirs);
+      result = mergeDocs(base, sent, theirs, local);
+      const list = "data/sticky";
+      if (result[list]) result[list] = rememberRemoved(result[list], theirs[list]);
       const writes = names.map((n) => ({
         doc: n,
         changes: diffDocs({ [n]: theirs[n] ?? {} }, { [n]: result[n] ?? {} })[0]?.changes ?? [],
@@ -515,15 +574,23 @@ export function createSync(options: {
     timer = setTimeout(() => void push(), PUSH_DELAY);
   }
 
+  /** Sends what is waiting before the page goes. */
+  function leave() {
+    void push();
+    detach();
+  }
+
   /** Call when the page is shown or hidden, or the connection changes. */
   function wake() {
     if (stopped) return;
     if (!host.visible()) {
-      void push(); // send what is waiting before the page goes
-      detach();
+      // Nothing can be sent before the server has answered: wait for that, but not for long
+      if (stopListening && !pulled && host.online() && sendable().length) leaving ??= setTimeout(leave, LAST_CALL);
+      else leave();
     } else if (!host.online() || usage.exceeded()) {
       detach();
     } else {
+      stay();
       listen();
     }
     report();
@@ -533,6 +600,8 @@ export function createSync(options: {
     start() {
       stopped = false;
       expected = toDocs(host.get());
+      // Hidden before this was even loaded: the same last call
+      if (!host.visible() && host.online() && !usage.exceeded() && sendable().length) subscribe();
       wake();
     },
     wake,
@@ -544,10 +613,10 @@ export function createSync(options: {
         repeats.clear();
         expected = local;
       }
+      if (!stopListening) listen(); // a new day may have lifted a pause
       report(local);
       const changes = sendable(local);
       if (!changes.length) return;
-      if (!stopListening) listen(); // a new day may have lifted a pause
       // Changes to device-only things (theme, timer) must not put off saving an edit
       const edits = JSON.stringify(changes);
       if (edits !== scheduled || !timer) {
@@ -650,5 +719,6 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  return { ok: true, state: keepDevice(settle(state, new Date(), toKey), current) };
+  const next = stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  return { ok: true, state: keepDevice(settle(next, new Date(), toKey), current) };
 }

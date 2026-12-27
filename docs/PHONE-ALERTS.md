@@ -24,7 +24,7 @@ node -e "import('web-push').then(({ generateVAPIDKeys }) => { const k = generate
 It shows no key on the screen. Both keys are in the new file `.env.vapid`, and git ignores that file.
 If it says `EEXIST`, the file is already there. Use that one.
 
-Make these keys only once. With new keys, everybody must turn on alerts again.
+Make these keys only once. With new keys, a phone gets no alerts until Dayfold is opened on it again.
 
 ## 3. Make the service key
 
@@ -96,7 +96,8 @@ In Vercel, open **Logs** and search for `Phone alerts`.
 | `Firestore answered 404` | The service key is from another project. Do step 3 again in the right one. |
 | `"failed":{"429":1}`, `503` or `no answer`, with `"retry":1` | The phone service was busy. It is tried again by itself. |
 | `"devices":0` | Nothing was due. Check the switches in Settings on the phone. |
-| `"failed":{"403":1}` | The alert keys were changed. Turn Phone off and on again in Settings. |
+| `"failed":{"403":1}` | The alert keys were changed. Open Dayfold on that phone once. |
+| `"failed":{"bad signature":1}` | Apple did not accept the sender's signature. Do steps 4 and 5 again. |
 | nothing at all | Check that **phone-alerts** is listed and active under **Observability**, **Schedules**. |
 
 The logs hold only numbers. They never show names, texts or keys.
@@ -105,4 +106,5 @@ The logs hold only numbers. They never show names, texts or keys.
 
 - **Service key:** open <https://console.cloud.google.com/iam-admin/serviceaccounts>, choose the project and the
   `phone-alerts` account, then **Keys**, and delete the old key. Then make a new one there and do steps 4 and 5 again.
-- **Private alert key:** delete `.env.vapid` and do steps 2, 4 and 5 again. Everybody must turn on alerts again.
+- **Private alert key:** delete `.env.vapid` and do steps 2, 4 and 5 again. Each phone gets alerts again once
+  Dayfold has been opened on it.

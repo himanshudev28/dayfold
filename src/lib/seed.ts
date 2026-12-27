@@ -353,6 +353,10 @@ const DEMO: DemoFields = {
       text: "Chapter 3 ends at the harbour. Keep it short.",
     },
   ],
+  sticky: [
+    { id: "sk1", text: "Spare key is in the blue box, top drawer.", kind: "note", done: false },
+    { id: "sk2", text: "Get the bike serviced", kind: "todo", done: false },
+  ],
   focusSessionsDone: 2,
   focusSessionsTotal: 6,
   focusMinutesToday: 50,
@@ -917,6 +921,7 @@ export function createEmptyState(todayKey: string): PlannerState {
     laterTasks: [],
     habits: demo.habits.map((h) => ({ ...h, streak: 0, days: Array(7).fill(false), doneToday: false, isNew: false })),
     notes: [],
+    sticky: [],
     focusSessionsDone: 0,
     focusMinutesToday: 0,
     waterGlasses: 0,

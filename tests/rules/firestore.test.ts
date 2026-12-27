@@ -8,14 +8,19 @@ import {
 } from "@firebase/rules-unit-testing";
 import { deleteApp, initializeApp } from "firebase/app";
 import {
-  collection, connectFirestoreEmulator, doc, getDoc, getDocs, initializeFirestore, serverTimestamp,
-  setDoc, Timestamp, deleteDoc, terminate,
+  collection, connectFirestoreEmulator, deleteField, doc, getDoc, getDocs, initializeFirestore, serverTimestamp,
+  setDoc, Timestamp, deleteDoc, terminate, updateDoc,
 } from "firebase/firestore";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { diffDocs, type Docs } from "../../src/lib/cloud/merge";
 import { createRemote } from "../../src/lib/cloud/remote";
 import { fromDocs, toDocs } from "../../src/lib/cloud/shape";
+import { createSync, PUSH_DELAY, readUserCopy, saveUserCopy, saveUserState, type SyncReport } from "../../src/lib/cloud/sync";
+import { createUsage } from "../../src/lib/cloud/usage";
 import { createEmptyState, createInitialState } from "../../src/lib/seed";
+import { addSticky, removeSticky } from "../../src/lib/sticky";
+import type { PlannerState } from "../../src/lib/types";
+import { memory } from "../helpers/cloud";
 
 const PROJECT = "demo-dayfold";
 const TODAY = "2026-12-26";
@@ -118,10 +123,57 @@ describe("rules", () => {
   });
 });
 
+describe("rules for data/sticky", () => {
+  const path = (uid: string) => doc(as(uid), `users/${uid}/data/sticky`);
+  const things = (n: number, from = 0) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`i${i + from}`, { id: `i${i + from}`, text: "x", kind: "note", done: false }]));
+  const list = (items: Record<string, unknown>) => ({ items, order: Object.keys(items) });
+  const marks = (...ids: string[]) => list(Object.fromEntries(ids.map((id) => [id, true])));
+  const put = (uid: string, fields: Record<string, unknown>) => setDoc(path(uid), { ...good(), ...fields });
+
+  it("lets the owner, and nobody else, read and write it", async () => {
+    await assertSucceeds(put("sam", { sticky: list(things(2)), removed: marks("gone") }));
+    await assertSucceeds(getDoc(path("sam")));
+    for (const db of [as("bob"), env.unauthenticatedContext().firestore() as never]) {
+      await assertFails(getDoc(doc(db, "users/sam/data/sticky")));
+      await assertFails(setDoc(doc(db, "users/sam/data/sticky"), good()));
+    }
+    await assertFails(deleteDoc(path("sam")));
+  });
+
+  it("refuses other fields, wrong types and lists that are too long", async () => {
+    const order = (n: number) => Array.from({ length: n }, (_, i) => `i${i}`);
+    for (const fields of [
+      { anything: "x" }, { notes: list({}) }, { sticky: "x" }, { sticky: [1] }, { removed: ["a"] }, { sticky: { a: 1 } },
+      { sticky: { items: [], order: [] } }, { sticky: { items: {}, order: {} } }, { sticky: { ...list({}), more: 1 } },
+      { sticky: list(things(151)) }, { sticky: { items: {}, order: order(151) } }, { removed: marks(...order(401)) },
+      { v: 2 }, { updatedAt: Timestamp.fromMillis(1) },
+    ]) await assertFails(put("tom", fields));
+    await assertSucceeds(put("tom", { sticky: list(things(150)), removed: marks(...order(400).map((x) => `old-${x}`)) }));
+  });
+
+  it("lets an item go only when that is remembered, so an older app cannot empty the list", async () => {
+    await assertSucceeds(put("uma", { sticky: list(things(2)), removed: marks() }));
+    const older = { ...good(), sticky: { items: { i0: deleteField(), i1: deleteField() }, order: [] }, removed: marks() };
+    await assertFails(setDoc(path("uma"), older, { merge: true }));
+    // Nor one of the two, even if something else is remembered
+    await assertFails(put("uma", { sticky: list(things(1, 1)), removed: marks("other") }));
+    await assertFails(put("uma", { sticky: list(things(1, 1)) }));
+    await assertSucceeds(put("uma", { sticky: list(things(1, 1)), removed: marks("i0") }));
+    // Undo brings it back as a new item, and an older removal may be forgotten
+    await assertSucceeds(put("uma", { sticky: list({ ...things(1, 1), ...things(1, 7) }), removed: marks("i0") }));
+    await assertSucceeds(put("uma", { sticky: list(things(1, 1)), removed: marks("i7") }));
+    // The last item goes: only `removed` is left, and that cannot be wiped either
+    await assertSucceeds(put("uma", { sticky: list({}), removed: marks("i7", "i1") }));
+    await assertFails(updateDoc(path("uma"), { ...good(), removed: marks() }));
+    await assertSucceeds(put("uma", { sticky: list(things(2, 10)), removed: marks("i7", "i1") }));
+  });
+});
+
 describe("the planner in Firestore", () => {
   const apps: ReturnType<typeof initializeApp>[] = [];
-  async function device(uid: string, name: string) {
-    const app = initializeApp({ projectId: PROJECT, apiKey: "demo-key" }, name);
+  async function device(uid: string, name: string, project = PROJECT) {
+    const app = initializeApp({ projectId: project, apiKey: "demo-key" }, name);
     apps.push(app);
     const db = initializeFirestore(app, {});
     connectFirestoreEmulator(db, "127.0.0.1", PORT, { mockUserToken: { sub: uid } });
@@ -209,6 +261,88 @@ describe("the planner in Firestore", () => {
     const back = fromDocs((await remote.fetchAll()).docs, createEmptyState(TODAY));
     expect(back.removedBookIds).toEqual([gone]);
   });
+
+  it("stores the Sticky list, and an older app that hears of it cannot empty it", async () => {
+    const phone = await device("gil", "seven");
+    let state = addSticky(addSticky(createEmptyState(TODAY), { id: "a", text: "a", kind: "note" }), { id: "b", text: "b", kind: "todo" });
+    await write(phone, diffDocs({}, toDocs(state)));
+    const removed = removeSticky(state, "a")!.state;
+    await write(phone, diffDocs(toDocs(state), toDocs(removed)));
+    state = removed;
+    const { docs } = await phone.fetchAll();
+    expect(fromDocs(docs, createEmptyState(TODAY))).toMatchObject({ sticky: state.sticky, removedStickyIds: ["a"] });
+
+    // The app from before Sticky knows every other document: what it would "correct" is this one
+    const { ["data/sticky"]: unknown, ...known } = docs;
+    expect(unknown).toBeDefined();
+    const wipe = diffDocs(docs, known);
+    expect(wipe.map((c) => c.doc)).toEqual(["data/sticky"]);
+    await expect(write(await device("gil", "eight"), wipe)).rejects.toMatchObject({ code: "permission-denied" });
+    expect(diffDocs(docs, (await phone.fetchAll()).docs)).toEqual([]);
+  });
+
+  /* The rules in use until the owner publishes the new ones: the same file without the Sticky line.
+     The real engine, the real reads and writes, and the real refusal */
+  it("under the rules from before Sticky everything else syncs, and Sticky follows once they are published", async () => {
+    const project = "demo-dayfold-before-sticky";
+    const now = readFileSync("firestore.rules", "utf8");
+    const old = now.replace(/^.*name == 'sticky'.*\n/m, "");
+    expect(old).not.toBe(now);
+    const publish = async (rules: string) =>
+      (await initializeTestEnvironment({ projectId: project, firestore: { rules, host: "127.0.0.1", port: PORT } })).cleanup();
+    await publish(old);
+
+    const remote = await device("hal", "nine", project);
+    const store = memory();
+    let state: PlannerState = createEmptyState(TODAY);
+    saveUserCopy(store, "hal", state, {}, null);
+    let report: SyncReport | null = null;
+    const open = () => {
+      state = readUserCopy(store, "hal", TODAY)!;
+      const engine = createSync({
+        uid: "hal", remote, store, usage: createUsage(store, "usage", () => TODAY),
+        host: {
+          get: () => state, set: (next) => { state = next; }, online: () => true, visible: () => true,
+          report: (r) => { report = r; },
+        },
+      });
+      engine.start();
+      return engine;
+    };
+    const edit = (engine: ReturnType<typeof open>, change: (s: PlannerState) => PlannerState) => {
+      state = change(state);
+      saveUserState(store, "hal", state);
+      engine.changed();
+    };
+    const online = async () => (await remote.fetchAll()).docs;
+    const waits = { timeout: PUSH_DELAY * 4, interval: 200 };
+
+    let engine = open();
+    edit(engine, (s) => addSticky({ ...s, dailyBudget: 7, waterGlasses: 4 }, { id: "a", text: "stays here", kind: "note" }));
+    await expect.poll(() => report?.syncMessage, waits).toBe("Could not save sticky online. It is kept on this device.");
+    let docs = await online();
+    expect([docs["data/money"].budget, docs[`days/${TODAY}`].waterGlasses]).toEqual([7, 4]);
+    expect(docs["data/sticky"]).toBeUndefined();
+    // Reading and listening are allowed, so a change made later still goes both ways
+    edit(engine, (s) => ({ ...s, dailyBudget: 9 }));
+    await expect.poll(async () => (await online())["data/money"].budget, waits).toBe(9);
+    const other = await device("hal", "ten", project);
+    await other.transact(["data/settings"], (server) => [
+      { doc: "data/settings", changes: [{ path: ["xp"], value: 42 }], seen: { ...server["data/settings"]?.seen, tablet: 1 } },
+    ]);
+    await expect.poll(() => state.xp, waits).toBe(42);
+    engine.stop();
+
+    await publish(now);
+    engine = open();
+    expect(state.sticky).toMatchObject([{ id: "a", text: "stays here" }]);
+    await expect.poll(async () => (await online())["data/sticky"], waits).toBeDefined();
+    docs = await online();
+    expect(diffDocs(docs, toDocs(state))).toEqual([]);
+    await expect.poll(() => report, waits).toMatchObject({ syncStatus: "saved", pendingCount: 0 });
+    engine.stop();
+  });
+
   it("changes and removes single fields, and tells a listener", async () => {
     const remote = await device("dee", "three");
     const state = createInitialState(TODAY);

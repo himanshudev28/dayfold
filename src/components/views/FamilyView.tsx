@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShoppingBasket,
   Sprout,
+  Trash2,
   Users,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
@@ -76,6 +77,7 @@ export function FamilyView() {
     toggleBirthdayGift,
     toggleSharedListItem,
     addSharedListItem,
+    removeSharedListItem,
     waterPlant,
     advancePlantsDays,
     advanceContactsDays,
@@ -135,7 +137,12 @@ export function FamilyView() {
       {/* The family + birthdays */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
         <div className={CARD}>
-          <CardHead icon={Users} tone="coral" title="The family" sub="Whose turn is it? Tap Pass when a job is done." />
+          <CardHead
+            icon={Users}
+            tone="coral"
+            title="The family"
+            sub={state.turnChores.length ? "Whose turn is it? Tap Pass when a job is done." : "No shared chores yet."}
+          />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {family.map((m, i) => (
               <MemberTile
@@ -147,9 +154,11 @@ export function FamilyView() {
               />
             ))}
           </div>
-          <div className="mt-6 mb-2 flex items-center justify-between">
-            <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--dl-ink-3)] uppercase">Whose turn</p>
-          </div>
+          {state.turnChores.length > 0 && (
+            <div className="mt-6 mb-2 flex items-center justify-between">
+              <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--dl-ink-3)] uppercase">Whose turn</p>
+            </div>
+          )}
           <div className="divide-y divide-[var(--dl-line)]">
             {state.turnChores.map((c) => {
               const now = memberById(c.currentId);
@@ -205,7 +214,7 @@ export function FamilyView() {
             icon={Cake}
             tone="pink"
             title="Birthdays"
-            sub="Hover a cake to light it. Tap to count the sleeps."
+            sub={nextBirthday && "Hover a cake to light it. Tap to count the sleeps."}
           />
           <div className="divide-y divide-[var(--dl-line)]">
             {state.birthdays.map((b) => (
@@ -291,7 +300,13 @@ export function FamilyView() {
             icon={ShoppingBasket}
             tone="sun"
             title="Shared lists"
-            sub={listLeft ? `${listLeft} left on the ${tab} list` : `All done on the ${tab} list`}
+            sub={
+              !list.length
+                ? `Nothing on the ${tab} list yet`
+                : listLeft
+                  ? `${listLeft} left on the ${tab} list`
+                  : `All done on the ${tab} list`
+            }
             right={
               <div
                 role="tablist"
@@ -400,8 +415,14 @@ export function FamilyView() {
                       {who.name}
                     </span>
                     <Avatar member={who} size={26} />
-                    {/* Room for the delete button, which waits on a store action */}
-                    <span className="h-7 w-7 shrink-0" aria-hidden="true" />
+                    <button
+                      type="button"
+                      aria-label={`Delete ${item.text}`}
+                      onClick={() => removeSharedListItem(item.id)}
+                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </motion.div>
                 );
               })}
@@ -415,9 +436,11 @@ export function FamilyView() {
             tone="green"
             title="Keep in touch"
             sub={
-              overdue
-                ? `Bubbles grow the longer it's been. ${overdue} would love a call.`
-                : "Bubbles grow the longer it's been. All caught up."
+              !state.contacts.length
+                ? "No one to call yet."
+                : overdue
+                  ? `Bubbles grow the longer it's been. ${overdue} would love a call.`
+                  : "Bubbles grow the longer it's been. All caught up."
             }
           />
           <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-3 py-5">
@@ -454,14 +477,16 @@ export function FamilyView() {
               );
             })}
           </div>
-          <button
-            type="button"
-            title="Demo: move time forward three days"
-            onClick={() => advanceContactsDays(3)}
-            className="dl-btn dl-btn-ghost dl-btn-sm self-center"
-          >
-            Skip 3 days ahead
-          </button>
+          {state.contacts.length > 0 && (
+            <button
+              type="button"
+              title="Demo: move time forward three days"
+              onClick={() => advanceContactsDays(3)}
+              className="dl-btn dl-btn-ghost dl-btn-sm self-center"
+            >
+              Skip 3 days ahead
+            </button>
+          )}
         </div>
       </div>
 
@@ -471,16 +496,24 @@ export function FamilyView() {
           icon={Sprout}
           tone="green"
           title="Plants"
-          sub={thirsty ? `${thirsty} thirsty. Tap a pot to water it.` : "Everyone's had a drink."}
+          sub={
+            !state.plants.length
+              ? "No plants yet."
+              : thirsty
+                ? `${thirsty} thirsty. Tap a pot to water it.`
+                : "Everyone's had a drink."
+          }
           right={
-            <button
-              type="button"
-              title="Demo: two days pass"
-              onClick={() => advancePlantsDays(2)}
-              className="dl-btn dl-btn-ghost dl-btn-sm"
-            >
-              Two days pass
-            </button>
+            state.plants.length > 0 && (
+              <button
+                type="button"
+                title="Demo: two days pass"
+                onClick={() => advancePlantsDays(2)}
+                className="dl-btn dl-btn-ghost dl-btn-sm"
+              >
+                Two days pass
+              </button>
+            )
           }
         />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -498,12 +531,16 @@ export function FamilyView() {
             tone="blue"
             title="Who helped most"
             sub={
-              <>
-                <span className="font-semibold" style={{ color: `var(--dl-tone-${leader.tone})` }}>
-                  {leader.name}
-                </span>{" "}
-                {leader.name === "You" ? "are" : "is"} leading this week
-              </>
+              jobs ? (
+                <>
+                  <span className="font-semibold" style={{ color: `var(--dl-tone-${leader.tone})` }}>
+                    {leader.name}
+                  </span>{" "}
+                  {leader.name === "You" ? "are" : "is"} leading so far
+                </>
+              ) : (
+                "No jobs passed on yet"
+              )
             }
             right={
               <span className="text-[12.5px] font-semibold text-[var(--dl-ink-2)] tabular-nums">

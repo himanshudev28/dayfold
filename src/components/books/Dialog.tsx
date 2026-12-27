@@ -26,7 +26,7 @@ export function Dialog({
   const ref = useDialog<HTMLDivElement>(true, onClose, view);
   const root = document.querySelector(".dl") ?? document.body;
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex items-center justify-center px-4">
+    <div className="fixed inset-0 z-[105] flex items-center justify-center px-4">
       <button
         type="button"
         aria-label="Close"

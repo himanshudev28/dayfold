@@ -9,6 +9,7 @@ import React, {
   useLayoutEffect,
   useState,
 } from "react";
+import { billDue } from "./bills";
 import { formatMoney } from "./money";
 import { subscribeClock } from "./clock";
 import { createStore, useTracked } from "./tracked";
@@ -26,13 +27,32 @@ import {
 import { cachedUserPlanner, useCloudSync } from "./cloud/useCloudSync";
 import { PENDING_KEY, STALE_MS } from "./books/db";
 import { addBook as shelve, finishBook as closeBook, finishCurrent, removeBook, restoreBook, type NewBook } from "./books/model";
-import { addDays, formatDayMonth, monthKey, toKey, weekdayIndex } from "./dates";
-import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, toggleHabit } from "./day";
+import { addDays, formatDayMonth, formatMonth, toKey, weekdayIndex } from "./dates";
+import {
+  addGlasses,
+  creditFocus,
+  gainXp,
+  saveGratitudeFor,
+  setGoalExtras,
+  settle,
+  splitByDate,
+  tickBill,
+  tickMilestone,
+  tickSet,
+  tickTask,
+  toggleHabit,
+} from "./day";
+import { withEnd } from "./schedule";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
+import { removeEntry, removeEvent, removeTask, restoreItem, type RemovedItem } from "./remove";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
+import {
+  addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
+} from "./sticky";
 import {
   GoalExtras,
   PlannerState,
+  StickyItem,
   ToastItem,
   ViewId,
   WeatherMode,
@@ -94,6 +114,7 @@ interface PlannerContextValue {
   toggleStarTask: (id: string) => void;
   toggleSubtask: (taskId: string, subId: string) => void;
   addTask: (title: string, category?: string, duration?: string, date?: string) => void;
+  deleteTask: (id: string) => void;
   moveBlock: (id: string, newStartMin: number) => void;
   updateBlock: (id: string, patch: Partial<PlannerState["blocks"][number]>) => void;
   deleteBlock: (id: string) => void;
@@ -104,11 +125,14 @@ interface PlannerContextValue {
   toggleHabitToday: (habitId: string) => void;
   setMood: (idx: number) => void;
   addNote: (text: string) => void;
+  addSticky: (text: string, kind: StickyItem["kind"]) => void;
+  updateSticky: (id: string, change: StickyChange) => void;
+  removeSticky: (id: string) => void;
   completeFocusSession: () => void;
   toggleExerciseSet: (exId: string, setIdx: number) => void;
   setSleepTimes: (bedMin: number, wakeMin: number) => void;
   incrementPlate: (key: keyof PlannerState["plate"]) => void;
-  toggleGrocery: (id: string) => void;
+  toggleGrocery: (text: string) => void;
   toggleMilestone: (goalId: string, milestoneId: string) => void;
   selectGoal: (goalId: string) => void;
   addGoal: (title: string, tagline: string) => void;
@@ -117,6 +141,8 @@ interface PlannerContextValue {
     amount: number,
     category: PlannerState["expenses"][number]["category"]
   ) => void;
+  removeExpense: (id: string) => void;
+  removeSharedListItem: (id: string) => void;
   payBill: (billId: string) => void;
   depositJar: (jarId: string, amount: number) => void;
   passTurnChore: (choreId: string) => void;
@@ -146,6 +172,7 @@ interface PlannerContextValue {
     mood: PlannerState["journalEntries"][number]["mood"],
     tags: string[]
   ) => void;
+  deleteJournalEntry: (id: string) => void;
   plantGardenSeed: () => void;
   addCalendarEvent: (
     title: string,
@@ -154,6 +181,8 @@ interface PlannerContextValue {
     kind: "event" | "task",
     time?: string
   ) => void;
+  /** Does nothing for an event that mirrors a bill or a birthday. */
+  deleteCalendarEvent: (eventId: string) => void;
   moveCalendarEvent: (eventId: string, newDate: string) => void;
   toggleCalendarEvent: (eventId: string) => void;
   scheduleUnscheduled: (title: string, date: string) => void;
@@ -354,13 +383,17 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       if (e.key !== key || e.newValue === null) return;
       // An edit made here a moment ago is the newer one: save it instead
       if (writer.pending()) return writer.flush();
+      const take = (theirs: PlannerState) => {
+        const next = keepSticky(theirs, stateRef.current);
+        // A tab still on an older Dayfold dropped the Sticky list: then it is written back
+        if (next === theirs) fromOtherTab.current = theirs;
+        setState(next);
+      };
       const owner = ownerOf(key);
       if (owner) {
         // Takes their planner together with what they have agreed with the server
         const theirs = readUserCopy(window.localStorage, owner, toKey(new Date()));
-        if (!theirs) return;
-        fromOtherTab.current = theirs;
-        setState(theirs);
+        if (theirs) take(theirs);
         return;
       }
       const raw = e.newValue;
@@ -375,8 +408,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       } else if (loaded.problem && loaded.problem !== "repaired") {
         return;
       }
-      fromOtherTab.current = loaded.state;
-      setState(loaded.state);
+      take(loaded.state);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -530,6 +562,12 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     setState(createInitialState(toKey(new Date())));
+    try {
+      // Half-written Journal text goes with the notes it belongs to
+      for (const name of ["entry", "good"]) window.localStorage.removeItem(`${STORAGE_KEY}_draft_${name}`);
+    } catch {
+      // storage is blocked, so there is none
+    }
     showToast({
       title: "Demo reset",
       subtitle: "A fresh day, ready to plan.",
@@ -548,25 +586,18 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const addWater = useCallback(
     (delta = 1) => {
       const at = formatTimeHHMM(new Date());
-      setState((s) => {
-        const next = Math.max(0, Math.min(12, s.waterGlasses + delta));
-        return {
-          ...s,
-          waterGlasses: next,
-          waterLastTime: delta > 0 ? at : s.waterLastTime,
-        };
+      const before = stateRef.current;
+      setState((s) => addGlasses(s, delta, at));
+      if (delta <= 0) return;
+      const full = stateRef.current === before;
+      showToast({
+        title: full ? "12 glasses already" : "Glass logged",
+        subtitle: full ? "That is as many as a day counts." : "Nice job staying hydrated.",
+        tone: "sky",
+        icon: "water",
       });
-      if (delta > 0) {
-        addXp(4);
-        showToast({
-          title: "Glass logged",
-          subtitle: "Nice job staying hydrated.",
-          tone: "sky",
-          icon: "water",
-        });
-      }
     },
-    [setState, addXp, showToast]
+    [setState, showToast]
   );
 
   const addSteps = useCallback(
@@ -584,23 +615,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTask = useCallback(
     (id: string) => {
-      setState((s) => {
-        // A scheduled task ticked early is finished today
-        const early = s.laterTasks.find((t) => t.id === id);
-        if (early) {
-          const { date, ...task } = early;
-          void date;
-          return {
-            ...s,
-            tasks: [...s.tasks, { ...task, done: true }],
-            laterTasks: s.laterTasks.filter((t) => t.id !== id),
-          };
-        }
-        return { ...s, tasks: s.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) };
-      });
-      addXp(10);
+      setState((s) => tickTask(s, id));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const toggleStarTask = useCallback((id: string) => {
@@ -647,6 +664,41 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     },
     [setState, showToast, todayKey]
   );
+
+  /** Shows what was deleted, with an Undo. XP that was earned with it stays. */
+  const deleteItem = useCallback(
+    (title: string, result: { state: PlannerState; removed: RemovedItem } | null) => {
+      if (!result) return;
+      setState(result.state);
+      showToast({
+        title,
+        subtitle: result.removed.item.title,
+        tone: "coral",
+        icon: "heart",
+        action: {
+          label: "Undo",
+          run: () => {
+            setState((s) => restoreItem(s, result.removed));
+            setToast(null);
+          },
+        },
+      });
+    },
+    [setState, showToast]
+  );
+
+  const deleteTask = useCallback((id: string) => {
+    deleteItem("Task deleted", removeTask(stateRef.current, id));
+  }, [deleteItem]);
+
+  const deleteCalendarEvent = useCallback((eventId: string) => {
+    const kind = stateRef.current.calendarEvents.find((e) => e.id === eventId)?.kind;
+    deleteItem(kind === "task" ? "Task deleted" : "Event deleted", removeEvent(stateRef.current, eventId));
+  }, [deleteItem]);
+
+  const deleteJournalEntry = useCallback((id: string) => {
+    deleteItem("Entry deleted", removeEntry(stateRef.current, id));
+  }, [deleteItem]);
 
   const moveBlock = useCallback((id: string, newStartMin: number) => {
     const clamped = Math.max(6 * 60, Math.min(22 * 60, Math.round(newStartMin / 15) * 15));
@@ -722,9 +774,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const toggleHabitToday = useCallback(
     (habitId: string) => {
       setState((s) => toggleHabit(s, habitId, weekdayIndex(s.currentDate)));
-      addXp(8);
     },
-    [setState, addXp]
+    [setState]
   );
 
   const setMood = useCallback(
@@ -747,6 +798,35 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     const note = { id: newId("n"), time: formatTimeHHMM(new Date()), text: clean };
     setState((s) => ({ ...s, notes: [...s.notes, note] }));
   }, [setState]);
+
+  const addSticky = useCallback((text: string, kind: StickyItem["kind"]) => {
+    const id = newId("sk");
+    setState((s) => stick(s, { id, text, kind }));
+  }, [setState]);
+
+  const updateSticky = useCallback((id: string, change: StickyChange) => {
+    setState((s) => changeSticky(s, id, change));
+  }, [setState]);
+
+  const removeSticky = useCallback((id: string) => {
+    const result = unstick(stateRef.current, id);
+    if (!result) return;
+    const back = newId("sk");
+    setState(result.state);
+    showToast({
+      title: "Sticky removed",
+      subtitle: result.removed.item.text,
+      tone: "coral",
+      icon: "heart",
+      action: {
+        label: "Undo",
+        run: () => {
+          setState((s) => restoreSticky(s, result.removed, back));
+          setToast(null);
+        },
+      },
+    });
+  }, [setState, showToast]);
 
   const completeFocusSession = useCallback(() => {
     setState((s) => creditFocus(s, 25));
@@ -819,23 +899,14 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   }, [setState]);
 
   const saveGoalExtras = useCallback((goalId: string, extras: GoalExtras) => {
-    setState((s) => ({ ...s, goalExtras: { ...s.goalExtras, [goalId]: extras } }));
+    setState((s) => setGoalExtras(s, goalId, extras));
   }, [setState]);
 
   const toggleExerciseSet = useCallback(
     (exId: string, setIdx: number) => {
-      setState((s) => ({
-        ...s,
-        exercises: s.exercises.map((ex) => {
-          if (ex.id !== exId) return ex;
-          const sets = [...ex.sets];
-          sets[setIdx] = !sets[setIdx];
-          return { ...ex, sets };
-        }),
-      }));
-      addXp(5);
+      setState((s) => tickSet(s, exId, setIdx));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const setSleepTimes = useCallback((bedMin: number, wakeMin: number) => {
@@ -853,31 +924,21 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     }));
   }, [setState]);
 
-  const toggleGrocery = useCallback((id: string) => {
+  const toggleGrocery = useCallback((text: string) => {
     setState((s) => ({
       ...s,
-      groceries: s.groceries.map((g) => (g.id === id ? { ...g, done: !g.done } : g)),
+      groceries: s.groceries.some((g) => g.text === text)
+        ? s.groceries.map((g) => (g.text === text ? { ...g, done: !g.done } : g))
+        : // Named after the ingredient, so two devices make the same item
+          [...s.groceries, { id: `g-${text.toLowerCase().replace(/\W+/g, "-")}`, text, done: true }],
     }));
   }, [setState]);
 
   const toggleMilestone = useCallback(
     (goalId: string, milestoneId: string) => {
-      setState((s) => ({
-        ...s,
-        goals: s.goals.map((g) =>
-          g.id === goalId
-            ? {
-                ...g,
-                milestones: g.milestones.map((m) =>
-                  m.id === milestoneId ? { ...m, done: !m.done } : m
-                ),
-              }
-            : g
-        ),
-      }));
-      addXp(15);
+      setState((s) => tickMilestone(s, goalId, milestoneId));
     },
-    [setState, addXp]
+    [setState]
   );
 
   const selectGoal = useCallback((goalId: string) => {
@@ -929,17 +990,72 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     [setState, showToast]
   );
 
+  /** Takes one item off a list, with Undo putting it back where it was. */
+  const removeFrom = useCallback(
+    (list: "expenses" | "sharedLists", id: string, title: string, about: (item: { label?: string; text?: string }) => string) => {
+      const items = stateRef.current[list] as { id: string; label?: string; text?: string }[];
+      const at = items.findIndex((x) => x.id === id);
+      if (at < 0) return;
+      const gone = items[at];
+      const day = stateRef.current.currentDate;
+      setState((s) => ({ ...s, [list]: (s[list] as { id: string }[]).filter((x) => x.id !== id) }));
+      showToast({
+        title,
+        subtitle: about(gone),
+        tone: "coral",
+        icon: "heart",
+        action: {
+          label: "Undo",
+          run: () => {
+            setState((s) => {
+              const now = s[list] as { id: string }[];
+              // After midnight today's receipts are another day's
+              if (now.some((x) => x.id === id) || (list === "expenses" && s.currentDate !== day)) return s;
+              return { ...s, [list]: [...now.slice(0, at), gone, ...now.slice(at)] };
+            });
+            setToast(null);
+          },
+        },
+      });
+    },
+    [setState, showToast]
+  );
+  const removeExpense = useCallback(
+    (id: string) => removeFrom("expenses", id, "Receipt deleted", (x) => x.label ?? ""),
+    [removeFrom]
+  );
+  const removeSharedListItem = useCallback(
+    (id: string) => removeFrom("sharedLists", id, "Item deleted", (x) => x.text ?? ""),
+    [removeFrom]
+  );
+
   const payBill = useCallback(
     (billId: string) => {
-      setState((s) => ({
-        ...s,
-        bills: s.bills.map((b) =>
-          b.id === billId ? { ...b, paid: !b.paid, paidMonth: b.paid ? "" : monthKey(s.currentDate) } : b
-        ),
-      }));
-      addXp(10);
+      const find = (s: PlannerState) => s.bills.find((b) => b.id === billId);
+      const before = find(stateRef.current);
+      setState((s) => tickBill(s, billId));
+      const after = find(stateRef.current);
+      if (!before || !after || before.paid || after.paid) return;
+      // Paid late, this month's is still to pay: its button marks that one, and cannot take this one back
+      showToast({
+        title: `${after.name} paid for ${formatMonth(`${after.paidMonth}-01`)}`,
+        subtitle: `The next one: ${billDue(after, stateRef.current.currentDate).label.toLowerCase()}`,
+        tone: "sun",
+        icon: "check",
+        action: {
+          label: "Undo",
+          run: () => {
+            setState((s) =>
+              find(s)?.paidMonth === after.paidMonth
+                ? gainXp({ ...s, bills: s.bills.map((b) => (b.id === billId ? before : b)) }, -10)
+                : s
+            );
+            setToast(null);
+          },
+        },
+      });
     },
-    [setState, addXp]
+    [setState, showToast]
   );
 
   const depositJar = useCallback(
@@ -1317,7 +1433,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           addTask(r.title, "Work", r.duration ?? "15m", r.date);
           break;
         case "event":
-          addCalendarEvent(r.title, r.date, "Me", "event", r.time);
+          // Events have no length of their own, so an unusual one is kept in the title
+          addCalendarEvent(withEnd(r.title, r.time, r.durationMin), r.date, "Me", "event", r.time);
           break;
         case "expense":
           addExpense(r.label, r.amount, r.category);
@@ -1397,6 +1514,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     toggleStarTask,
     toggleSubtask,
     addTask,
+    deleteTask,
     moveBlock,
     updateBlock,
     deleteBlock,
@@ -1407,6 +1525,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     toggleHabitToday,
     setMood,
     addNote,
+    addSticky,
+    updateSticky,
+    removeSticky,
     completeFocusSession,
     toggleExerciseSet,
     setSleepTimes,
@@ -1416,6 +1537,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     selectGoal,
     addGoal,
     addExpense,
+    removeExpense,
+    removeSharedListItem,
     payBill,
     depositJar,
     passTurnChore,
@@ -1438,8 +1561,10 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     answerFlashcard,
     saveGratitude,
     addJournalEntry,
+    deleteJournalEntry,
     plantGardenSeed,
     addCalendarEvent,
+    deleteCalendarEvent,
     moveCalendarEvent,
     toggleCalendarEvent,
     scheduleUnscheduled,

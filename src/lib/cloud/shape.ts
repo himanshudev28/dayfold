@@ -2,7 +2,8 @@
  * The planner as cloud documents and back. The cloud stores dates, never day
  * counters, so two devices passing midnight have nothing to disagree about.
  */
-import { addDays, diffDays, monthKey, weekKeys } from "../dates";
+import { billOn, paidUpTo } from "../bills";
+import { addDays, diffDays, weekKeys } from "../dates";
 import {
   birthdayLabel,
   blankRecord,
@@ -20,17 +21,19 @@ import type {
   BookItem,
   PlannerState,
   Run,
+  StickyItem,
   TaskItem,
   WeekPlanChip,
 } from "../types";
 import { MAX_REMOVED_BOOKS } from "../books/model";
+import { MAX_REMOVED_STICKY } from "../sticky";
 import { diffDocs, equal, isCollection, weave, type Doc, type Docs, type Json } from "./merge";
 
 /* Fields that hold lists of things with ids, at any depth */
 const LISTS = new Set([
   "tasks", "blocks", "notes", "expenses", "habits", "events", "goals", "trips", "chips", "exercises",
   "groceries", "bills", "jars", "family", "chores", "birthdays", "shared", "contacts", "plants",
-  "books", "entries", "subtasks", "checklist", "milestones", "packing", "gifts",
+  "books", "entries", "subtasks", "checklist", "milestones", "packing", "gifts", "sticky",
 ]);
 
 type Obj = Record<string, unknown>;
@@ -135,6 +138,40 @@ function nextBirthday(monthDay: string, today: string) {
   return inYear(year) < today ? inYear(year + 1) : inYear(year);
 }
 
+/** The Sticky list in its document. A deleted item stays deleted, even if another device changed it meanwhile. */
+export function stickyFrom(doc: Doc): Pick<PlannerState, "sticky" | "removedStickyIds"> {
+  const removed = new Set(decodeSet(doc.removed));
+  return {
+    sticky: list<StickyItem>(doc, "sticky").filter((x) => !removed.has(x.id)),
+    removedStickyIds: [...removed],
+  };
+}
+
+/** Undefined until something was put there: rules from before Sticky refuse this document. */
+export function stickyDoc({ sticky, removedStickyIds }: Pick<PlannerState, "sticky" | "removedStickyIds">): Doc | undefined {
+  if (!sticky?.length && !removedStickyIds?.length) return undefined;
+  return {
+    sticky: encode(sticky ?? [], "sticky"),
+    removed: encodeSet((removedStickyIds ?? []).slice(-MAX_REMOVED_STICKY)),
+  };
+}
+
+/* As many as `firestore.rules` takes */
+const MOST_REMOVED = 400;
+
+/**
+ * `next` as it may replace `before` on the server: `firestore.rules` lets an item go only
+ * if it is in `removed`. An id may be missing there after very many removals offline.
+ */
+export function rememberRemoved(next: Doc, before: Doc | undefined): Doc {
+  const on = (doc: Doc | undefined) => (isCollection(doc?.sticky) ? Object.keys(doc.sticky.items) : []);
+  const kept = new Set(on(next));
+  const gone = on(before).filter((id) => !kept.has(id));
+  const removed = decodeSet(next.removed);
+  if (removed.length <= MOST_REMOVED && gone.every((id) => removed.includes(id))) return next;
+  return { ...next, removed: encodeSet([...removed.filter((id) => !gone.includes(id)), ...gone].slice(-MOST_REMOVED)) };
+}
+
 const journalDoc = (dateKey: string | undefined) => `data/journal-${(dateKey ?? "2026").slice(0, 4)}`;
 
 export function toDocs(state: PlannerState): Docs {
@@ -172,9 +209,12 @@ export function toDocs(state: PlannerState): Docs {
     ),
   });
   data("calendar", { events: encode(state.calendarEvents, "events") });
+  // Saved under no goal by an earlier version. Firestore refuses a field without a name, and all of Plans with it
+  const { "": noGoal, ...goalExtras } = state.goalExtras;
+  void noGoal;
   data("plans", {
     goals: encode(state.goals, "goals"),
-    goalExtras: encode(state.goalExtras),
+    goalExtras: encode(goalExtras),
     trips: encode(
       state.trips.map(({ daysAway, ...t }) => ({ ...t, startsOn: addDays(today, daysAway) })),
       "trips",
@@ -202,7 +242,7 @@ export function toDocs(state: PlannerState): Docs {
     bills: encode(
       state.bills.map(({ paid, paidMonth, ...b }) => ({
         ...b,
-        paidMonth: (paid ? monthKey(today) : paidMonth) || undefined,
+        paidMonth: paidUpTo({ ...b, paid, paidMonth }, today) || undefined,
       })),
       "bills",
     ),
@@ -249,6 +289,8 @@ export function toDocs(state: PlannerState): Docs {
     spanishStreak: state.spanishStreak,
     spanishXp: state.spanishXp,
   });
+  const sticky = stickyDoc(state);
+  if (sticky) data("sticky", sticky);
   for (const entry of state.journalEntries) {
     const name = journalDoc(entry.dateKey);
     const doc = (docs[name] ??= { entries: { items: {}, order: [] } });
@@ -418,10 +460,7 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     plannedMeals: decodeSet(health.plannedMeals),
     waterGoal: health.waterGoal as number,
     stepsGoal: health.stepsGoal as number,
-    bills: list<PlannerState["bills"][number]>(money, "bills").map((b) => ({
-      ...b,
-      paid: b.paidMonth === monthKey(today),
-    })),
+    bills: list<PlannerState["bills"][number]>(money, "bills").map((b) => billOn(b, today)),
     savingsJars: list(money, "jars"),
     monthBaseline: (money.monthBaseline ?? {}) as PlannerState["monthBaseline"],
     dailyBudget: money.budget as number,
@@ -457,6 +496,8 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     spanishStreak: library.spanishStreak as number,
     spanishXp: library.spanishXp as number,
     journalEntries: journal,
+    // Without a document the list is empty, or not known here yet when this copy is older than Sticky
+    ...(docs["data/sticky"] ? stickyFrom(docs["data/sticky"]) : { sticky: local.sticky && [], removedStickyIds: undefined }),
   };
   if (!slept) delete next.sleepSetOn;
   if (!gratitude) delete next.gratitudeRun;
@@ -471,5 +512,7 @@ export function isUntouchedDemo(state: PlannerState): boolean {
   const first = Object.keys(state.days).sort()[0];
   if (!first) return false;
   const demo = rollTo(createInitialState(addDays(first, 6)), state.currentDate);
+  // A demo from before Sticky never had its examples
+  if (state.sticky === undefined) delete demo.sticky;
   return diffDocs(toDocs(demo), toDocs(state)).length === 0;
 }

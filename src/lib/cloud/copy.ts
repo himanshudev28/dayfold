@@ -5,9 +5,10 @@
  * took the difference for edits made here.
  */
 import { isDateKey } from "../dates";
-import { loadState, saveState, STORAGE_KEY, type Store } from "../persist";
+import { loadState, readStickyCopy, saveState, saveStickyCopy, STORAGE_KEY, type Store } from "../persist";
 import type { PlannerState } from "../types";
-import type { Doc, Docs } from "./merge";
+import { merge3, type Doc, type Docs } from "./merge";
+import { stickyDoc, stickyFrom } from "./shape";
 
 /** Newest server time seen from each query. They answer separately. */
 export interface Cursor {
@@ -102,6 +103,18 @@ export function metaOf(store: Store, uid: string): Meta {
 }
 
 /**
+ * The Sticky list of a planner last saved by a Dayfold from before Sticky, which hears
+ * of the list but does not keep it: as this version last saved it, with what the server
+ * has told since. Taken for empty, it would be emptied everywhere.
+ */
+function stickyBeside(store: Store, key: string, now: Doc | undefined) {
+  const kept = readStickyCopy(store, key);
+  if (!kept) return now && stickyFrom(now);
+  const was = (kept.base ?? {}) as Doc;
+  return stickyFrom((merge3(was, stickyDoc(kept) ?? {}, now ?? was) ?? {}) as Doc);
+}
+
+/**
  * This user's copy, or null. Also takes over what is stored as agreed, so call
  * it only when its planner is the one about to go on screen.
  */
@@ -109,7 +122,8 @@ export function readUserCopy(store: Store, uid: string, todayKey: string): Plann
   const found = readRecord(store, uid);
   if (!found) return null;
   const key = userKey(uid);
-  const state = JSON.stringify(found.state);
+  const beside = found.state.sticky === undefined && stickyBeside(store, key, found.base["data/sticky"]);
+  const state = JSON.stringify(beside ? { ...found.state, ...beside } : found.state);
   const loaded = loadState(
     { getItem: (k) => (k === key ? state : store.getItem(k)), setItem: (k, v) => store.setItem(k, v) },
     todayKey,
@@ -124,6 +138,7 @@ export function readUserCopy(store: Store, uid: string, todayKey: string): Plann
 function put(store: Store, uid: string, state: PlannerState, meta: Meta) {
   const key = userKey(uid);
   if (!saveState(store, { state, ...meta } as never, key)) return false;
+  saveStickyCopy(store, key, state, meta.base["data/sticky"]);
   const drop = (store as Partial<Storage>).removeItem?.bind(store);
   drop?.(`${key}:base`);
   drop?.(`${key}:cursor`);

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Instrument_Serif } from "next/font/google";
+import { DARK_START } from "@/components/shell/darkStart";
 import "./globals.css";
 
 const geist = Geist({
@@ -50,10 +51,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    // The script below marks <html> before React arrives
+    <html lang="en" suppressHydrationWarning>
       <body
         className={`${geist.variable} ${instrumentSerif.variable} antialiased`}
       >
+        <script dangerouslySetInnerHTML={{ __html: DARK_START }} />
         {children}
       </body>
     </html>

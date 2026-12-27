@@ -38,12 +38,13 @@ type Disk = "fine" | "broken" | "hanging" | "full";
 const SECOND = 20; // the worker's clock, so nobody waits for real seconds
 const seconds = (n: number) => new Promise((done) => setTimeout(done, n * SECOND));
 
-function worker(build: string, stores: Stored, network: (path: string) => Response | Promise<Response>, { held = [] as string[], disk = "fine" as Disk, file = "public/sw.js" } = {}) {
+function worker(build: string, stores: Stored, network: (path: string) => Response | Promise<Response>, { held = [] as string[], disk = "fine" as Disk, delay = 0, file = "public/sw.js" } = {}) {
   const handlers: Record<string, (event: unknown) => void> = {};
   const path = (of: string | { url: string }) => new URL(typeof of === "string" ? of : of.url, ORIGIN).pathname;
   const trouble = async () => {
     if (disk === "broken") throw new Error("storage failed");
     if (disk === "hanging") await new Promise(() => {});
+    if (delay) await seconds(delay); // each read of a slow disk
   };
   const open = (name: string) => {
     if (!stores.has(name)) stores.set(name, new Map());
@@ -74,9 +75,6 @@ function worker(build: string, stores: Stored, network: (path: string) => Respon
     Response,
     TypeError,
     setTimeout: (run: () => void, time: number, value?: unknown) => setTimeout(run, (time / 1000) * SECOND, value),
-    importScripts: () => {
-      throw new Error("no such file");
-    },
     caches: {
       open: async (name: string) => {
         await trouble();
@@ -118,16 +116,18 @@ function worker(build: string, stores: Stored, network: (path: string) => Respon
     if (disk !== "hanging") await Promise.all(waits); // that work never ends
     return response;
   };
-  return { send, request, asked, calls };
+  const listens = (type: string) => type in handlers;
+  return { send, request, listens, asked, calls };
 }
 
 const chunk = (build: string) => `/_next/static/chunks/page-${build}.js`;
 const secret = (build: string) => `/_next/static/chunks/firebase-${build}.js`;
+const tabIcons = ["/icons/icon-32.png", "/icons/icon.svg"];
 const site = (build: string) => (path: string) => {
   const list = { files: [chunk(build), "/covers/a.webp"], extras: { account: [secret(build)], pdf: [] } };
   if (path === "/") return new Response(`page ${build}`, { headers: { "x-dayfold-build": build } });
   if (path === `/_next/static/${build}/app-files.json`) return Response.json(list);
-  const known = [...list.files, secret(build), "/pdfjs/pdf.worker.min.mjs"];
+  const known = [...list.files, ...tabIcons, secret(build), "/pdfjs/pdf.worker.min.mjs"];
   return known.includes(path) ? new Response(`${path} of ${build}`) : new Response("gone", { status: 404 });
 };
 const down = () => Promise.reject(new TypeError("Failed to fetch"));
@@ -141,7 +141,7 @@ describe("public/sw.js", () => {
   it("leaves everything but the app's own files to the browser", async () => {
     const sw = worker("a", stores, site("a"));
     await sw.send("install");
-    for (const url of ["/api/push/send", "/sw.js", "/push-sw.js", "/clear-cache.txt", "/__/auth/handler"]) {
+    for (const url of ["/api/push/send", "/sw.js", "/clear-cache.txt", "/__/auth/handler"]) {
       expect(await sw.request(url), url).toBeUndefined();
     }
     expect(await sw.request("https://firestore.googleapis.com/v1/x")).toBeUndefined();
@@ -159,6 +159,18 @@ describe("public/sw.js", () => {
     expect((await sw.request("/covers/a.webp"))!.status).toBe(200);
   });
 
+  it("has the tab icons after a first visit that was cut short", async () => {
+    await worker("a", stores, site("a")).send("install");
+    const sw = worker("a", stores, down);
+    for (const icon of tabIcons) expect((await sw.request(icon))!.status, icon).toBe(200);
+  });
+
+  it("installs without a tab icon that the site no longer has", async () => {
+    const without = (path: string) => (tabIcons.includes(path) ? new Response("gone", { status: 404 }) : site("a")(path));
+    await worker("a", stores, without).send("install");
+    expect(await (await worker("a", stores, down).request("/", { mode: "navigate" }))!.text()).toBe("page a");
+  });
+
   it("does not store errors, unknown files or another build's page", async () => {
     await worker("a", stores, site("a")).send("install");
     const before = [...stores.get("dayfold-a")!.keys()];
@@ -168,6 +180,14 @@ describe("public/sw.js", () => {
     expect((await sw.request("/covers/missing.webp"))!.status).toBe(404);
     expect([...stores.get("dayfold-a")!.keys()]).toEqual(before);
     expect(await stores.get("dayfold-a")!.get("/")!.clone().text()).toBe("page a");
+  });
+
+  // A second script that failed to load once would be missing until the next release
+  it("handles phone alerts in this one file", async () => {
+    const sw = worker("a", stores, site("a"));
+    await sw.send("install");
+    expect(sw.listens("push")).toBe(true);
+    expect(sw.listens("notificationclick")).toBe(true);
   });
 
   it("shows the stored page when the server answers with an error", async () => {
@@ -192,6 +212,41 @@ describe("public/sw.js", () => {
     expect(stores.get("dayfold-a")!.has("/api/x")).toBe(false);
     await worker("b", stores, site("b")).send("install");
     expect([...stores.get("dayfold-b")!.keys()]).toEqual(expect.arrayContaining([secret("b"), "/pdfjs/pdf.worker.min.mjs"]));
+  });
+
+  describe("a kept PDF", () => {
+    const code = "/_next/static/chunks/pdf.js";
+    const reader = "/pdfjs/pdf.worker.min.mjs";
+    // What only a later page may ask for, by then perhaps offline
+    const later = [
+      "/pdfjs/wasm/jbig2_nowasm_fallback.js",
+      "/pdfjs/wasm/openjpeg_nowasm_fallback.js",
+      "/pdfjs/standard_fonts/FoxitSymbol.pfb",
+      "/pdfjs/standard_fonts/FoxitDingbats.pfb",
+    ];
+    const withPdf = (path: string) => {
+      if (path.endsWith("/app-files.json")) return Response.json({ files: [chunk("a")], extras: { account: [], pdf: [code] } });
+      return path === code || path.startsWith("/pdfjs/") ? new Response(path) : site("a")(path);
+    };
+    const paths = () => [...stores.get("dayfold-a")!.keys()];
+
+    it("brings the decoders for its scanned pages along as soon as it is added, and not before", async () => {
+      const sw = worker("a", stores, withPdf);
+      await sw.send("install");
+      await sw.send("message", { data: { type: "HELLO", files: [chunk("a")] } });
+      expect(paths().filter((path) => path.startsWith("/pdfjs/"))).toEqual([]);
+      await sw.request(reader);
+      expect(paths()).toEqual(expect.arrayContaining([reader, ...later]));
+      const offline = worker("a", stores, down);
+      for (const path of later) expect((await offline.request(path))!.status, path).toBe(200);
+    });
+
+    it("gets what is missing at the next start, when it was added before", async () => {
+      const sw = worker("a", stores, withPdf);
+      await sw.send("install");
+      await sw.send("message", { data: { type: "HELLO", files: [code] } });
+      expect(paths()).toEqual(expect.arrayContaining([reader, ...later]));
+    });
   });
 
   it("removes old builds on activate, but not one a tab still runs, nor another app's cache", async () => {
@@ -232,6 +287,37 @@ describe("public/sw.js", () => {
       const sw = worker("a", stores, down, { disk: "hanging" });
       await expect(sw.request("/", { mode: "navigate" })).rejects.toThrow("Failed to fetch");
       await expect(sw.request(chunk("a"))).rejects.toThrow("Failed to fetch");
+    });
+
+    it.each([1.7, 3.5, 8])("waits for storage that is only slow when there is no network: %s seconds a read", async (delay) => {
+      await worker("a", stores, site("a")).send("install");
+      const sw = worker("a", stores, down, { delay });
+      expect(await text(await sw.request("/", { mode: "navigate" }))).toBe("page a");
+      expect(await text(await sw.request(chunk("a")))).toBe(`${chunk("a")} of a`);
+      expect((await sw.request("/covers/a.webp"))!.status).toBe(200);
+    });
+
+    it.each([
+      [4, "live"],
+      [14, "stored"],
+    ])("shows whichever comes first when both are slow: a network of %s seconds, the %s copy", async (time, shown) => {
+      await worker("a", stores, site("a")).send("install");
+      for (const path of ["/", chunk("a"), "/covers/a.webp"]) stores.get("dayfold-a")!.set(path, new Response("stored"));
+      const slow = async () => {
+        await seconds(time);
+        return new Response("live", { headers: { "x-dayfold-build": "a" } });
+      };
+      const sw = worker("a", stores, slow, { delay: 9 });
+      expect(await text(await sw.request("/", { mode: "navigate" }))).toBe(shown);
+      expect(await text(await sw.request("/covers/a.webp"))).toBe(shown);
+      expect(await text(await sw.request(chunk("a")))).toBe(shown);
+    });
+
+    it("does not hold up the site's own error for long", async () => {
+      const sw = worker("a", stores, () => new Response("oops", { status: 503 }), { disk: "hanging" });
+      const start = Date.now();
+      expect((await sw.request("/", { mode: "navigate" }))!.status).toBe(503);
+      expect((Date.now() - start) / SECOND).toBeLessThan(10);
     });
 
     it("loses nothing when the disk is full while clearing, and says it did not work", async () => {

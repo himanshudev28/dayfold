@@ -229,6 +229,8 @@ test("clear cache keeps the planner and a book, and the app still works offline"
   const planner = await saved(page);
   const books = await filesInStore(page);
   expect(books).toHaveLength(1);
+  // The last of the files that come along with a first PDF, for its later pages
+  await expect.poll(() => stored(page)).toContain("/pdfjs/standard_fonts/FoxitDingbats.pfb");
   const before = await stored(page);
   // A damaged copy, to see that it is really replaced
   await page.evaluate(async () => {

@@ -17,10 +17,13 @@ import {
 import { formatClock } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
+import { dueIn, paidUpTo, tapMonth } from "@/lib/bills";
 import { formatMoney } from "@/lib/money";
 import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
+import { DeleteButton } from "@/components/shared/DeleteButton";
+import { canDeleteEvent } from "@/lib/remove";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import {
   addDays,
@@ -51,7 +54,7 @@ const MAX_PILLS = 3;
 // Calendar events carry a start time but no length, so count each timed one as an hour
 const DEFAULT_EVENT_MIN = 60;
 
-// Week view hour grid
+// Week view hour grid, which grows for a week with something earlier or later
 const WEEK_FIRST_HOUR = 6;
 const WEEK_LAST_HOUR = 22;
 const HOUR_PX = 46;
@@ -107,7 +110,7 @@ function eventMeta(ev: CalendarEvent) {
   return `${when} · ${ev.weekly ? "Every week" : "Your event"}`;
 }
 
-function buildItems(
+export function buildItems(
   { calendarEvents, tasks, laterTasks, blocks, bills, birthdays, days }: PlannerState,
   todayKey: string,
   months: string[]
@@ -137,6 +140,10 @@ function buildItems(
   }
   for (const ev of calendarEvents) {
     const [h, m] = ev.time ? ev.time.split(":").map(Number) : [];
+    const bill = ev.billId ? bills.find((b) => b.id === ev.billId) : undefined;
+    const month = monthKey(ev.date);
+    const paid = bill !== undefined && month <= paidUpTo(bill, todayKey);
+    const past = Boolean(ev.billId) && month < monthKey(todayKey);
     push(ev.date, {
       key: `event-${ev.id}`,
       id: ev.id,
@@ -146,11 +153,12 @@ function buildItems(
       tone: ev.tone,
       startMin: ev.time ? h * 60 + m : undefined,
       durationMin: ev.time ? DEFAULT_EVENT_MIN : 0,
-      tickable: ev.kind === "bill" || ev.kind === "task",
-      done: ev.billId
-        ? Boolean(bills.find((b) => b.id === ev.billId)?.paid)
-        : Boolean(ev.done),
-      meta: eventMeta(ev),
+      // Only where a tick is for this entry's own month
+      tickable: ev.billId
+        ? bill !== undefined && tapMonth(bill, todayKey) === month
+        : ev.kind === "bill" || ev.kind === "task",
+      done: ev.billId ? paid : Boolean(ev.done),
+      meta: past ? `All day · Bill · ${paid ? "Paid" : "Not paid"}` : eventMeta(ev),
       billId: ev.billId,
     });
   }
@@ -208,7 +216,6 @@ function buildItems(
   // Bills and birthdays repeat: mark the months that have no event of their own
   for (const month of months) {
     if (month < monthKey(todayKey)) continue;
-    const length = daysInMonth(`${month}-01`);
     for (const bill of bills) {
       const hasEvent = calendarEvents.some(
         (e) =>
@@ -216,9 +223,8 @@ function buildItems(
           (e.billId === bill.id || (e.kind === "bill" && e.title.startsWith(bill.name)))
       );
       if (hasEvent) continue;
-      const date = `${month}-${String(Math.min(Math.max(bill.dueDay, 1), length)).padStart(2, "0")}`;
-      const current = month === monthKey(todayKey);
-      if (!current && date < todayKey) continue;
+      const date = dueIn(bill, month);
+      const tickable = tapMonth(bill, todayKey) === month;
       push(date, {
         key: `bill-${bill.id}-${month}`,
         id: bill.id,
@@ -227,10 +233,10 @@ function buildItems(
         category: "Money",
         tone: "sun",
         durationMin: 0,
-        tickable: current,
-        done: current && bill.paid,
+        tickable,
+        done: month <= paidUpTo(bill, todayKey),
         meta: "All day · Bill · Money",
-        billId: current ? bill.id : undefined,
+        billId: tickable ? bill.id : undefined,
       });
     }
     for (const person of birthdays) {
@@ -258,6 +264,15 @@ function buildItems(
   // All-day first, then by start time (sort is stable, so insertion order breaks ties)
   for (const list of byDate.values()) list.sort((a, z) => (a.startMin ?? -1) - (z.startMin ?? -1));
   return byDate;
+}
+
+/** The hours a week has to show so that every timed item is on the grid. */
+function weekHours(items: CalItem[]) {
+  const timed = items.flatMap((i) => (i.startMin === undefined ? [] : { start: i.startMin, end: i.startMin + i.durationMin }));
+  return {
+    firstHour: Math.min(WEEK_FIRST_HOUR, ...timed.map((t) => Math.floor(t.start / 60))),
+    lastHour: Math.min(24, Math.max(WEEK_LAST_HOUR, ...timed.map((t) => Math.ceil(t.end / 60)))),
+  };
 }
 
 /** Side-by-side lanes for overlapping timed items (input is already sorted by start). */
@@ -401,6 +416,8 @@ function MoveDate({ item, date, onMove }: { item: CalItem; date: string; onMove:
   );
 }
 
+const dayTitle = () => document.getElementById("cal-day");
+
 type DragItem = { type: "event"; item: CalItem } | { type: "unscheduled"; title: string };
 
 export function CalendarView() {
@@ -409,8 +426,10 @@ export function CalendarView() {
     scheduleUnscheduled,
     addCalendarEvent,
     moveCalendarEvent,
+    deleteCalendarEvent,
     toggleCalendarEvent,
     toggleTask,
+    deleteTask,
     payBill,
     setActiveView,
     showToast,
@@ -480,12 +499,17 @@ export function CalendarView() {
   const selectedItems = itemsOn(selectedDate);
   const agenda = selectedItems.filter((i) => !i.tickable);
   const todos = selectedItems.filter((i) => i.tickable);
+  const deletable = (item: CalItem) =>
+    item.source === "task" ||
+    (item.source === "event" && state.calendarEvents.some((e) => e.id === item.id && canDeleteEvent(e)));
+  const deleteItem = (item: CalItem) => (item.source === "task" ? deleteTask(item.id) : deleteCalendarEvent(item.id));
   const bookedHours = selectedItems.reduce((sum, i) => sum + i.durationMin, 0) / 60;
   const bookedLabel = `${bookedHours.toFixed(1).replace(/\.0$/, "")}h booked`;
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const weekTop = (min: number) => ((min - WEEK_FIRST_HOUR * 60) / 60) * HOUR_PX;
-  const weekHeight = (WEEK_LAST_HOUR - WEEK_FIRST_HOUR) * HOUR_PX;
+  const { firstHour, lastHour } = weekHours(weekDates.flatMap((date) => itemsByDate.get(date) ?? []));
+  const weekTop = (min: number) => ((min - firstHour * 60) / 60) * HOUR_PX;
+  const weekHeight = (lastHour - firstHour) * HOUR_PX;
 
   const focusAddInput = (date: string) => {
     setSelectedDate(date);
@@ -901,13 +925,13 @@ export function CalendarView() {
               ))}
 
               <div className="relative mt-3" style={{ height: weekHeight }}>
-                {Array.from({ length: WEEK_LAST_HOUR - WEEK_FIRST_HOUR }, (_, i) => (
+                {Array.from({ length: lastHour - firstHour }, (_, i) => (
                   <span
                     key={i}
                     className="absolute right-2 -translate-y-1/2 text-[10.5px] tabular-nums text-[var(--dl-ink-3)]"
                     style={{ top: i * HOUR_PX }}
                   >
-                    {pad(i + WEEK_FIRST_HOUR)}:00
+                    {pad(i + firstHour)}:00
                   </span>
                 ))}
               </div>
@@ -981,9 +1005,9 @@ export function CalendarView() {
 
       {/* Lower Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="dl-card p-5 md:p-6 lg:col-span-6 space-y-5">
+        <div data-rows className="dl-card p-5 md:p-6 lg:col-span-6 space-y-5">
           <div>
-            <h3 className="dl-label flex items-center gap-2">
+            <h3 id="cal-day" tabIndex={-1} className="dl-label flex items-center gap-2 outline-none">
               <Clock className="h-4 w-4 text-[var(--dl-primary)]" />
               {isTodaySelected ? "Today" : selected.weekday}
             </h3>
@@ -1041,6 +1065,7 @@ export function CalendarView() {
                       </div>
                     </div>
                     {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
+                    {deletable(item) && <DeleteButton small name={item.title} last={dayTitle} onDelete={() => deleteItem(item)} />}
                   </div>
                 ))}
               </div>
@@ -1095,6 +1120,7 @@ export function CalendarView() {
                       )}
                     </div>
                     {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
+                    {deletable(item) && <DeleteButton small name={item.title} last={dayTitle} onDelete={() => deleteItem(item)} />}
                   </div>
                 ))}
               </div>

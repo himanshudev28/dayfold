@@ -34,6 +34,7 @@ import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib
 import { parseQuickAdd as readQuickAdd } from "@/lib/quickAdd";
 import { usePlanner } from "@/lib/store";
 import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
+import { useDialog } from "./useDialog";
 
 const QUICK_MODES = [
   { id: "Auto", icon: Sparkles },
@@ -64,16 +65,13 @@ export function QuickAddModal() {
   const [problem, setProblem] = useState("");
   const [mode, setMode] = useState("Auto");
   const [input, setInput] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
+  const ref = useDialog<HTMLDivElement>(quickAddOpen, () => setQuickAddOpen(false), "", true);
 
   useEffect(() => {
-    if (quickAddOpen) {
-      setTimeout(() => inputRef.current?.focus(), 60);
-    } else {
-      setInput("");
-      setMode("Auto");
-      setProblem("");
-    }
+    if (quickAddOpen) return;
+    setInput("");
+    setMode("Auto");
+    setProblem("");
   }, [quickAddOpen]);
 
   if (!quickAddOpen) return null;
@@ -99,6 +97,7 @@ export function QuickAddModal() {
         className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
       />
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Quick add"
@@ -162,7 +161,7 @@ export function QuickAddModal() {
           className="mt-5 flex items-center gap-2 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1.5 pl-4 focus-within:border-[var(--dl-primary)] focus-within:ring-4 focus-within:ring-[var(--dl-primary-soft)]"
         >
           <input
-            ref={inputRef}
+            data-autofocus
             type="text"
             placeholder='Try "Call mum tomorrow at 6" or "Coffee ₹4.50"'
             value={input}
@@ -241,15 +240,12 @@ export function CommandPalette() {
   } = usePlanner();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const ref = useDialog<HTMLDivElement>(commandOpen, () => setCommandOpen(false), "", true);
 
   useEffect(() => {
-    if (commandOpen) {
-      setTimeout(() => inputRef.current?.focus(), 60);
-    } else {
-      setQuery("");
-      setPicked(0);
-    }
+    if (commandOpen) return;
+    setQuery("");
+    setPicked(0);
   }, [commandOpen]);
 
   if (!commandOpen) return null;
@@ -373,6 +369,7 @@ export function CommandPalette() {
         className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
       />
       <div
+        ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Search and commands"
@@ -381,7 +378,7 @@ export function CommandPalette() {
         <div className="flex items-center gap-3 border-b border-[var(--dl-line)] px-4 py-3.5">
           <Search className="h-[18px] w-[18px] text-[var(--dl-ink-3)] shrink-0" />
           <input
-            ref={inputRef}
+            data-autofocus
             type="text"
             role="combobox"
             aria-label="Search and commands"
@@ -488,6 +485,7 @@ export function CloseDayModal() {
     usePlanner();
   const [reflection, setReflection] = useState("");
   const [stage, setStage] = useState<"winding" | "summary">("winding");
+  const ref = useDialog<HTMLDivElement>(closeDayOpen, () => setCloseDayOpen(false));
 
   useEffect(() => {
     if (!closeDayOpen) {
@@ -521,7 +519,13 @@ export function CloseDayModal() {
         onClick={() => setCloseDayOpen(false)}
         className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
       />
-      <div className="relative z-10 w-full max-w-[680px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in">
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Close the day"
+        className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in"
+      >
         {/* Landscape Winding-down header */}
         <div className="dl-light relative h-[220px] sm:h-[260px] overflow-hidden">
           <svg viewBox="0 0 900 320" preserveAspectRatio="xMidYMax slice" className="h-full w-full block">
@@ -560,7 +564,12 @@ export function CloseDayModal() {
                 <div className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-white/90">
                   CLOSING THE DAY
                 </div>
-                <h2 className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm">
+                {/* Focus starts here, not on a button: a space typed early would press it */}
+                <h2
+                  tabIndex={-1}
+                  data-autofocus
+                  className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm outline-none"
+                >
                   {stage === "winding" ? "Winding down…" : greetName ? `Good night, ${greetName}.` : "Good night."}
                 </h2>
               </div>
@@ -740,6 +749,8 @@ export function LiveToast() {
         body: toast.subtitle,
         tone: bgMap[toast.tone],
         Icon: ActionIcon,
+        // Answers what was just done, often in a window: above them all, under SaveNotice
+        layer: "z-[108]",
         onDismiss: dismissToast,
       }
     : nudge && !dialogOpen
@@ -748,15 +759,13 @@ export function LiveToast() {
         title: nudge.title,
         body: nudge.body,
         ...NUDGE_LOOK[nudge.kind],
+        layer: "z-30",
         onDismiss: () => setNudge(null),
       }
     : null;
 
   return (
-    <div
-      className="pointer-events-none fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] z-30 md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))]"
-      aria-live="polite"
-    >
+    <div aria-live="polite">
       <AnimatePresence mode="wait">
         {active && (
           <motion.div
@@ -766,7 +775,8 @@ export function LiveToast() {
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
             onClick={active.onDismiss}
-            className="pointer-events-auto flex w-[290px] cursor-pointer items-center gap-3 rounded-2xl bg-[var(--dl-surface)]/95 p-3 backdrop-blur-xl border border-[var(--dl-line)]/60"
+            // Placed here and not on the wrapper, so a leaving pop-up keeps its layer
+            className={`fixed bottom-[calc(148px+env(safe-area-inset-bottom))] left-[calc(16px+env(safe-area-inset-left))] md:bottom-6 md:left-[calc(112px+env(safe-area-inset-left))] ${active.layer} flex w-[290px] cursor-pointer items-center gap-3 rounded-2xl bg-[var(--dl-surface)]/95 p-3 backdrop-blur-xl border border-[var(--dl-line)]/60`}
             style={{ boxShadow: "0 20px 50px -20px rgba(14,21,48,0.45)" }}
           >
             <span

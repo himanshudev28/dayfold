@@ -112,6 +112,16 @@ async function unsubscribe(): Promise<void> {
   if (subscription && !(await subscription.unsubscribe())) throw new Error("still subscribed");
 }
 
+/** Closes the alerts still on screen, so the next person here cannot read them. Never rejects. */
+async function closeShown(): Promise<void> {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    for (const alert of (await registration?.getNotifications?.()) ?? []) alert.close();
+  } catch {
+    // they stay until somebody dismisses them
+  }
+}
+
 type Sdk = typeof import("firebase/firestore");
 interface Cloud {
   db: Firestore;
@@ -229,6 +239,7 @@ export function removeThisDevice(): Promise<boolean> {
   const ok = (step: Promise<unknown>) => withTimeout(step, 6_000).then(() => true, () => false);
   // At once, even when a check is still running: from here on the old address is dead
   const first = ok(unsubscribe());
+  void first.then(closeShown); // nothing waits for it
   const work = inTurn(async () => {
     await first;
     const record = readRecord();
@@ -292,7 +303,10 @@ async function refreshAll(uid: string, state: PlannerState, deadline: number) {
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) return;
   const subscription = await registration.pushManager.getSubscription();
-  if (slot && subscription?.endpoint === mine.endpoint) return;
+  // Nothing arrives at one made with an earlier key of this site. Older browsers do not tell the key
+  const key = subscription?.options?.applicationServerKey;
+  const sameKey = !key || String(new Uint8Array(key)) === String(keyBytes(PUBLIC_KEY));
+  if (slot && sameKey && subscription?.endpoint === mine.endpoint) return;
   await register(cloud, uid, slots, state, phoneKinds(getPrefs()), deadline);
 }
 
