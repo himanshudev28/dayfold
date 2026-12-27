@@ -725,7 +725,10 @@ function GoalDrawerBody({ goal }: { goal: GoalItem }) {
     habitIds: null,
     ...state.goalExtras[goal.id],
   };
-  const patch = (p: Partial<GoalExtras>) => saveGoalExtras(goal.id, { ...extras, ...p });
+  const patch = (p: Partial<GoalExtras>) => {
+    // Extras of a goal that is not there would be saved under a key nothing can use
+    if (state.goals.some((g) => g.id === goal.id)) saveGoalExtras(goal.id, { ...extras, ...p });
+  };
   const todayIdx = weekdayIndex(todayKey);
   const thisMonth = fromKey(todayKey).getMonth();
 

@@ -186,7 +186,7 @@ export function PlansView() {
 
   const selectedGoal =
     state.goals.find((g) => g.id === state.selectedGoalId) ??
-    state.goals[0] ?? { id: "", shortTitle: "", title: "No goals yet", tagline: "", tone: "blue" as const, milestones: [] };
+    state.goals[0] ?? { id: "", shortTitle: "", title: "No goals yet", tagline: "Tap New goal to add the first.", tone: "blue" as const, milestones: [] };
 
   const totalMilestones = state.goals.reduce((s, g) => s + g.milestones.length, 0);
   const doneMilestones = state.goals.reduce(
@@ -501,14 +501,16 @@ export function PlansView() {
                     </h3>
                     <p className="text-[12.5px] text-[var(--dl-ink-2)]">{selectedGoal.tagline}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerGoal(selectedGoal)}
-                    className="dl-btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--dl-primary)]"
-                  >
-                    <ArrowUpRight className="h-3 w-3" />
-                    Open
-                  </button>
+                  {selectedGoal.id && (
+                    <button
+                      type="button"
+                      onClick={() => setDrawerGoal(selectedGoal)}
+                      className="dl-btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--dl-primary)]"
+                    >
+                      <ArrowUpRight className="h-3 w-3" />
+                      Open
+                    </button>
+                  )}
                 </div>
 
                 <div className="mt-3 h-1.5 w-full rounded-full bg-[var(--dl-track)] overflow-hidden">
