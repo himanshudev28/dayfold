@@ -63,6 +63,7 @@ import {
 import { HeroScene, todaysEvents } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { announce } from "@/components/shared/announce";
+import { DeleteButton } from "@/components/shared/DeleteButton";
 
 const MOOD_TIPS = [
   "Rough days happen. Pick one tiny thing and rest.",
@@ -915,6 +916,8 @@ function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: numb
 const lengthMin = (text: string) =>
   Number(/([\d.]+)\s*h/.exec(text)?.[1] ?? 0) * 60 + Number(/(\d+)\s*m/.exec(text)?.[1] ?? 0);
 
+const listTitle = () => document.getElementById("today-list");
+
 export function TodayView() {
   const {
     state,
@@ -923,6 +926,7 @@ export function TodayView() {
     toggleStarTask,
     toggleSubtask,
     addTask,
+    deleteTask,
     toggleHabitDay,
     toggleHabitToday,
     setMood,
@@ -936,6 +940,7 @@ export function TodayView() {
     setSelectedBlockId,
     toggleCalendarEvent,
     moveCalendarEvent,
+    deleteCalendarEvent,
     setQuickAddOpen,
   } = usePlanner();
 
@@ -1332,14 +1337,14 @@ export function TodayView() {
       {/* Today's list + Focus timer */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Today's list */}
-        <div className="dl-card p-5 md:p-6 lg:col-span-6 flex flex-col">
+        <div data-rows className="dl-card p-5 md:p-6 lg:col-span-6 flex flex-col">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
                 <ListChecks className="h-[18px] w-[18px]" />
               </span>
               <div>
-                <h2 className="dl-label">Today&apos;s list</h2>
+                <h2 id="today-list" tabIndex={-1} className="dl-label outline-none">Today&apos;s list</h2>
                 <p className="text-[12px] text-[var(--dl-ink-2)]">
                   {doneTasksCount} of {tasksCount} done
                   {workLeft > 0 && ` · about ${formatDuration(workLeft)} of work left`}
@@ -1460,6 +1465,7 @@ export function TodayView() {
                       />
                     </button>
                   )}
+                  <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
                 </div>
                 {expandedTask === task.id && (Boolean(task.subtasks?.length) || task.note) && (
                   <div className="mt-2.5 ml-8 space-y-1.5 rounded-xl bg-[var(--dl-surface-2)] p-2.5">
@@ -1527,6 +1533,7 @@ export function TodayView() {
                 >
                   <Star className="h-4 w-4" />
                 </button>
+                <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
               </div>
             ))}
             {calendarTasks.map((task) => (
@@ -1560,6 +1567,7 @@ export function TodayView() {
                     <span>{task.date < todayKey ? `since ${formatDayMonth(task.date)}` : (task.time ?? "Calendar")}</span>
                   </div>
                 </div>
+                <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteCalendarEvent(task.id)} />
               </div>
             ))}
           </div>

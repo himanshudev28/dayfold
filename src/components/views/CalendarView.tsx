@@ -21,6 +21,8 @@ import { formatMoney } from "@/lib/money";
 import { BillItem, CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
+import { DeleteButton } from "@/components/shared/DeleteButton";
+import { canDeleteEvent } from "@/lib/remove";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import {
   addDays,
@@ -422,6 +424,8 @@ function MoveDate({ item, date, onMove }: { item: CalItem; date: string; onMove:
   );
 }
 
+const dayTitle = () => document.getElementById("cal-day");
+
 type DragItem = { type: "event"; item: CalItem } | { type: "unscheduled"; title: string };
 
 export function CalendarView() {
@@ -430,8 +434,10 @@ export function CalendarView() {
     scheduleUnscheduled,
     addCalendarEvent,
     moveCalendarEvent,
+    deleteCalendarEvent,
     toggleCalendarEvent,
     toggleTask,
+    deleteTask,
     payBill,
     setActiveView,
     showToast,
@@ -501,6 +507,10 @@ export function CalendarView() {
   const selectedItems = itemsOn(selectedDate);
   const agenda = selectedItems.filter((i) => !i.tickable);
   const todos = selectedItems.filter((i) => i.tickable);
+  const deletable = (item: CalItem) =>
+    item.source === "task" ||
+    (item.source === "event" && state.calendarEvents.some((e) => e.id === item.id && canDeleteEvent(e)));
+  const deleteItem = (item: CalItem) => (item.source === "task" ? deleteTask(item.id) : deleteCalendarEvent(item.id));
   const bookedHours = selectedItems.reduce((sum, i) => sum + i.durationMin, 0) / 60;
   const bookedLabel = `${bookedHours.toFixed(1).replace(/\.0$/, "")}h booked`;
 
@@ -1003,9 +1013,9 @@ export function CalendarView() {
 
       {/* Lower Split */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="dl-card p-5 md:p-6 lg:col-span-6 space-y-5">
+        <div data-rows className="dl-card p-5 md:p-6 lg:col-span-6 space-y-5">
           <div>
-            <h3 className="dl-label flex items-center gap-2">
+            <h3 id="cal-day" tabIndex={-1} className="dl-label flex items-center gap-2 outline-none">
               <Clock className="h-4 w-4 text-[var(--dl-primary)]" />
               {isTodaySelected ? "Today" : selected.weekday}
             </h3>
@@ -1063,6 +1073,7 @@ export function CalendarView() {
                       </div>
                     </div>
                     {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
+                    {deletable(item) && <DeleteButton small name={item.title} last={dayTitle} onDelete={() => deleteItem(item)} />}
                   </div>
                 ))}
               </div>
@@ -1117,6 +1128,7 @@ export function CalendarView() {
                       )}
                     </div>
                     {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
+                    {deletable(item) && <DeleteButton small name={item.title} last={dayTitle} onDelete={() => deleteItem(item)} />}
                   </div>
                 ))}
               </div>
