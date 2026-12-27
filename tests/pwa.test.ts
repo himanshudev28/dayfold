@@ -122,11 +122,12 @@ function worker(build: string, stores: Stored, network: (path: string) => Respon
 
 const chunk = (build: string) => `/_next/static/chunks/page-${build}.js`;
 const secret = (build: string) => `/_next/static/chunks/firebase-${build}.js`;
+const tabIcons = ["/icons/icon-32.png", "/icons/icon.svg"];
 const site = (build: string) => (path: string) => {
   const list = { files: [chunk(build), "/covers/a.webp"], extras: { account: [secret(build)], pdf: [] } };
   if (path === "/") return new Response(`page ${build}`, { headers: { "x-dayfold-build": build } });
   if (path === `/_next/static/${build}/app-files.json`) return Response.json(list);
-  const known = [...list.files, secret(build), "/pdfjs/pdf.worker.min.mjs"];
+  const known = [...list.files, ...tabIcons, secret(build), "/pdfjs/pdf.worker.min.mjs"];
   return known.includes(path) ? new Response(`${path} of ${build}`) : new Response("gone", { status: 404 });
 };
 const down = () => Promise.reject(new TypeError("Failed to fetch"));
@@ -156,6 +157,18 @@ describe("public/sw.js", () => {
     expect(await (await sw.request("/?x=1", { mode: "navigate" }))!.text()).toBe("page a");
     expect((await sw.request(chunk("a")))!.status).toBe(200);
     expect((await sw.request("/covers/a.webp"))!.status).toBe(200);
+  });
+
+  it("has the tab icons after a first visit that was cut short", async () => {
+    await worker("a", stores, site("a")).send("install");
+    const sw = worker("a", stores, down);
+    for (const icon of tabIcons) expect((await sw.request(icon))!.status, icon).toBe(200);
+  });
+
+  it("installs without a tab icon that the site no longer has", async () => {
+    const without = (path: string) => (tabIcons.includes(path) ? new Response("gone", { status: 404 }) : site("a")(path));
+    await worker("a", stores, without).send("install");
+    expect(await (await worker("a", stores, down).request("/", { mode: "navigate" }))!.text()).toBe("page a");
   });
 
   it("does not store errors, unknown files or another build's page", async () => {

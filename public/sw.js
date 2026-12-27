@@ -20,6 +20,9 @@
   const isPublic = (path) => /^\/(covers|family|icons|pdfjs)\//.test(path) || path === "/manifest.webmanifest";
   const isHashed = (path) => path.startsWith("/_next/static/");
 
+  // Every page asks for these, and the build's list does not have them
+  const TAB_ICONS = ["/icons/icon-32.png", "/icons/icon.svg"];
+
   const PDF_WORKER = "/pdfjs/pdf.worker.min.mjs";
   // The first page of a book seldom asks for these, and a later one may first be opened offline.
   // Without its decoder a scanned page stays blank. The cmaps are large: stored only once used.
@@ -55,10 +58,10 @@
     return response;
   }
 
-  /** What this visitor has needed beyond the basics: sign-in or PDF code, and public files. */
+  /** What this visitor has needed beyond the build's list: sign-in or PDF code, and public files. */
   async function usedSoFar() {
     const extras = new Set();
-    const files = new Set();
+    const files = new Set(TAB_ICONS);
     for (const name of await ourCaches()) {
       const cache = await caches.open(name);
       const paths = (await cache.keys()).map((request) => new URL(request.url).pathname);

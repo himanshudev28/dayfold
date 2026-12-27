@@ -13,6 +13,13 @@ it("public/sw.js only names files that exist, also after pdf.js was updated", ()
   expect(named.filter((path) => !existsSync(`public${path}`))).toEqual([]);
 });
 
+it("public/sw.js stores every tab icon the page names", () => {
+  const worker = readFileSync("public/sw.js", "utf8");
+  const icons = readFileSync("src/app/layout.tsx", "utf8").match(/\/icons\/icon[^"]*/g) ?? [];
+  expect(icons).toHaveLength(2);
+  expect(icons.filter((path) => !worker.includes(`"${path}"`))).toEqual([]);
+});
+
 describe("a bill due at the start of next month", () => {
   const rent: BillItem = {
     id: "rent", name: "Rent", initial: "R", dueLabel: "", dueDay: 1, amount: 18000, paid: true, paidMonth: "2026-12", tone: "blue",
