@@ -1,0 +1,56 @@
+/* Health, Money and Family, as they read on screen for a given planner and day. */
+import { createElement, type ComponentType } from "react";
+import { renderToString } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { billDue } from "../src/components/views/billDue";
+import { MoneyView } from "../src/components/views/MoneyView";
+import { rollTo } from "../src/lib/day";
+import { createInitialState } from "../src/lib/seed";
+import type { PlannerState } from "../src/lib/types";
+
+const planner = vi.hoisted(() => ({ current: {} as object }));
+vi.mock("@/lib/store", () => ({ usePlanner: () => planner.current }));
+
+const TODAY = "2026-12-27";
+const html = (View: ComponentType, state: PlannerState) => {
+  planner.current = { state, todayKey: state.currentDate };
+  return renderToString(createElement(View)).replace(/<!--.*?-->/g, "");
+};
+/** The words on the page, with single spaces. */
+const words = (View: ComponentType, state: PlannerState) =>
+  html(View, state).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+
+describe("a bill left unpaid into the next month", () => {
+  const electricity = { dueDay: 28, paid: false, since: TODAY };
+
+  it("stays overdue after the 1st", () => {
+    expect(billDue(electricity, "2026-12-31").label).toBe("Overdue by 3 days");
+    // The rollover writes "" for a bill that was never paid
+    for (const paidMonth of [undefined, ""]) {
+      expect(billDue({ ...electricity, paidMonth }, "2027-01-01")).toMatchObject({
+        date: "2026-12-28",
+        label: "Overdue by 4 days",
+      });
+    }
+    expect(billDue(electricity, "2027-01-28").label).toBe("Due today");
+  });
+
+  it("is overdue the day after a due day of 31", () => {
+    const last = { ...electricity, dueDay: 31 };
+    expect(billDue(last, "2027-01-31").label).toBe("Due today");
+    expect(billDue(last, "2027-02-01").label).toBe("Overdue by 1 day");
+    expect(billDue(last, "2027-03-01").date).toBe("2027-02-28");
+  });
+
+  it("moves on once last month was paid, or was not tracked yet", () => {
+    expect(billDue({ ...electricity, paidMonth: "2026-12" }, "2027-01-01").label).toBe("Due in 27 days");
+    expect(billDue({ ...electricity, since: "2026-12-29" }, "2027-01-01").label).toBe("Due in 27 days");
+    expect(billDue({ ...electricity, since: undefined }, "2027-01-01").label).toBe("Due in 27 days");
+  });
+
+  it("is named in Money on 1 January", () => {
+    const text = words(MoneyView, rollTo(createInitialState(TODAY), "2027-01-01"));
+    expect(text).toContain("Electricity is overdue");
+    expect(text).toContain("Overdue by 4 days · ₹64");
+  });
+});

@@ -6,7 +6,7 @@ import { BellRing, Check, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat,
 import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
-import { billDue } from "./billDue";
+import { billDue, dueIn } from "./billDue";
 import { CURRENCY, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
@@ -432,7 +432,7 @@ export function MoneyView() {
           <div className="flex min-w-max gap-1.5">
             {strip.map((d, i) => {
               const today = i === 0;
-              const due = state.bills.filter((b) => billDue(b, d.key).date === d.key);
+              const due = state.bills.filter((b) => dueIn(b, monthKey(d.key)) === d.key);
               const weekend = d.weekday === 0 || d.weekday === 6;
               return (
                 <div key={i} className="flex w-[46px] flex-col items-center">
