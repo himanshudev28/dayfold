@@ -1,8 +1,10 @@
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { rollTo } from "../src/lib/day";
 import { createEmptyState } from "../src/lib/seed";
-import type { CalendarEvent, PlannerState } from "../src/lib/types";
+import type { BillItem, CalendarEvent, PlannerState } from "../src/lib/types";
+import { buildItems } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
 import { TodayView } from "../src/components/views/TodayView";
 
@@ -79,5 +81,36 @@ describe("Calendar entries on Today", () => {
     expect(empty).toContain("|Add to today|");
     expect(empty).toContain("Nothing planned yet.");
     expect(text).not.toContain("Nothing planned yet.");
+  });
+});
+
+const electricity: BillItem = {
+  id: "el", name: "Electricity", initial: "E", dueLabel: "", dueDay: 28, amount: 64, paid: false, tone: "sun", since: TODAY,
+};
+
+describe("Bills in the Calendar", () => {
+  const december = entry("el-dec", "Electricity", { date: "2026-12-28", kind: "bill", billId: "el", category: "Money" });
+  const planner = (bill: Partial<BillItem>) => ({
+    ...createEmptyState("2026-12-30"),
+    bills: [{ ...electricity, ...bill }],
+    calendarEvents: [december],
+  });
+  const onDec28 = (s: PlannerState) =>
+    buildItems(s, s.currentDate, ["2026-12", "2027-01"]).get("2026-12-28")!.find((i) => i.id === "el-dec")!;
+  const paid = planner({ paid: true, paidMonth: "2026-12" });
+
+  it("keep last month's tick, whatever happens to this month's bill", () => {
+    expect(onDec28(paid)).toMatchObject({ done: true, tickable: true });
+    const january = rollTo(paid, "2027-01-01");
+    expect(january.bills[0].paid).toBe(false);
+    expect(onDec28(january).done).toBe(true);
+    const bothPaid = { ...january, bills: [{ ...january.bills[0], paid: true, paidMonth: "2027-01" }] };
+    expect(onDec28(bothPaid).done).toBe(true);
+  });
+
+  it("cannot be ticked for a month that is over, as that would pay this month's", () => {
+    expect(onDec28(rollTo(paid, "2027-01-01"))).toMatchObject({ tickable: false, meta: "All day · Bill · Paid" });
+    const missed = onDec28(rollTo(planner({}), "2027-01-01"));
+    expect(missed).toMatchObject({ done: false, tickable: false, meta: "All day · Bill · Not paid" });
   });
 });

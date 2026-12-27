@@ -18,7 +18,7 @@ import { formatClock } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatMoney } from "@/lib/money";
-import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
+import { BillItem, CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -107,7 +107,17 @@ function eventMeta(ev: CalendarEvent) {
   return `${when} · ${ev.weekly ? "Every week" : "Your event"}`;
 }
 
-function buildItems(
+/**
+ * Whether a bill's entry on `date` is paid. The flag is about the current
+ * month, so an entry from an earlier one goes by the last month that was paid.
+ */
+function billPaidOn(bill: BillItem, date: string, todayKey: string) {
+  const thisMonth = monthKey(todayKey);
+  if (monthKey(date) >= thisMonth) return bill.paid;
+  return (bill.paid ? thisMonth : (bill.paidMonth ?? "")) >= monthKey(date);
+}
+
+export function buildItems(
   { calendarEvents, tasks, laterTasks, blocks, bills, birthdays, days }: PlannerState,
   todayKey: string,
   months: string[]
@@ -137,6 +147,10 @@ function buildItems(
   }
   for (const ev of calendarEvents) {
     const [h, m] = ev.time ? ev.time.split(":").map(Number) : [];
+    const bill = ev.billId ? bills.find((b) => b.id === ev.billId) : undefined;
+    const paid = bill !== undefined && billPaidOn(bill, ev.date, todayKey);
+    // A tick here would pay this month's bill, not the one from back then
+    const closed = Boolean(ev.billId) && monthKey(ev.date) < monthKey(todayKey);
     push(ev.date, {
       key: `event-${ev.id}`,
       id: ev.id,
@@ -146,11 +160,9 @@ function buildItems(
       tone: ev.tone,
       startMin: ev.time ? h * 60 + m : undefined,
       durationMin: ev.time ? DEFAULT_EVENT_MIN : 0,
-      tickable: ev.kind === "bill" || ev.kind === "task",
-      done: ev.billId
-        ? Boolean(bills.find((b) => b.id === ev.billId)?.paid)
-        : Boolean(ev.done),
-      meta: eventMeta(ev),
+      tickable: !closed && (ev.kind === "bill" || ev.kind === "task"),
+      done: ev.billId ? paid : Boolean(ev.done),
+      meta: closed ? `All day · Bill · ${paid ? "Paid" : "Not paid"}` : eventMeta(ev),
       billId: ev.billId,
     });
   }
