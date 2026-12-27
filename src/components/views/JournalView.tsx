@@ -15,7 +15,9 @@ import {
   Sprout,
 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
-import { addDays, daysInMonth, diffDays, formatDayMonth, fromKey, toKey, weekdayIndex } from "@/lib/dates";
+import { userKey } from "@/lib/cloud/copy";
+import { STORAGE_KEY } from "@/lib/persist";
+import { addDays, daysInMonth, diffDays, formatDayMonth, fromKey, isDateKey, toKey, weekdayIndex } from "@/lib/dates";
 import { useFollowToday } from "./useFollowToday";
 import type { JournalEntry } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -72,8 +74,65 @@ const smooth = (pts: { x: number; y: number }[]) =>
 
 const PROMPTS = ["Something that made you smile…", "Someone you're glad for…", "A small win…"];
 
+/* ---------- Half-written text ---------- */
+interface EntryDraft {
+  title: string;
+  body: string;
+  tagText: string;
+  mood: Mood;
+}
+/** `day` is the one the list was begun on. */
+interface GoodDraft {
+  day: string;
+  items: string[];
+}
+interface DraftKind<T> {
+  name: string;
+  ok: (value: Partial<T> | null) => boolean;
+  text: (draft: T) => string;
+}
+const isText = (v: unknown) => typeof v === "string";
+const EMPTY_ENTRY: EntryDraft = { title: "", body: "", tagText: "", mood: "Good" };
+const ENTRY: DraftKind<EntryDraft> = {
+  name: "entry",
+  ok: (v) => [v?.title, v?.body, v?.tagText].every(isText) && MOODS.some((m) => m.name === v?.mood),
+  text: (d) => d.title + d.body + d.tagText,
+};
+const GOOD: DraftKind<GoodDraft> = {
+  name: "good",
+  ok: (v) => isDateKey(v?.day) && Array.isArray(v?.items) && v.items.every(isText),
+  text: (d) => d.items.join(""),
+};
+
+/** Named after the owner's planner, so signing out removes it with the rest. */
+export const draftKey = (owner: string, name: string) =>
+  `${owner === "guest" ? STORAGE_KEY : userKey(owner)}_draft_${name}`;
+
+/** Text kept on this device while it is typed: leaving the page, a reload or midnight costs nothing. */
+function useDraft<T>(owner: string, { name, ok, text }: DraftKind<T>) {
+  const key = draftKey(owner, name);
+  const [draft, setDraft] = useState<T | null>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+      return ok(saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const keep = (next: T | null) => {
+    setDraft(next);
+    try {
+      if (next && text(next).trim()) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+    } catch {
+      // storage is full or blocked: the text is still on screen
+    }
+  };
+  return [draft, keep] as const;
+}
+
 export function JournalView() {
-  const { state, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
+  const { state, owner, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
@@ -121,10 +180,10 @@ export function JournalView() {
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <div ref={goodThingsRef} className="min-w-0 scroll-mt-4">
           <GoodThings
+            key={owner}
+            owner={owner}
             todayKey={todayKey}
             offset={offset}
-            // A half-typed list belongs to the day it was started on
-            key={todayKey}
             firstOffset={firstOffset}
             level={levelAt(addDays(todayKey, offset))}
             saved={offset === 0 ? state.gratitude : state.days[addDays(todayKey, offset)]?.gratitude ?? []}
@@ -135,7 +194,7 @@ export function JournalView() {
         <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
-      <Entries entries={state.journalEntries} onAdd={addJournalEntry} />
+      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} />
       <YearInPixels key={year} todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       <FocusGarden
         flowers={state.gardenFlowers}
@@ -148,6 +207,7 @@ export function JournalView() {
 
 /* ---------- Three good things ---------- */
 function GoodThings({
+  owner,
   todayKey,
   offset,
   firstOffset,
@@ -156,6 +216,7 @@ function GoodThings({
   onDay,
   onSave,
 }: {
+  owner: string;
   offset: number;
   todayKey: string;
   firstOffset: number;
@@ -164,15 +225,24 @@ function GoodThings({
   onDay: (offset: number) => void;
   onSave: (items: string[]) => void;
 }) {
-  /** Text being typed today; null when today's kept list is on show. */
-  const [draft, setDraft] = useState<string[] | null>(null);
+  /** Text being typed and not kept yet. */
+  const [draft, setDraft] = useDraft(owner, GOOD);
+  /** The day whose kept list is open for changes. */
+  const [editing, setEditing] = useState("");
   const [direction, setDirection] = useState(1);
   const today = offset === 0;
   const kept = saved.filter((s) => s.trim());
-  const writing = draft !== null || kept.length === 0;
-  const values = draft ?? ["", "", ""];
+  const writing = draft !== null || editing === todayKey || kept.length === 0;
+  const values = draft?.items ?? (editing === todayKey ? [0, 1, 2].map((i) => saved[i] ?? "") : ["", "", ""]);
   const filled = values.some((v) => v.trim());
+  /** The earlier day a list was begun on, when it was never kept. */
+  const begun = draft && filled && draft.day !== todayKey ? draft.day : null;
   const mood = moodOf(level);
+
+  const close = () => {
+    setDraft(null);
+    setEditing("");
+  };
 
   const go = (next: number) => {
     setDirection(next > offset ? 1 : -1);
@@ -243,7 +313,12 @@ function GoodThings({
                 </span>
               )}
             </div>
-            {today && <p className="pl-8 text-[12px] text-[var(--dl-ink-3)]">{longDate(fromKey(todayKey))}</p>}
+            {today && (
+              <p className="pl-8 text-[12px] text-[var(--dl-ink-3)]">
+                {longDate(fromKey(todayKey))}
+                {begun && ` · begun ${formatDayMonth(begun)}, not kept yet`}
+              </p>
+            )}
 
             {!today && kept.length > 0 ? (
               <div className="dl-paper mt-2 min-h-[128px] pl-8">
@@ -266,7 +341,7 @@ function GoodThings({
                   if (!filled) return;
                   triggerBurst(e.currentTarget.querySelector<HTMLElement>("button[type=submit]"), "Kept", 740);
                   onSave(values.map((v) => v.trim()));
-                  setDraft(null);
+                  close();
                 }}
               >
                 {PROMPTS.map((prompt, i) => (
@@ -280,15 +355,15 @@ function GoodThings({
                       onChange={(e) => {
                         const next = [...values];
                         next[i] = e.target.value;
-                        setDraft(next);
+                        setDraft({ day: draft?.day ?? todayKey, items: next });
                       }}
                     />
                   </div>
                 ))}
                 <div className="mt-3 flex justify-end gap-2">
-                  {kept.length > 0 && (
-                    <button type="button" onClick={() => setDraft(null)} className="dl-btn dl-btn-ghost">
-                      Cancel
+                  {(kept.length > 0 || begun) && (
+                    <button type="button" onClick={close} className="dl-btn dl-btn-ghost">
+                      {kept.length > 0 ? "Cancel" : "Clear"}
                     </button>
                   )}
                   <button
@@ -326,7 +401,7 @@ function GoodThings({
                 <div className="mt-3 flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setDraft([0, 1, 2].map((i) => saved[i] ?? ""))}
+                    onClick={() => setEditing(todayKey)}
                     className="dl-btn dl-btn-ghost dl-btn-sm"
                   >
                     <PenLine className="h-3.5 w-3.5" />
@@ -509,23 +584,27 @@ function MoodChart({
 
 /* ---------- Entries ---------- */
 function Entries({
+  owner,
   entries,
   onAdd,
 }: {
+  owner: string;
   entries: JournalEntry[];
   onAdd: (title: string, body: string, mood: Mood, tags: string[]) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [tagText, setTagText] = useState("");
-  const [mood, setMood] = useState<Mood>("Good");
+  const [draft, setDraft] = useDraft(owner, ENTRY);
+  const { title, body, tagText, mood } = draft ?? EMPTY_ENTRY;
+  const write = (part: Partial<EntryDraft>) => setDraft({ ...(draft ?? EMPTY_ENTRY), ...part });
+  // A half-written entry is on show again
+  const [open, setOpen] = useState(draft !== null);
+  const pressed = useRef(false);
   const titleRef = useRef<HTMLInputElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (open) titleRef.current?.focus({ preventScroll: true });
+    // Not when the page opens with it: that would bring up a phone's keyboard
+    if (open && pressed.current) titleRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   const tags = [...new Set(entries.flatMap((e) => e.tags))];
@@ -549,10 +628,7 @@ function Entries({
       mood,
       [...new Set(tagText.split(",").map((t) => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean))]
     );
-    setTitle("");
-    setBody("");
-    setTagText("");
-    setMood("Good");
+    setDraft(null);
     setQuery("");
     setOpen(false);
     toggleRef.current?.focus({ preventScroll: true });
@@ -570,7 +646,10 @@ function Entries({
             type="button"
             ref={toggleRef}
             aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
+            onClick={() => {
+              pressed.current = true;
+              setOpen((o) => !o);
+            }}
             className="dl-btn dl-btn-primary dl-btn-sm"
           >
             <PenLine className="h-3.5 w-3.5" />
@@ -598,7 +677,7 @@ function Entries({
                 placeholder="Title"
                 aria-label="Entry title"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => write({ title: e.target.value })}
               />
               <textarea
                 className="dl-input"
@@ -606,7 +685,7 @@ function Entries({
                 placeholder="What happened, what you felt…"
                 aria-label="Entry text"
                 value={body}
-                onChange={(e) => setBody(e.target.value)}
+                onChange={(e) => write({ body: e.target.value })}
               />
               <div className="flex flex-wrap items-center gap-1.5">
                 {MOODS.map((m) => (
@@ -614,7 +693,7 @@ function Entries({
                     key={m.name}
                     type="button"
                     aria-pressed={mood === m.name}
-                    onClick={() => setMood(m.name)}
+                    onClick={() => write({ mood: m.name })}
                     className="dl-chip h-7 cursor-pointer px-2.5"
                     style={mood === m.name ? { background: m.color, color: "#fff" } : { background: m.soft, color: m.color }}
                   >
@@ -628,7 +707,7 @@ function Entries({
                   placeholder="Tags, comma separated"
                   aria-label="Tags"
                   value={tagText}
-                  onChange={(e) => setTagText(e.target.value)}
+                  onChange={(e) => write({ tagText: e.target.value })}
                 />
                 <button type="submit" className="dl-btn dl-btn-primary h-9">
                   Save

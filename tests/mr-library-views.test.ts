@@ -1,0 +1,75 @@
+/* Library, books and Journal: one group per bug from the morning review. */
+import { createElement, type ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { removeUserData, userKey } from "../src/lib/cloud/copy";
+import { createEmptyState, createInitialState } from "../src/lib/seed";
+import type { PlannerState } from "../src/lib/types";
+
+const planner = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
+vi.mock("@/lib/store", () => ({ usePlanner: () => planner.value }));
+// Windows are drawn in place, as there is no page to hang them on
+vi.mock("react-dom", async (original) => ({
+  ...(await original<typeof import("react-dom")>()),
+  createPortal: (node: unknown) => node,
+}));
+
+function memory() {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    key: (i: number) => [...data.keys()][i] ?? null,
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, v),
+    removeItem: (k: string) => void data.delete(k),
+  };
+}
+let store = memory();
+beforeEach(() => {
+  store = memory();
+  vi.stubGlobal("localStorage", store);
+  vi.stubGlobal("document", { querySelector: () => null, body: {} });
+});
+
+/** What a page or window shows when it opens. */
+function show<P extends object>(what: ComponentType<P>, state: PlannerState, props = {} as P, owner = "guest") {
+  planner.value = { state, owner, todayKey: state.currentDate };
+  return renderToStaticMarkup(createElement(what, props));
+}
+const TODAY = "2026-12-27";
+
+describe("half-written Journal text", async () => {
+  const { draftKey, JournalView } = await import("../src/components/views/JournalView");
+  const entry = { title: "Lunch with Asha", body: "We talked for hours", tagText: "friends", mood: "Great" };
+
+  it("is there again when the Journal is opened", () => {
+    store.setItem(draftKey("guest", "entry"), JSON.stringify(entry));
+    store.setItem(draftKey("guest", "good"), JSON.stringify({ day: TODAY, items: ["Warm bread", "", ""] }));
+    const page = show(JournalView, createEmptyState(TODAY));
+    for (const text of ["Lunch with Asha", "We talked for hours", "friends", "Warm bread"]) expect(page).toContain(text);
+    expect(page).not.toContain("begun");
+  });
+  it("outlives midnight, and says which day it is from", () => {
+    store.setItem(draftKey("guest", "good"), JSON.stringify({ day: "2026-12-26", items: ["Typed at 23:59", "", ""] }));
+    const page = show(JournalView, createEmptyState(TODAY));
+    expect(page).toContain("Typed at 23:59");
+    expect(page).toContain("begun 26 Dec");
+  });
+  it("belongs to one person, and signing out removes it", () => {
+    store.setItem(draftKey("u1", "entry"), JSON.stringify(entry));
+    expect(show(JournalView, createEmptyState(TODAY), {}, "guest")).not.toContain("Lunch with Asha");
+    expect(show(JournalView, createEmptyState(TODAY), {}, "u1")).toContain("Lunch with Asha");
+    store.setItem(userKey("u1"), "{}");
+    removeUserData(store, "u1");
+    expect(store.length).toBe(0);
+  });
+  it("that is damaged is left out, not shown", () => {
+    for (const raw of ["{", "null", "[]", '{"title":1}', '{"day":"x","items":[""]}', `{"day":"${TODAY}","items":"no"}`]) {
+      store.setItem(draftKey("guest", "entry"), raw);
+      store.setItem(draftKey("guest", "good"), raw);
+      expect(show(JournalView, createEmptyState(TODAY))).toContain("Three good things");
+    }
+  });
+});
