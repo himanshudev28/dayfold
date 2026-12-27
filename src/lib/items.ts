@@ -238,7 +238,7 @@ function saveEvent(state: PlannerState, id: string, v: ItemValues["event"]): Pla
 
 function saveMember(state: PlannerState, id: string, v: ItemValues["member"]): PlannerState {
   return state.family.some((m) => m.id === id)
-    ? { ...state, family: state.family.map((m) => (m.id === id ? { ...m, ...v } : m)) }
+    ? { ...state, family: state.family.map((m) => (m.id === id ? { ...m, ...v, edited: true } : m)) }
     : { ...state, family: [...state.family, { id, ...v, avatar: "", tone: nextTone(state.family), helpedCount: 0 }] };
 }
 

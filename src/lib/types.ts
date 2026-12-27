@@ -192,6 +192,8 @@ export interface FamilyMember {
   avatar: string;
   tone: ToneKey;
   helpedCount: number;
+  /** Changed in its form, so the name is one somebody chose. */
+  edited?: boolean;
 }
 
 export interface TurnChore {

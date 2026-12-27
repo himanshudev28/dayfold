@@ -104,7 +104,7 @@ function spendTrend(state: PlannerState, todayKey: string) {
     average: known.length ? Math.round(known.reduce((s, p) => s + p.amount, 0) / known.length) : 0,
     gridLabels: Array.from({ length: 6 }, (_, i) => {
       const v = i * step;
-      return v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step < 2000 ? 1 : 0)}k`;
+      return v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step % 1000 ? 1 : 0)}k`;
     }),
     budgetY: Math.round((166 - budget * scale) * 100) / 100,
   };

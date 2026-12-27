@@ -10,7 +10,7 @@ import React, {
   useState,
 } from "react";
 import { billDue } from "./bills";
-import { formatMoney } from "./money";
+import { formatMoney, keepBudget, resetBudget } from "./money";
 import { subscribeClock } from "./clock";
 import { createStore, useTracked } from "./tracked";
 import { createWriter } from "./writer";
@@ -381,8 +381,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       // An edit made here a moment ago is the newer one: save it instead
       if (writer.pending()) return writer.flush();
       const take = (theirs: PlannerState) => {
-        const next = keepSticky(theirs, stateRef.current);
-        // A tab still on an older Dayfold dropped the Sticky list: then it is written back
+        const next = keepBudget(keepSticky(theirs, stateRef.current), stateRef.current);
+        // A tab still on an older Dayfold dropped the Sticky list or the budget: then it is written back
         if (next === theirs) fromOtherTab.current = theirs;
         setState(next);
       };
@@ -558,7 +558,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       });
       return;
     }
-    setState(createInitialState(toKey(new Date())));
+    setState((s) => resetBudget(createInitialState(toKey(new Date())), s));
     try {
       // Half-written Journal text goes with the notes it belongs to
       for (const name of ["entry", "good"]) window.localStorage.removeItem(`${STORAGE_KEY}_draft_${name}`);
@@ -1094,16 +1094,18 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     (choreId: string) => {
       setState((s) => {
         const order = s.family.map((m) => m.id);
+        // Someone no longer in the family: their turn is the owner's, as Family shows it
+        const who = (id: string) => (order.includes(id) ? id : order[0]);
         return {
           ...s,
           turnChores: s.turnChores.map((c) => {
             if (c.id !== choreId) return c;
-            const nextIdx = (order.indexOf(c.nextId) + 1) % order.length;
-            return { ...c, currentId: c.nextId, nextId: order[nextIdx] };
+            const next = who(c.nextId);
+            return { ...c, currentId: next, nextId: order[(order.indexOf(next) + 1) % order.length] };
           }),
           family: s.family.map((m) => {
             const chore = s.turnChores.find((c) => c.id === choreId);
-            if (chore && m.id === chore.currentId) {
+            if (chore && m.id === who(chore.currentId)) {
               return { ...m, helpedCount: m.helpedCount + 1 };
             }
             return m;

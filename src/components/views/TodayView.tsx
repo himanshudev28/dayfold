@@ -747,9 +747,10 @@ export function NeedsAttention() {
   };
 
   const byDays = (a: { daysAway: number }, b: { daysAway: number }) => a.daysAway - b.daysAway;
-  const contacts = [...state.contacts].sort((a, b) => b.daysSince - a.daysSince);
-  // The two you have not spoken to for the longest, from two weeks on
-  const longSilent = contacts.filter((c) => c.daysSince >= 14).slice(0, 2);
+  // The two most overdue a call: from two weeks on, or as often as their form says
+  const silence = (c: ContactBubble) => c.daysSince / (c.everyDays ?? 14);
+  const contacts = [...state.contacts].sort((a, b) => silence(b) - silence(a));
+  const longSilent = contacts.filter((c) => silence(c) >= 1).slice(0, 2);
   const place = (row: AttentionRow) => ticked[row.id] ?? row.inDays;
   const rows = [
     ...state.plants.map(plantRow),

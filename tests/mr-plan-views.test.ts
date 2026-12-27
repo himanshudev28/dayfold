@@ -259,6 +259,12 @@ describe("Needs attention", () => {
     expect(rows[0]).toBe("Water Monty");
   });
 
+  it("asks for a call as often as the contact's form says", () => {
+    const person = (id: string, daysSince: number, everyDays?: number) => ({ id, name: id, daysSince, tone: "sky" as const, ...(everyDays && { everyDays }) });
+    const contacts = [person("Rare", 20, 90), person("Often", 10, 3), person("Usual", 14)];
+    expect(titles(markup(NeedsAttention, { ...createEmptyState(TODAY), contacts }))).toEqual(["Call Often", "Call Usual"]);
+  });
+
   it("lists the chores you add yourself, and only yours", () => {
     const chore = (id: string, text: string, assigneeId: string) => ({ id, text, assigneeId, list: "chores" as const, done: false });
     const fresh = createEmptyState(TODAY);

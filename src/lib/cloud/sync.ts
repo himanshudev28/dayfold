@@ -9,6 +9,7 @@ import { backUpBeforeReset, validateState, type Store } from "../persist";
 import { isDateKey, toKey } from "../dates";
 import { settle } from "../day";
 import { createEmptyState } from "../seed";
+import { keepBudget } from "../money";
 import { stickyAfterRestore } from "../sticky";
 import type { PlannerState } from "../types";
 import { metaOf, saveUserCopy, saveUserState, userKey, type Cursor, type Note } from "./copy";
@@ -719,6 +720,9 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  const next = stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const next = keepBudget(
+    stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+    current,
+  );
   return { ok: true, state: keepDevice(settle(next, new Date(), toKey), current) };
 }

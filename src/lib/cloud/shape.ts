@@ -241,8 +241,6 @@ export function toDocs(state: PlannerState): Docs {
     jars: encode(state.savingsJars, "jars"),
     monthBaseline: state.monthBaseline,
     budget: state.dailyBudget,
-    // Only once it is set, so nobody else's money document changes
-    ...(state.monthBudget !== undefined && { monthBudget: state.monthBudget }),
   });
   data("home", {
     family: encode(state.family, "family"),
@@ -283,6 +281,8 @@ export function toDocs(state: PlannerState): Docs {
     spanishStreak: state.spanishStreak,
     spanishXp: state.spanishXp,
   });
+  // On its own and only once it is set: older versions, which do not know it, are refused only this
+  if (state.monthBudget !== undefined) data("budget", { month: state.monthBudget });
   const sticky = stickyDoc(state);
   if (sticky) data("sticky", sticky);
   for (const entry of state.journalEntries) {
@@ -458,7 +458,7 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     savingsJars: list(money, "jars"),
     monthBaseline: (money.monthBaseline ?? {}) as PlannerState["monthBaseline"],
     dailyBudget: money.budget as number,
-    monthBudget: money.monthBudget as number | undefined,
+    monthBudget: docs["data/budget"]?.month as number | undefined,
     family: list(home, "family"),
     turnChores: list(home, "chores"),
     birthdays: list<Obj & { on: string; born: number; gifts?: BirthdayItem["gifts"] }>(home, "birthdays").map(

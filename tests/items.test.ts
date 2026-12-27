@@ -7,7 +7,9 @@ import { rollTo } from "../src/lib/day";
 import {
   callEvery, eventLength, freeStart, jarSteps, readTags, saveItem, type ItemEdit, type ItemValues,
 } from "../src/lib/items";
-import { monthBudget, parseAmount } from "../src/lib/money";
+import { saveUserCopy, readUserCopy } from "../src/lib/cloud/sync";
+import { keepBudget, monthBudget, parseAmount, resetBudget } from "../src/lib/money";
+import { validateState } from "../src/lib/persist";
 import { nudgeCandidates } from "../src/lib/nudges";
 import { removeOwn, restoreItem } from "../src/lib/remove";
 import { eventMinutes, todaysEvents } from "../src/lib/schedule";
@@ -227,11 +229,31 @@ describe("budget, family, contacts, plants, goals and entries", () => {
   const synced = (s: PlannerState) => fromDocs(structuredClone(toDocs(s)), createEmptyState(s.currentDate));
 
   it("a budget is kept on this device and on the others, and is not there until it is set", () => {
-    expect(toDocs(start())["data/money"]).not.toHaveProperty("monthBudget");
+    expect(toDocs(start())).not.toHaveProperty("data/budget");
     expect("monthBudget" in synced(start())).toBe(false);
     const s = save(start(), { kind: "budget", values: { month: 45000, day: 900 } });
     for (const x of [s, synced(s)]) expect([monthBudget(x), x.dailyBudget]).toEqual([45000, 900]);
     expect(monthBudget(start())).toBe(2400);
+  });
+
+  it("an older version that saves without the budget does not take it away", () => {
+    const here = save(start(), { kind: "budget", values: { month: 45000, day: 900 } });
+    const { monthBudget: gone, ...older } = here;
+    expect(gone).toBe(45000);
+    // In another tab, and in the copy of a signed-in person that it saved last
+    expect(keepBudget(older as PlannerState, here).monthBudget).toBe(45000);
+    const kept: Record<string, string> = {};
+    const store = { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v) };
+    saveUserCopy(store, "u", older as PlannerState, toDocs(here), null);
+    expect(readUserCopy(store, "u", here.currentDate)?.monthBudget).toBe(45000);
+    // Starting over does not take it away either: that would be refused, as an older version is
+    expect(resetBudget(start(), here).monthBudget).toBe(2400);
+    expect("monthBudget" in resetBudget(start(), start())).toBe(false);
+  });
+
+  it("the owner may be called anything, also the name the demo once had", () => {
+    const s = save(start(), { kind: "member", id: "maya", values: { name: "Himanshu", role: "" } });
+    for (const x of [s, synced(s)]) expect(validateState(x as never, start()).state.family[0].name).toBe("Himanshu");
   });
 
   it("the quick buttons of a jar go with its goal; the demo's stay", () => {
@@ -246,7 +268,7 @@ describe("budget, family, contacts, plants, goals and entries", () => {
     const asha = s.family.at(-1)!;
     expect(asha).toMatchObject({ name: "Asha", role: "Sister", avatar: "", helpedCount: 0 });
     s = save(s, { kind: "member", id: asha.id, values: { name: "Asha", role: "" } });
-    expect(synced(s).family.at(-1)).toEqual({ ...asha, role: "" });
+    expect(synced(s).family.at(-1)).toEqual({ ...asha, role: "", edited: true });
     const removed = removeOwn(s, "member", asha.id)!;
     expect(removed.state.family).toHaveLength(4);
     expect(restoreItem(removed.state, removed.removed).family).toEqual(s.family);

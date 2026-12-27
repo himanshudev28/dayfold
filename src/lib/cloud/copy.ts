@@ -123,7 +123,9 @@ export function readUserCopy(store: Store, uid: string, todayKey: string): Plann
   if (!found) return null;
   const key = userKey(uid);
   const beside = found.state.sticky === undefined && stickyBeside(store, key, found.base["data/sticky"]);
-  const state = JSON.stringify(beside ? { ...found.state, ...beside } : found.state);
+  // An older Dayfold hears of the month's budget too, and saves without it
+  const month = found.state.monthBudget ?? found.base["data/budget"]?.month;
+  const state = JSON.stringify({ ...found.state, ...beside, ...(month !== undefined && { monthBudget: month }) });
   const loaded = loadState(
     { getItem: (k) => (k === key ? state : store.getItem(k)), setItem: (k, v) => store.setItem(k, v) },
     todayKey,

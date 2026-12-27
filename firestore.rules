@@ -76,8 +76,8 @@ service cloud.firestore {
               && map_('packed') && map_('unscheduled') && map_('weeklyReviews')
             : name == 'health' ? shaped(['exercises', 'plannedMeals', 'waterGoal', 'stepsGoal'])
               && map_('exercises') && map_('plannedMeals') && number_('waterGoal') && number_('stepsGoal')
-            : name == 'money' ? shaped(['bills', 'jars', 'monthBaseline', 'budget', 'monthBudget'])
-              && map_('bills') && map_('jars') && map_('monthBaseline') && number_('budget') && number_('monthBudget')
+            : name == 'money' ? shaped(['bills', 'jars', 'monthBaseline', 'budget'])
+              && map_('bills') && map_('jars') && map_('monthBaseline') && number_('budget')
             : name == 'home' ? shaped(['family', 'chores', 'birthdays', 'shared', 'groceries',
                                        'contacts', 'plants'])
               && map_('family') && map_('chores') && map_('birthdays') && map_('shared')
@@ -86,6 +86,8 @@ service cloud.firestore {
               && map_('books') && map_('queue') && map_('removedBooks')
               && number_('spanishStreak') && number_('spanishXp')
             : name == 'sticky' ? sticky()
+            // Its number must be there: a Dayfold that does not know this document would take it out
+            : name == 'budget' ? shaped(['month']) && request.resource.data.month is number
             : name.matches('journal-20[2-9][0-9]') && shaped(['entries']) && map_('entries');
         }
         allow read: if owner();

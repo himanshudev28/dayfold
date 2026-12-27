@@ -309,7 +309,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     tone,
     presets: numbers,
   }),
-  family: nonEmpty(items({ id: str, name: str, role: str, avatar: str, tone, helpedCount: num })),
+  family: nonEmpty(items({ id: str, name: str, role: str, avatar: str, tone, helpedCount: num, edited: optional(bool) })),
   turnChores: items({
     id: str,
     name: str,
@@ -418,7 +418,7 @@ const DEMO_MILESTONES: Record<string, string> = {
 
 /** The demo family once had the owner of this site in it by name. */
 function ownerIsYou(state: PlannerState) {
-  state.family = state.family.map((m) => (m.id === "maya" && m.name === "Himanshu" ? { ...m, name: "You" } : m));
+  state.family = state.family.map((m) => (m.id === "maya" && m.name === "Himanshu" && !m.edited ? { ...m, name: "You" } : m));
 }
 
 /** Safe to run any number of times. */

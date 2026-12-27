@@ -167,7 +167,7 @@ export function FamilyView() {
                 key={m.id}
                 member={m}
                 index={i}
-                up={state.turnChores.filter((c) => c.currentId === m.id).length}
+                up={state.turnChores.filter((c) => memberById(c.currentId).id === m.id).length}
                 toDo={state.sharedLists.filter((c) => c.list === "chores" && !c.done && memberById(c.assigneeId).id === m.id).length}
                 onEdit={() => setEditing({ kind: "member", id: m.id })}
               />
@@ -1019,9 +1019,9 @@ function ChoreWheel({
 }) {
   const [angle, setAngle] = useState(0);
   const [spinning, setSpinning] = useState(false);
-  const [pick, setPick] = useState<{ chore: number; member: number } | null>(null);
+  const [pick, setPick] = useState<{ chore: number; member: string } | null>(null);
   const [added, setAdded] = useState(false);
-  const member = pick && family[pick.member];
+  const member = pick && family.find((m) => m.id === pick.member);
 
   const spin = () => {
     if (spinning) return;
@@ -1029,7 +1029,7 @@ function ChoreWheel({
     // Land somewhere inside the slice, never on the line between two
     const stop = chore * SLICE + SLICE * (0.2 + Math.random() * 0.6);
     setAngle((a) => a - (a % 360) + 360 * 5 + (360 - stop));
-    setPick({ chore, member: Math.floor(Math.random() * family.length) });
+    setPick({ chore, member: family[Math.floor(Math.random() * family.length)].id });
     setAdded(false);
     setSpinning(true);
   };

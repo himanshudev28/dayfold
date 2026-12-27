@@ -27,3 +27,11 @@ export function parseAmount(text: string) {
 /** The month's budget until one is set. */
 const MONTH_BUDGET = 2400;
 export const monthBudget = (state: { monthBudget?: number }) => state.monthBudget ?? MONTH_BUDGET;
+
+/** A planner saved by a Dayfold that does not know the month's budget says nothing about it, so the one here stays. */
+export const keepBudget = <T extends { monthBudget?: number }>(saved: T, here: { monthBudget?: number }): T =>
+  saved.monthBudget === undefined && here.monthBudget !== undefined ? { ...saved, monthBudget: here.monthBudget } : saved;
+
+/** A new planner over one with a budget starts at the usual one: it is never taken away, or older versions could do it too. */
+export const resetBudget = <T extends { monthBudget?: number }>(fresh: T, here: { monthBudget?: number }): T =>
+  here.monthBudget === undefined ? fresh : { ...fresh, monthBudget: MONTH_BUDGET };
