@@ -127,6 +127,7 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
   const { state, owner, updateBookPage, finishBook, saveNow } = usePlanner();
   const book = state.books.find((b) => b.id === bookId);
   const hash = book?.fileHash;
+  /** The file, held only while its password is asked for: it can be 100 MB. */
   const [data, setData] = useState<ArrayBuffer>();
   const [doc, setDoc] = useState<PDFDocumentProxy>();
   const [error, setError] = useState("");
@@ -158,20 +159,30 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
   const leave = useCallback(() => window.history.back(), []);
   const ref = useDialog<HTMLDivElement>(true, leave);
 
+  const latest = useRef(0);
   const open = useCallback(
     async (bytes: ArrayBuffer, secret?: string) => {
+      const run = ++latest.current;
       setError("");
+      let opened: PDFDocumentProxy | undefined;
       try {
-        const opened = await openPdf(bytes, secret);
+        opened = await openPdf(bytes, secret);
         const meta = hash ? await (await import("@/lib/books/db")).getMeta(owner, hash) : undefined;
+        // Closed, or opened anew, meanwhile: nothing else would free this one
+        if (run !== latest.current) return void opened.loadingTask.destroy();
         const at = resumeAt(opened.numPages, read.current, meta?.at, meta?.readThen);
         pageRef.current = at;
         setPage(at);
         setLocked(false);
+        setData(undefined);
         setDoc(opened);
       } catch (problem) {
+        void opened?.loadingTask.destroy();
+        if (run !== latest.current) return;
         const reason = (problem as { reason?: string }).reason;
-        setLocked(reason === "password" || reason === "wrong-password");
+        const secured = reason === "password" || reason === "wrong-password";
+        setLocked(secured);
+        if (secured) setData(bytes);
         setError((problem as Error).message);
       }
     },
@@ -187,7 +198,6 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
         const bytes = await file?.arrayBuffer();
         if (!alive) return;
         if (!bytes) return setError("The PDF is not on this device any more.");
-        setData(bytes);
         await open(bytes);
       } catch (problem) {
         if (alive) setError((problem as Error).message);
@@ -195,6 +205,7 @@ export default function Reader({ bookId, onClose }: { bookId: string; onClose: (
     })();
     return () => {
       alive = false;
+      latest.current += 1;
     };
   }, [hash, owner, open]);
 
