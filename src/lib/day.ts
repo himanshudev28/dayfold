@@ -1,6 +1,6 @@
 /** Pure day logic: no React, no storage. */
 import { addDays, daysInMonth, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
-import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
+import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, GoalExtras, HabitItem, PlannerState, Run } from "./types";
 
 declare module "./types" {
   interface HabitItem {
@@ -231,6 +231,12 @@ export function tickSet(state: PlannerState, exerciseId: string, i: number): Pla
     { ...state, exercises: state.exercises.map((e) => (e === exercise ? { ...e, sets } : e)) },
     sets[i] ? 5 : -5,
   );
+}
+
+/** Sets what is kept beside a goal. Nothing is kept under an id that is no goal's: an empty one stops the sync. */
+export function setGoalExtras(state: PlannerState, goalId: string, extras: GoalExtras): PlannerState {
+  if (!state.goals.some((g) => g.id === goalId)) return state;
+  return { ...state, goalExtras: { ...state.goalExtras, [goalId]: extras } };
 }
 
 /** Adds glasses of water, or takes them back. The same object when the count cannot change. */

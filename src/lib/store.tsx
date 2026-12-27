@@ -32,6 +32,7 @@ import {
   creditFocus,
   gainXp,
   saveGratitudeFor,
+  setGoalExtras,
   settle,
   splitByDate,
   tickBill,
@@ -847,7 +848,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   }, [setState]);
 
   const saveGoalExtras = useCallback((goalId: string, extras: GoalExtras) => {
-    setState((s) => ({ ...s, goalExtras: { ...s.goalExtras, [goalId]: extras } }));
+    setState((s) => setGoalExtras(s, goalId, extras));
   }, [setState]);
 
   const toggleExerciseSet = useCallback(
