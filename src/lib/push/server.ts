@@ -133,7 +133,11 @@ async function getToken(config: PushConfig, now: number, fetch: Fetch): Promise<
 }
 
 const NO_ANSWER = "no answer";
-/** 2xx is sent, 404 and 410 mean the device is gone, and these may work later. */
+/** The address was made with an earlier alert key. Other ways of saying so are counted as this one too. */
+const OLD_KEY = 403;
+/** What Apple and Google may say instead, whatever the status. */
+const OLD_KEY_TEXT = /VapidPkHashMismatch|UnauthorizedRegistration/;
+/** 2xx is sent, 404, 410 and OLD_KEY mean the address is of no more use, and these may work later. */
 const isBusy = (answer: number | string) => answer === NO_ANSWER || answer === 429 || (typeof answer === "number" && answer >= 500);
 
 async function deliver(config: PushConfig, doc: Doc, payload: object, fetch: Fetch): Promise<number | string> {
@@ -156,8 +160,9 @@ async function deliver(config: PushConfig, doc: Doc, payload: object, fetch: Fet
         redirect: "manual",
         signal: AbortSignal.timeout(TIMEOUT),
       });
-      await res.body?.cancel();
-      return res.status;
+      const said = await res.text();
+      if (said.includes("BadJwtToken")) return "bad signature"; // Apple's 403 for a mistake of ours: the phone is fine
+      return res.status === 401 || OLD_KEY_TEXT.test(said) ? OLD_KEY : res.status; // Firefox says 401
     } catch {
       return NO_ANSWER;
     }
@@ -232,7 +237,8 @@ export async function sendDue(config: PushConfig, { now = Date.now(), fetch = gl
       if (typeof answer === "number" && answer >= 200 && answer < 300) count.sent++;
       else if (!isGone(answer)) count.failed[answer] = (count.failed[answer] ?? 0) + 1;
     }
-    if (answers.some(isGone)) {
+    // Without its document, a phone with an old key subscribes again by itself when the app is next opened
+    if (answers.some((answer) => isGone(answer) || answer === OLD_KEY)) {
       // Only this version: the app may have put a new phone in the same place
       if (await save(name, claimed, null)) count.removed++;
       return;
