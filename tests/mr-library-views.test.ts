@@ -89,3 +89,19 @@ describe("a saved entry", async () => {
     expect(page).not.toMatch(/<button[^>]*>Only a title<\/button>/);
   });
 });
+
+describe("days further back", async () => {
+  const { firstDayOffset } = await import("../src/components/views/JournalView");
+  const kept = createInitialState("2026-12-27").days;
+  const only = (day: string) => ({ [day]: Object.values(kept)[0] });
+
+  it("reach to the first day with a record, also after New Year", () => {
+    expect(firstDayOffset("2027-02-01", only("2026-12-27"))).toBe(-36);
+    expect(firstDayOffset("2028-01-01", { ...only("2027-05-01"), ...only("2026-12-27") })).toBe(-370);
+  });
+  it("reach to 1 January and over the mood chart's 30 days at least", () => {
+    expect(firstDayOffset("2026-12-31", {})).toBe(-364);
+    expect(firstDayOffset("2027-01-01", {})).toBe(-29);
+    expect(firstDayOffset("2027-01-01", only("2026-12-31"))).toBe(-29);
+  });
+});

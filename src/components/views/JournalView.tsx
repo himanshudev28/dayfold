@@ -131,14 +131,19 @@ function useDraft<T>(owner: string, { name, ok, text }: DraftKind<T>) {
   return [draft, keep] as const;
 }
 
+/** How far back the days go: to the first one kept, and at least to 1 January and over the mood chart. */
+export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) => {
+  const first = Object.keys(days).reduce((a, b) => (b < a ? b : a), `${todayKey.slice(0, 4)}-01-01`);
+  return Math.min(1 - DAYS, diffDays(todayKey, first));
+};
+
 export function JournalView() {
   const { state, owner, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
   const year = todayKey.slice(0, 4);
-  // Back to 1 January, and always at least the 30 days the mood chart shows
-  const firstOffset = Math.min(1 - DAYS, diffDays(todayKey, `${year}-01-01`));
+  const firstOffset = firstDayOffset(todayKey, state.days);
   const offset = Math.min(0, diffDays(todayKey, shownKey));
 
   /** 0 not logged, 1 rough to 5 great. Records win over the demo pixels. */
