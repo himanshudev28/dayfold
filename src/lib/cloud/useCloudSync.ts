@@ -53,6 +53,20 @@ export function cachedUserPlanner(store: Storage, todayKey: string) {
   return state && { key: userKey(uid), uid, state };
 }
 
+/** Journal text not saved yet comes along with the planner. */
+function bringDrafts(store: Storage, uid: string) {
+  try {
+    for (const name of ["entry", "good"]) {
+      const text = store.getItem(`${STORAGE_KEY}_draft_${name}`);
+      if (text === null) continue;
+      store.setItem(`${userKey(uid)}_draft_${name}`, text);
+      store.removeItem(`${STORAGE_KEY}_draft_${name}`);
+    }
+  } catch {
+    // storage is full: the text stays with the guest planner
+  }
+}
+
 interface Options {
   hydrated: boolean;
   state: PlannerState;
@@ -333,6 +347,7 @@ export function useCloudSync(options: Options) {
           notify("Could not start sync", "Browser storage is full or blocked.");
           return;
         }
+        if (found.kind === "empty" && choice === "bring") bringDrafts(store, uid);
         awaitingChoice.current = false;
         setFirstSignIn(null);
         show(userKey(uid), next);

@@ -7,7 +7,7 @@ import { addDays, formatTimeOfDay, weekdayIndex } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { TONE_HEX } from "@/lib/seed";
-import { formatClock, formatDuration, getDayStatus, isBlockActive } from "@/lib/schedule";
+import { formatClock, formatDuration, getDayStatus, isBlockActive, todaysEvents } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
 import { StickySection, type StickyDraft } from "./StickySection";
 import { useDialog } from "./useDialog";
@@ -19,6 +19,7 @@ export function DayNotesSidebar() {
     notesDrawerOpen,
     setNotesDrawerOpen,
     setSelectedBlockId,
+    setActiveView,
     todayKey,
     account,
     syncStatus,
@@ -49,7 +50,8 @@ export function DayNotesSidebar() {
   }, [notesDrawerOpen, setNotesDrawerOpen, drawer]);
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const upcoming = getDayStatus(state.blocks, nowMin).upcoming.slice(0, 3);
+  const events = todaysEvents(state.calendarEvents, todayKey);
+  const upcoming = getDayStatus([...state.blocks, ...events], nowMin).upcoming.slice(0, 3);
 
   const todayIdx = weekdayIndex(todayKey);
   const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
@@ -146,7 +148,8 @@ export function DayNotesSidebar() {
                   key={b.id}
                   type="button"
                   onClick={() => {
-                    setSelectedBlockId(b.id);
+                    if (events.some((e) => e.id === b.id)) setActiveView("calendar");
+                    else setSelectedBlockId(b.id);
                     if (isDrawer) setNotesDrawerOpen(false);
                   }}
                   className="flex w-full items-center justify-between gap-2 rounded-2xl p-3 text-left transition-transform hover:scale-[1.01] cursor-pointer"

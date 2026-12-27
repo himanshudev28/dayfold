@@ -35,7 +35,7 @@ const JournalView = dynamic(() => VIEW_LOADERS.journal().then((m) => m.JournalVi
 const SettingsView = dynamic(() => VIEW_LOADERS.settings().then((m) => m.SettingsView));
 
 function WorkspaceShell() {
-  const { state, activeView, selectedBlockId, setSelectedBlockId } = usePlanner();
+  const { state, activeView, selectedBlockId, setSelectedBlockId, owner } = usePlanner();
   const mainRef = useRef<HTMLElement>(null);
   // A deferred switch keeps the old view on screen until the new one has arrived: no blank frame
   const shownView = useDeferredValue(activeView);
@@ -98,7 +98,8 @@ function WorkspaceShell() {
         </Suspense>
       </main>
 
-      <DayNotesSidebar />
+      {/* By owner: nothing half-typed stays for the next person here */}
+      <DayNotesSidebar key={owner} />
 
       <QuickAddModal />
       <CommandPalette />

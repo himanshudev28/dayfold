@@ -1,4 +1,4 @@
-import { ScheduleBlock } from "./types";
+import type { CalendarEvent, ScheduleBlock } from "./types";
 
 /** "Free time" is measured against this 16-hour waking window (06:00–22:00). */
 export const DAY_START_MIN = 6 * 60;
@@ -62,4 +62,26 @@ export function withEnd(title: string, time?: string, minutes?: number): string 
   if (!time || !minutes || minutes === 60) return title;
   const [h, m] = time.split(":").map(Number);
   return `${title} (until ${formatClock((h * 60 + m + minutes) % 1440)})`;
+}
+
+/**
+ * Today's timed calendar events in the shape of blocks, so that they count as
+ * part of the day. They carry no length: each is an hour, as in the Calendar.
+ */
+export function todaysEvents(events: CalendarEvent[], todayKey: string): ScheduleBlock[] {
+  return events.flatMap((e) => {
+    if (e.date !== todayKey || !e.time) return [];
+    const [h, m] = e.time.split(":").map(Number);
+    const startMin = h * 60 + m;
+    return {
+      id: e.id,
+      title: e.title,
+      startMin,
+      durationMin: Math.min(60, 24 * 60 - startMin),
+      subtitle: "Calendar",
+      tone: e.tone,
+      category: e.category,
+      done: e.done,
+    };
+  });
 }

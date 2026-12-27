@@ -8,8 +8,8 @@ import { useNow } from "@/lib/useNow";
 import { formatDayMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
 import { greetingAt, sceneAt } from "@/lib/scene";
-import { formatClock, formatDuration, getDayStatus } from "@/lib/schedule";
-import { CalendarEvent, SceneMode, ScheduleBlock } from "@/lib/types";
+import { formatClock, formatDuration, getDayStatus, todaysEvents } from "@/lib/schedule";
+import { SceneMode, ScheduleBlock } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 
 const SCENE_CONFIG: Record<
@@ -88,28 +88,6 @@ function describeArc(cx: number, cy: number, r: number, startH: number, endH: nu
   const delta = ((endH - startH) % 24 + 24) % 24;
   const large = delta > 12 ? 1 : 0;
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
-}
-
-/**
- * Today's timed calendar events in the shape of blocks, so that they count as
- * part of the day. They carry no length: each is an hour, as in the Calendar.
- */
-export function todaysEvents(events: CalendarEvent[], todayKey: string): ScheduleBlock[] {
-  return events.flatMap((e) => {
-    if (e.date !== todayKey || !e.time) return [];
-    const [h, m] = e.time.split(":").map(Number);
-    const startMin = h * 60 + m;
-    return {
-      id: e.id,
-      title: e.title,
-      startMin,
-      durationMin: Math.min(60, 24 * 60 - startMin),
-      subtitle: "Calendar",
-      tone: e.tone,
-      category: e.category,
-      done: e.done,
-    };
-  });
 }
 
 const CORAL = "#e5486a";

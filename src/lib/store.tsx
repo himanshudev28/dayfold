@@ -559,6 +559,12 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     setState(createInitialState(toKey(new Date())));
+    try {
+      // Half-written Journal text goes with the notes it belongs to
+      for (const name of ["entry", "good"]) window.localStorage.removeItem(`${STORAGE_KEY}_draft_${name}`);
+    } catch {
+      // storage is blocked, so there is none
+    }
     showToast({
       title: "Demo reset",
       subtitle: "A fresh day, ready to plan.",

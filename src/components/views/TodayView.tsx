@@ -40,6 +40,7 @@ import {
   formatClock,
   formatDuration,
   getDayStatus,
+  todaysEvents,
 } from "@/lib/schedule";
 import { useLocalFile } from "@/components/books/useLocalFile";
 import { TONE_HEX } from "@/lib/seed";
@@ -60,7 +61,7 @@ import {
   TripItem,
   ViewId,
 } from "@/lib/types";
-import { HeroScene, todaysEvents } from "./HeroScene";
+import { HeroScene } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { announce } from "@/components/shared/announce";
 import { DeleteButton } from "@/components/shared/DeleteButton";
