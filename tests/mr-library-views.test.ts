@@ -4,6 +4,9 @@ import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { removeUserData, userKey } from "../src/lib/cloud/copy";
+import { fromDocs, toDocs } from "../src/lib/cloud/shape";
+import { rollTo } from "../src/lib/day";
+import { validateState } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
 
@@ -180,5 +183,40 @@ describe("a finished PDF read again", async () => {
     expect(resumeAt(300, 40, 90, 40)).toBe(90);
     expect(resumeAt(300, 0, 7, 0)).toBe(7);
     expect(resumeAt(300, 0, 7)).toBe(7);
+  });
+});
+
+describe("the reading goal", async () => {
+  const { addBook, finishBook, finishCurrent, newlyRead, readIn } = await import("../src/lib/books/model");
+  const { LibraryView } = await import("../src/components/views/LibraryView");
+  const goal = (state: PlannerState) => Number(/(\d+) books this year/.exec(show(LibraryView, state))![1]);
+
+  it("starts at 0 on New Year's Day", () => {
+    const demo = createInitialState("2026-12-31");
+    expect(goal(demo)).toBe(22);
+    const newYear = rollTo(demo, "2027-01-01");
+    expect(goal(newYear)).toBe(0);
+    expect(show(LibraryView, newYear)).not.toContain("behind");
+  });
+  it("adds no made-up books to a planner that started empty", () => {
+    expect(goal(createEmptyState(TODAY))).toBe(0);
+  });
+  it("counts a book in the year it was finished, also after a save and a sync", () => {
+    const book = { id: "mine", title: "Mine", author: "", pages: 9, status: "reading" as const };
+    for (const finish of [finishCurrent, (s: PlannerState) => finishBook(s, "mine")]) {
+      const done = finish(addBook(createEmptyState("2027-02-03"), book));
+      const saved = validateState(JSON.parse(JSON.stringify(done)), createEmptyState("2027-02-03"));
+      expect(saved.lost).toBe(0);
+      const synced = fromDocs(toDocs(saved.state), createEmptyState("2027-02-03"));
+      expect([readIn(synced, "2026"), readIn(synced, "2027"), readIn(synced, "2028")]).toEqual([0, 1, 0]);
+      expect(goal(synced)).toBe(1);
+      expect(goal(rollTo(synced, "2028-01-01"))).toBe(0);
+    }
+  });
+  it("notices a book marked read in its drawer, which gives no day", () => {
+    const [a, b] = createInitialState(TODAY).books.filter((x) => x.status !== "read");
+    expect(newlyRead([a, b], [{ ...a, status: "read" }, b]).map((x) => x.id)).toEqual([a.id]);
+    expect(newlyRead([a], finishBook({ ...createInitialState(TODAY), books: [a] }, a.id).books)).toEqual([]);
+    expect(newlyRead([], [{ ...a, status: "read" }])).toEqual([]);
   });
 });

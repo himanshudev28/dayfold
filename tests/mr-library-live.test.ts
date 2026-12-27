@@ -25,10 +25,10 @@ class El {
   get ownerDocument() {
     return page;
   }
-  get firstChild() {
+  get firstChild(): El | null {
     return this.childNodes[0] ?? null;
   }
-  get lastChild() {
+  get lastChild(): El | null {
     return this.childNodes.at(-1) ?? null;
   }
   get nextSibling(): El | null {
@@ -127,6 +127,7 @@ vi.mock("react-dom", async (original) => ({
 // Without the motion: a moving element is a plain one, gone as soon as it leaves
 vi.mock("framer-motion", async (original) => ({
   ...(await original<typeof import("framer-motion")>()),
+  animate: () => ({ stop() {} }),
   AnimatePresence: ({ children }: { children: ReactNode }) => createElement(Fragment, null, children),
   motion: new Proxy({}, {
     get: (_, tag: string) => {
@@ -277,5 +278,29 @@ describe("writing in the Journal", async () => {
     await send(button("A long day"), "click");
     expect(text()).toContain("line-clamp-2");
     await leave();
+  });
+});
+
+describe("a book marked read in its drawer", async () => {
+  const { LibraryView } = await import("../src/components/views/LibraryView");
+
+  it("gets its day, once, and only in the planner it was marked in", async () => {
+    const updateBook = vi.fn();
+    const state = createEmptyState("2027-02-03");
+    const book = { id: "b", title: "T", author: "A", initials: "T", pages: 3, currentPage: 0, status: "want" as const, spineColor: "", height: 1 };
+    const open = (status: "want" | "read", owner: string, day?: string) => {
+      const books = [{ ...book, status, ...(day ? { finishedOn: day } : {}) }];
+      planner.value = { state: { ...state, books }, owner, todayKey: state.currentDate, updateBook };
+      return act(async () => root.render(createElement(LibraryView, { key: "library" })));
+    };
+    await open("want", "guest");
+    await open("read", "u1");
+    expect(updateBook).not.toHaveBeenCalled();
+    await open("want", "u1");
+    await open("read", "u1");
+    expect(updateBook.mock.calls).toEqual([["b", { finishedOn: "2027-02-03" }]]);
+    await open("read", "u1", "2027-02-03");
+    expect(updateBook).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
   });
 });

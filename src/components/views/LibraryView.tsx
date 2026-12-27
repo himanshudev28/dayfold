@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { AnimatePresence, Reorder, motion, useDragControls } from "framer-motion";
 import {
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { SPANISH_CARDS } from "@/lib/seed";
 import { usePlanner } from "@/lib/store";
+import { newlyRead, readIn, readOn } from "@/lib/books/model";
 import { addDays, diffDays, fromKey, weekdayIndex } from "@/lib/dates";
 import type { BookItem, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -48,7 +49,7 @@ const shortDay = (d: Date) => `${d.getDate()} ${d.toLocaleDateString("en-GB", { 
 const weekday = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short" });
 
 const GOAL = 24;
-/** Books finished this year that are no longer on the shelf. */
+/** Books the demo finished in 2026 that are no longer on its shelf. */
 const READ_BEFORE = 14;
 const PACE = 28;
 const TICK_TONES: ToneKey[] = ["blue", "coral", "green", "violet", "sun", "sky"];
@@ -163,7 +164,7 @@ function QueuedBook({
 }
 
 export function LibraryView() {
-  const { state, updateBookPage, finishCurrentBook, startQueuedBook, reorderBookQueue, todayKey } =
+  const { state, owner, updateBook, updateBookPage, finishCurrentBook, startQueuedBook, reorderBookQueue, todayKey } =
     usePlanner();
   const dayFrom = (offset: number) => dayAt(todayKey, offset);
   const year = todayKey.slice(0, 4);
@@ -195,8 +196,22 @@ export function LibraryView() {
   const chapter = Math.max(1, Math.round((book.currentPage / book.pages) * 24));
   const doneBy = dayFrom(Math.ceil(pagesLeft / PACE));
 
-  const readCount = READ_BEFORE + state.books.filter((b) => b.status === "read").length;
+  // Only a planner that began as the demo has spending known by the month
+  const demo = Object.keys(state.monthBaseline).length > 0;
+  const readCount = readIn(state, year) + (demo && year === "2026" ? READ_BEFORE : 0);
   const toGo = Math.max(0, GOAL - readCount);
+  /** Short of an even pace through the year. */
+  const behind = Math.max(0, Math.round(GOAL * (1 - (daysLeft - 1) / 365)) - readCount);
+
+  /* The drawer marks a book read without saying when: its day is noted here, for the goal */
+  const seen = useRef({ owner, books: state.books });
+  useEffect(() => {
+    // Another person's planner is not a change to this one
+    if (seen.current.owner === owner) {
+      for (const b of newlyRead(seen.current.books, state.books)) updateBook(b.id, readOn(todayKey));
+    }
+    seen.current = { owner, books: state.books };
+  }, [owner, state.books, todayKey, updateBook]);
 
   const count = (f: ShelfFilter) => (f === "all" ? state.books.length : state.books.filter((b) => b.status === f).length);
   const shelf = state.books.filter((b) => filter === "all" || b.status === filter);
@@ -376,7 +391,7 @@ export function LibraryView() {
             <GoalRing count={readCount} />
             <div className="min-w-0">
               <p className="dl-display text-[22px] leading-tight">
-                {toGo ? `${toGo} behind. Easy catch-up.` : "Goal reached. Bravo!"}
+                {behind ? `${behind} behind. Easy catch-up.` : toGo ? "Right on pace." : "Goal reached. Bravo!"}
               </p>
               <p className="mt-1 text-[13px] text-[var(--dl-ink-2)]">
                 {toGo} to go · {daysLeft} {daysLeft === 1 ? "day" : "days"} left this year

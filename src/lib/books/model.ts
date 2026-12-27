@@ -88,10 +88,27 @@ export function restoreBook(state: PlannerState, { book, at, queuedAt }: Removed
   return { ...state, books, bookQueueIds, removedBookIds: (state.removedBookIds ?? []).filter((x) => x !== book.id) };
 }
 
+/** The day a book was finished (YYYY-MM-DD). One without was read in 2026, before the day was kept. */
+type Dated = { finishedOn?: string };
+const dayRead = (b: BookItem & Dated) => b.finishedOn ?? "2026";
+export const readOn = (day: string): Partial<BookItem> & Dated => ({ finishedOn: day });
+
+/** How many books were finished in a year. */
+export const readIn = (state: PlannerState, year: string) =>
+  state.books.filter((b) => b.status === "read" && dayRead(b).slice(0, 4) === year).length;
+
+/** Books that became read without a day of their own, as the drawer's status buttons leave them. */
+export const newlyRead = (before: BookItem[], now: BookItem[]) =>
+  now.filter(
+    (b) => b.status === "read" && before.some((x) => x.id === b.id && x.status !== "read" && dayRead(x) === dayRead(b)),
+  );
+
+const finished = (b: BookItem, on: string): BookItem => ({ ...b, status: "read", currentPage: b.pages, ...readOn(on) });
+
 export function finishBook(state: PlannerState, id: string): PlannerState {
   return {
     ...state,
-    books: state.books.map((b) => (b.id === id ? { ...b, status: "read", currentPage: b.pages } : b)),
+    books: state.books.map((b) => (b.id === id ? finished(b, state.currentDate) : b)),
     bookQueueIds: state.bookQueueIds.filter((x) => x !== id),
   };
 }
@@ -104,7 +121,7 @@ export function finishCurrent(state: PlannerState): PlannerState {
   return {
     ...state,
     books: state.books.map((b) => {
-      if (b.id === current.id) return { ...b, status: "read", currentPage: b.pages };
+      if (b.id === current.id) return finished(b, state.currentDate);
       if (b.id === nextId) return { ...b, status: "reading" };
       return b;
     }),
