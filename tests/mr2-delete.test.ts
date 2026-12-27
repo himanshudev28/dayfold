@@ -1,11 +1,23 @@
 /* Deleting a task, a calendar event or a journal entry: Undo, and what other devices see. */
+import { createElement, type ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DeleteButton } from "../src/components/shared/DeleteButton";
+import { CalendarView } from "../src/components/views/CalendarView";
+import { JournalView } from "../src/components/views/JournalView";
+import { TodayView } from "../src/components/views/TodayView";
 import { rollTo, tickTask } from "../src/lib/day";
 import { PUSH_DELAY } from "../src/lib/cloud/sync";
 import { removeEntry, removeEvent, removeTask, restoreItem } from "../src/lib/remove";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { CalendarEvent, JournalEntry, PlannerState } from "../src/lib/types";
 import { createCloud, holding, task } from "./helpers/cloud";
+
+const shown = vi.hoisted(() => ({ planner: {} as object }));
+vi.mock("@/lib/store", async (load) => ({
+  ...(await load<typeof import("../src/lib/store")>()),
+  usePlanner: () => shown.planner,
+}));
 
 const DAY = "2027-03-10";
 const event = (id: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({
@@ -180,4 +192,52 @@ describe("with sync", () => {
 it("a deleted task does not turn up in the day's record", () => {
   const s = removeTask(planner(), "t2")!.state;
   expect(ids(rollTo(s, "2027-03-11").days[DAY].tasks)).toEqual([]);
+});
+
+describe("the delete buttons", () => {
+  /** What the page offers to delete, in the order it shows them. */
+  const offered = (View: ComponentType, state: PlannerState) => {
+    const known: Record<string, unknown> = { state, todayKey: state.currentDate, owner: "guest", greetName: "" };
+    shown.planner = new Proxy(known, { get: (all, name: string) => (name in all ? all[name] : () => {}) });
+    const html = renderToStaticMarkup(createElement(View));
+    return [...html.matchAll(/<button[^>]* aria-label="Delete ([^"]*)"/g)].map((m) => m[1]);
+  };
+
+  it("name every task on the Today page, starred ones first, and those from the calendar", () => {
+    expect(offered(TodayView, planner())).toEqual(["t2", "t1", "t3", "e2"]);
+  });
+
+  it("are in the calendar's day list, but not for a bill", () => {
+    expect(offered(CalendarView, planner()).sort()).toEqual(["e1", "e2", "e3", "t1", "t2", "t3"]);
+    // Tasks for later are only seen in the calendar, on their own day
+    const later = rollTo({ ...planner(), tasks: [], calendarEvents: [] }, "2027-03-11");
+    expect(offered(CalendarView, later)).toEqual([]);
+    expect(offered(CalendarView, rollTo(later, "2027-03-12"))).toEqual(["l1", "l2"]);
+  });
+
+  it("wait in the journal until the entry is opened, unless it has no text to open", () => {
+    const journalEntries = [entry("j1", DAY), { ...entry("typo", DAY), body: "" }];
+    expect(offered(JournalView, planner({ journalEntries }))).toEqual(["typo"]);
+  });
+
+  it("send the focus to the next row, and take one row for one press", () => {
+    vi.stubGlobal("Node", { DOCUMENT_POSITION_FOLLOWING: 4 });
+    const log: string[] = [];
+    const el = (at: number) =>
+      ({
+        focus: () => log.push(`focus ${at}`),
+        compareDocumentPosition: (other: { at: number }) => (other.at > at ? 4 : 2),
+        at,
+      }) as unknown as HTMLElement;
+    const rows = [0, 1, 2].map(el);
+    const press = (row: number, others: HTMLElement[], detail = 1) =>
+      DeleteButton({ name: "x", others: () => others, last: () => el(9), onDelete: () => void log.push("delete") })
+        .props.onClick({ detail, currentTarget: rows[row] });
+    press(1, rows);
+    press(2, rows);
+    press(0, [rows[0]]);
+    press(1, rows, 2); // the second click of a double click
+    vi.unstubAllGlobals();
+    expect(log).toEqual(["focus 2", "delete", "focus 1", "delete", "focus 9", "delete"]);
+  });
 });
