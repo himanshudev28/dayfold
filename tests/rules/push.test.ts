@@ -172,14 +172,16 @@ describe("the sender on a real Firestore", () => {
     expect(await sendDue(config, { now: NOW + MIN, fetch: fake })).toMatchObject({ devices: 0, sent: 0 });
   });
 
-  it("deletes a device that is gone and carries on with the others", async () => {
+  it("deletes a device that is gone or has an earlier alert key, and carries on with the others", async () => {
     for (const uid of ["ann", "bob", "cat"]) await put(uid, device(uid, { items: [item(-1)] }));
     const { fake } = world((url) => (url.endsWith("ann") ? 410 : url.endsWith("bob") ? 403 : 201));
     expect(await sendDue(config, { now: NOW, fetch: fake })).toEqual({
-      devices: 3, sent: 1, retry: 0, dropped: 0, removed: 1, skipped: 0, failed: { 403: 1 },
+      devices: 3, sent: 1, retry: 0, dropped: 0, removed: 2, skipped: 0, failed: { 403: 1 },
     });
-    expect((await getDocs(query(collection(as("ann"), "pushDevices"), where("uid", "==", "ann")))).size).toBe(0);
-    expect(await stored("bob")).toMatchObject({ items: [], nextAt: null });
+    for (const uid of ["ann", "bob"]) {
+      expect((await getDocs(query(collection(as(uid), "pushDevices"), where("uid", "==", uid)))).size).toBe(0);
+    }
+    expect(await stored("cat")).toMatchObject({ items: [], nextAt: null });
     expect(await sendDue(config, { now: NOW, fetch: fake })).toMatchObject({ devices: 0 });
   });
 
