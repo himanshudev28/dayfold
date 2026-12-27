@@ -3,9 +3,10 @@ import { createElement, type ComponentType } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { billDue } from "../src/components/views/billDue";
+import { HealthView } from "../src/components/views/HealthView";
 import { MoneyView } from "../src/components/views/MoneyView";
 import { rollTo } from "../src/lib/day";
-import { createInitialState } from "../src/lib/seed";
+import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
 
 const planner = vi.hoisted(() => ({ current: {} as object }));
@@ -69,5 +70,29 @@ describe("a bill paid before its first tracked due day", () => {
   it("still counts a payment made on or after the first due day for its own month", () => {
     expect(billDue({ ...rent, dueDay: 27 }, "2027-01-03").date).toBe("2027-01-27");
     expect(billDue({ ...rent, paidMonth: "2027-01" }, "2027-02-01").date).toBe("2027-02-02");
+  });
+});
+
+describe("the grocery list", () => {
+  it("holds what the plan needs on a fresh planner", () => {
+    const text = words(HealthView, { ...createEmptyState(TODAY), plannedMeals: ["mon", "tue"] });
+    expect(text).toContain("made from the plan Carrots Chickpeas Coconut milk Onions Red lentils Rice Spinach");
+    expect(text).toContain("7 to buy");
+    expect(text).not.toContain("groceries land here");
+    // Family shows a list of its own
+    expect(text).not.toContain("shared with Family");
+  });
+
+  it("offers no tick that would not be kept", () => {
+    const fresh = html(HealthView, { ...createEmptyState(TODAY), plannedMeals: ["mon"] });
+    expect(fresh).toContain("Red lentils");
+    expect(fresh).not.toContain("dl-check");
+  });
+
+  it("keeps the saved ticks", () => {
+    const demo = { ...createInitialState(TODAY), plannedMeals: ["mon"] };
+    expect(words(HealthView, demo)).toContain("3/3 in basket");
+    expect(html(HealthView, demo).match(/dl-check/g)).toHaveLength(3);
+    expect(words(HealthView, { ...demo, plannedMeals: [] })).toContain("groceries land here");
   });
 });
