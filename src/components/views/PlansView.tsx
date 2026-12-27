@@ -33,7 +33,7 @@ import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { GoalDetailDrawer } from "@/components/shared/Drawers";
 import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
-import { GoalItem } from "@/lib/types";
+import { GoalItem, ToneKey } from "@/lib/types";
 
 const FLAG_POSITIONS = [
   { x: 108, y: 274 },
@@ -57,51 +57,9 @@ const MILESTONE_MONTHS = [
   { m: "Dec", count: 3 },
 ];
 
-const POSTCARDS = [
-  {
-    id: "tr1",
-    loc: "Palolem, Goa",
-    stamp: "JAN",
-    iso: "2027-01-10",
-    title: "Goa trip",
-    date: "10 Jan 2027",
-    kind: "beach" as const,
-    packing: [
-      { id: "p1", text: "Passport & boarding pass", done: true },
-      { id: "p2", text: "Linen shirts", done: false },
-      { id: "p3", text: "Reef-safe sunscreen", done: false },
-      { id: "p4", text: "Book: Paper Moons", done: true },
-    ],
-  },
-  {
-    id: "tr2",
-    loc: "Udaipur",
-    stamp: "FEB",
-    iso: "2027-02-06",
-    title: "Ana's wedding",
-    date: "6 Feb 2027",
-    kind: "palace" as const,
-    packing: [
-      { id: "p5", text: "Kurta & stole", done: false },
-      { id: "p6", text: "Wedding gift card", done: true },
-      { id: "p7", text: "Flight check-in", done: false },
-    ],
-  },
-  {
-    id: "tr3",
-    loc: "Riverside 21k",
-    stamp: "MAR",
-    iso: "2027-03-14",
-    title: "Half marathon",
-    date: "14 Mar 2027",
-    kind: "race" as const,
-    packing: [
-      { id: "p8", text: "Race bib & pins", done: false },
-      { id: "p9", text: "Carbon racers", done: true },
-      { id: "p10", text: "Electrolyte gels", done: false },
-    ],
-  },
-];
+/** The drawing on a trip's postcard: a beach for blue trips, hills for green ones, a palace for the rest. */
+const postcardArt = (tone: ToneKey) =>
+  tone === "sky" || tone === "blue" ? "beach" : tone === "green" ? "hills" : "palace";
 
 interface WeekChip {
   id: string;
@@ -256,18 +214,17 @@ export function PlansView() {
 
   const weekPlanCount = weekPlan.reduce((n, d) => n + d.items.length, 0);
 
-  // Trips held in the planner count down with it; the rest from their own date
-  const postcards = POSTCARDS.map((card) => {
-    const trip = state.trips.find((t) => t.id === card.id);
-    const iso = trip ? addDays(todayKey, trip.daysAway) : card.iso;
+  const postcards = state.trips.map((trip) => {
+    const iso = addDays(todayKey, trip.daysAway);
     return {
-      ...card,
-      days: Math.max(0, diffDays(todayKey, iso)),
+      ...trip,
+      art: postcardArt(trip.tone),
+      days: Math.max(0, trip.daysAway),
       stamp: formatDayMonth(iso).split(" ")[1].toUpperCase(),
       date: `${formatDayMonth(iso)} ${iso.slice(0, 4)}`,
     };
   });
-  const nextTrip = [...postcards].filter((c) => c.days > 0).sort((a, b) => a.days - b.days)[0];
+  const nextTrip = postcards.filter((c) => c.daysAway >= 0).sort((a, b) => a.daysAway - b.daysAway)[0];
 
   const thisWeek = weekStart(todayKey);
   const savedReviews = Object.entries(state.weeklyReviews)
@@ -330,7 +287,7 @@ export function PlansView() {
       <div role="tablist" aria-label="Plans sections" className="inline-flex flex-wrap items-center gap-1 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1">
         {[
           { id: "goals", label: "Goals", count: state.goals.length },
-          { id: "trips", label: "Trips & events", count: POSTCARDS.length },
+          { id: "trips", label: "Trips & events", count: postcards.length },
           { id: "week", label: "This week" },
           { id: "review", label: "Weekly review" },
         ].map((t) => (
@@ -801,6 +758,12 @@ export function PlansView() {
             </div>
           </div>
 
+          {postcards.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-6 text-center text-[13px] text-[var(--dl-ink-3)]">
+              No trips planned yet.
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {postcards.map((card) => {
               const flipped = !!flippedCards[card.id];
@@ -813,16 +776,17 @@ export function PlansView() {
                       setFlippedCards((p) => ({ ...p, [card.id]: !p[card.id] }))
                     }
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        setFlippedCards((p) => ({ ...p, [card.id]: !p[card.id] }));
-                      }
+                      // A key pressed on the packing list is meant for its buttons
+                      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                      e.preventDefault();
+                      setFlippedCards((p) => ({ ...p, [card.id]: !p[card.id] }));
                     }}
                     className="relative h-full w-full transform-style-3d transition-transform duration-500 cursor-pointer"
                     style={{ transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)" }}
                   >
                     {/* Front Postcard */}
                     <div className="dl-light absolute inset-0 overflow-hidden rounded-[22px] backface-hidden shadow-md">
-                      {card.kind === "beach" && (
+                      {card.art === "beach" && (
                         <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
                           <defs>
                             <linearGradient id="goaSky" x1="0" y1="0" x2="0" y2="1">
@@ -847,7 +811,7 @@ export function PlansView() {
                           </g>
                         </svg>
                       )}
-                      {card.kind === "palace" && (
+                      {card.art === "palace" && (
                         <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
                           <defs>
                             <linearGradient id="udSky" x1="0" y1="0" x2="0" y2="1">
@@ -867,7 +831,7 @@ export function PlansView() {
                           <rect x="238" y="156" width="14" height="34" rx="7" fill="#ffe6f4" />
                         </svg>
                       )}
-                      {card.kind === "race" && (
+                      {card.art === "hills" && (
                         <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
                           <defs>
                             <linearGradient id="rcSky" x1="0" y1="0" x2="0" y2="1">
@@ -880,12 +844,16 @@ export function PlansView() {
                           {/* Road */}
                           <polygon points="10,280 185,152 215,152 170,280" fill="#b4bcd0" />
                           {/* Finish arch */}
-                          <rect x="180" y="102" width="6" height="62" fill="#4f5c78" />
-                          <rect x="272" y="102" width="6" height="62" fill="#4f5c78" />
-                          <rect x="176" y="100" width="108" height="22" rx="4" fill="#0e9f6e" />
-                          <text x="230" y="115" textAnchor="middle" fontSize="11" fontWeight="800" fill="#fff">
-                            FINISH
-                          </text>
+                          {/\b(race|run|marathon)\b/i.test(card.title) && (
+                            <>
+                              <rect x="180" y="102" width="6" height="62" fill="#4f5c78" />
+                              <rect x="272" y="102" width="6" height="62" fill="#4f5c78" />
+                              <rect x="176" y="100" width="108" height="22" rx="4" fill="#0e9f6e" />
+                              <text x="230" y="115" textAnchor="middle" fontSize="11" fontWeight="800" fill="#fff">
+                                FINISH
+                              </text>
+                            </>
+                          )}
                           <polygon points="36,158 36,118 58,125 36,133" fill="#e5486a" />
                           <line x1="36" y1="158" x2="36" y2="180" stroke="#3a435a" strokeWidth="2" />
                         </svg>
@@ -893,7 +861,7 @@ export function PlansView() {
 
                       {/* Top pills & stamp */}
                       <div className="absolute top-3.5 left-3.5 rounded-full bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#0e1530] shadow-xs">
-                        {card.loc}
+                        {card.location}
                       </div>
                       <div className="absolute top-3.5 right-3.5 flex h-12 w-10 flex-col items-center justify-center rounded-md border-2 border-dashed border-white bg-white/95 text-[#3451e8] shadow-sm rotate-3">
                         <Plane className="h-3.5 w-3.5" />

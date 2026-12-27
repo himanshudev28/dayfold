@@ -580,7 +580,7 @@ interface AttentionRow {
   action?: { label: string; run: (e: React.MouseEvent) => void };
 }
 
-function NeedsAttention() {
+export function NeedsAttention() {
   const {
     state,
     waterPlant,
@@ -660,7 +660,7 @@ function NeedsAttention() {
   const ana = state.birthdays.find((b) => b.id === "bd1");
   const mum = state.contacts.find((c) => c.id === "c1");
   const trip = state.trips[0];
-  const toPack = trip ? trip.packing.filter((p) => !p.done).length : 0;
+  const toPack = trip ? trip.packing.filter((p) => !state.packed[p.id]).length : 0;
 
   const main: AttentionRow[] = [
     ...plantRow("pl1"),

@@ -6,7 +6,7 @@ import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { BillItem, CalendarEvent, PlannerState } from "../src/lib/types";
 import { buildItems } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
-import { TodayView } from "../src/components/views/TodayView";
+import { NeedsAttention, TodayView } from "../src/components/views/TodayView";
 
 const shown = vi.hoisted(() => ({ planner: {} as Record<string, unknown> }));
 vi.mock("@/lib/store", async (load) => ({
@@ -169,5 +169,46 @@ describe("A plan in This week", () => {
     expect(asked).toEqual([["setWeekPlan", TODAY, [{ ...chips[0], t: "Long run 16k" }, chips[1]]]]);
     drive(PlansView, state, thisWeek, click(chip), type("  "));
     expect(asked).toEqual([]);
+  });
+});
+
+describe("Trips", () => {
+  const demo = createInitialState(TODAY);
+  const trips = click((el) => el.props.role === "tab" && words(el).startsWith("Trips & events"));
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replace(/&amp;/g, "&").replace(/&#x27;/g, "'");
+
+  it("are the planner's own, under their own dates", () => {
+    const text = plain(drive(PlansView, demo, trips));
+    for (const { title, location } of demo.trips) {
+      expect(text).toContain(`|${title}|`);
+      expect(text).toContain(`|${location}|`);
+    }
+    expect(text).toContain("|Goa trip|11 Jan 2027|");
+    expect(text).not.toContain("Ana's wedding");
+    expect(text).not.toContain("Half marathon");
+  });
+
+  it("are none in a planner that has none", () => {
+    const text = plain(drive(PlansView, createEmptyState(TODAY), trips));
+    expect(text).toContain("|Trips & events|0|");
+    expect(text).toContain("No trips planned yet.");
+    expect(text).not.toContain("Goa trip");
+  });
+
+  it("keep the packing list in one place, so Today counts the same ticks", () => {
+    const more = click((el) => el.props["aria-expanded"] === false);
+    expect(plain(drive(NeedsAttention, demo, more))).toContain("Goa trip: 2 to pack");
+    const packed = { ...demo, packed: { p1: true, p2: true, p3: true, p4: true } };
+    expect(plain(drive(NeedsAttention, packed, more))).not.toContain("2 to pack");
+  });
+
+  it("do not flip back when a key is pressed on the packing list", () => {
+    const press = (own: boolean) => (find: (match: (el: El) => boolean) => El) => {
+      const card = {};
+      const { onKeyDown } = find((el) => el.props.role === "button" && words(el).includes("PACKING LIST")).props;
+      (onKeyDown as (e: object) => void)({ key: "Enter", currentTarget: card, target: own ? card : {}, preventDefault() {} });
+    };
+    expect(drive(PlansView, demo, trips, press(true))).toContain("rotateY(180deg)");
+    expect(drive(PlansView, demo, trips, press(false))).not.toContain("rotateY(180deg)");
   });
 });
