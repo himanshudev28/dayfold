@@ -1,5 +1,6 @@
 /* A device whose subscription was made with an earlier alert key, against a stand-in browser and Firestore. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { standInFirestore } from "./helpers/firestore";
 
 type Doc = Record<string, unknown>;
 const cloud = vi.hoisted(() => ({
@@ -26,7 +27,7 @@ vi.mock("../src/lib/cloud/client", () => ({
     return { db: {} };
   },
 }));
-vi.mock("firebase/firestore", () => {
+standInFirestore(() => {
   const denied = () => Object.assign(new Error("denied"), { code: "permission-denied" });
   const snap = (id: string) => ({ id, ref: { id }, data: () => structuredClone(cloud.docs[id]) });
   return {
