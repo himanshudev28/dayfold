@@ -406,6 +406,17 @@ describe("messages while a window is open", () => {
     expect(text(popup())).not.toBe("");
     expect(layer(popup())).toBe(30);
   });
+
+  it("holds reminders back while the weekly review is open", () => {
+    planner.now = { ...planner.now, toast: null };
+    show(() => [
+      React.createElement(WeeklyReviewModal, { key: "review", open: true, onClose: nothing }),
+      React.createElement(LiveToast, { key: "toast" }),
+    ]);
+    vi.advanceTimersByTime(60_000);
+    draw();
+    expect(popup()).toBeUndefined();
+  });
 });
 
 describe("the first sign-in question", () => {
