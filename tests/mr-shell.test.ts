@@ -493,3 +493,18 @@ describe("typing on an iPhone", () => {
     expect(css.lastIndexOf("\n}\n", css.indexOf("@supports (-webkit"))).toBeGreaterThan(css.lastIndexOf("@layer"));
   });
 });
+
+describe("dark mode", () => {
+  it("fills the weekly review's finished steps in white", () => {
+    planner.now = { ...planner.now, state: { ...createInitialState(TODAY), theme: "dark" } };
+    show(WeeklyReviewModal, { open: true, onClose: nothing });
+    click(find("button", /^Next$/));
+    const bars = ["Numbers", "Habits", "Highlights", "Goals", "Next week"].map(
+      (step) => (find("button", new RegExp(`^${step}$`)).kids[0] as Box).kids[0] as Box,
+    );
+    expect(bars.map((b) => (b.props.style as { width: string }).width)).toEqual(["100%", "100%", "0%", "0%", "0%"]);
+    // The dark theme turns .bg-white into the colour of a card
+    expect(bars.filter((b) => has(b, "bg-white"))).toHaveLength(0);
+    expect(bars.every((b) => has(b, "bg-[#fff]"))).toBe(true);
+  });
+});

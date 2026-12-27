@@ -142,8 +142,9 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
                 className="text-left cursor-pointer group"
               >
                 <div className="h-1 w-full rounded-full bg-white/30 overflow-hidden">
+                  {/* Not bg-white: the dark theme repaints that one */}
                   <div
-                    className="h-full bg-white transition-all duration-300"
+                    className="h-full bg-[#fff] transition-all duration-300"
                     style={{ width: idx <= step ? "100%" : "0%" }}
                   />
                 </div>
