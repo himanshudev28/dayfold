@@ -3,6 +3,7 @@ import { createElement, type ComponentType } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { billDue } from "../src/components/views/billDue";
+import { FamilyView } from "../src/components/views/FamilyView";
 import { HealthView } from "../src/components/views/HealthView";
 import { MoneyView } from "../src/components/views/MoneyView";
 import { rollTo } from "../src/lib/day";
@@ -19,7 +20,7 @@ const html = (View: ComponentType, state: PlannerState) => {
 };
 /** The words on the page, with single spaces. */
 const words = (View: ComponentType, state: PlannerState) =>
-  html(View, state).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+  html(View, state).replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 describe("a bill left unpaid into the next month", () => {
   const electricity = { dueDay: 28, paid: false, since: TODAY };
@@ -94,5 +95,35 @@ describe("the grocery list", () => {
     expect(words(HealthView, demo)).toContain("3/3 in basket");
     expect(html(HealthView, demo).match(/dl-check/g)).toHaveLength(3);
     expect(words(HealthView, { ...demo, plannedMeals: [] })).toContain("groceries land here");
+  });
+});
+
+describe("a fresh planner", () => {
+  it("says plainly in Money that there are no bills or jars", () => {
+    const text = words(MoneyView, createEmptyState(TODAY));
+    expect(text).toContain("No savings goals yet No bills yet");
+    expect(text).toContain("Bills & subscriptions No bills yet.");
+    for (const claim of ["Every bill is paid", "of all goals saved", "a month · subscriptions"]) expect(text).not.toContain(claim);
+  });
+
+  it("says plainly in Family what is not there", () => {
+    const text = words(FamilyView, createEmptyState(TODAY));
+    for (const none of ["No shared chores yet.", "No birthdays added yet.", "No one to call yet.", "No plants yet.", "No jobs passed on yet", "Nothing on the chores list yet"]) {
+      expect(text).toContain(none);
+    }
+    for (const claim of ["Tap Pass", "All done", "Hover a cake", "All caught up", "Everyone's had a drink", "leading", "Skip 3 days ahead", "Two days pass"]) {
+      expect(text).not.toContain(claim);
+    }
+    // No bare "Whose turn" heading between the family and the birthdays
+    expect(text).toContain("0 up · 0 to do Birthdays");
+  });
+
+  it("leaves the demo's wording alone", () => {
+    const money = words(MoneyView, createInitialState(TODAY));
+    for (const said of ["of all goals saved", "Next bill: Electricity", "a month · subscriptions"]) expect(money).toContain(said);
+    const family = words(FamilyView, createInitialState(TODAY));
+    for (const said of ["Whose turn is it? Tap Pass", "Hover a cake", "Skip 3 days ahead", "Two days pass", "You are leading this week"]) {
+      expect(family).toContain(said);
+    }
   });
 });
