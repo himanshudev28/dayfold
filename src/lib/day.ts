@@ -1,6 +1,6 @@
 /** Pure day logic: no React, no storage. */
 import { addDays, daysInMonth, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
-import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, GoalExtras, HabitItem, PlannerState, Run } from "./types";
+import type { TaskItem, BillItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
 
 declare module "./types" {
   interface HabitItem {
@@ -234,7 +234,7 @@ export function tickSet(state: PlannerState, exerciseId: string, i: number): Pla
 }
 
 /** Sets what is kept beside a goal. Nothing is kept under an id that is no goal's: an empty one stops the sync. */
-export function setGoalExtras(state: PlannerState, goalId: string, extras: GoalExtras): PlannerState {
+export function setGoalExtras(state: PlannerState, goalId: string, extras: PlannerState["goalExtras"][string]): PlannerState {
   if (!state.goals.some((g) => g.id === goalId)) return state;
   return { ...state, goalExtras: { ...state.goalExtras, [goalId]: extras } };
 }
@@ -392,6 +392,25 @@ export function creditFocus(state: PlannerState, minutes: number): PlannerState 
   );
 }
 
+/**
+ * Brings the state up to the moment `now`: a finished focus timer is credited
+ * (once, to the day it ended on) and the day is rolled over.
+ */
+export function settle(state: PlannerState, now: Date, toKeyOf: (d: Date) => string): PlannerState {
+  let next = state;
+  const { endsAt, mode } = state.focusTimer;
+  if (endsAt !== null && endsAt <= now.getTime()) {
+    const endKey = toKeyOf(new Date(endsAt));
+    if (endKey > next.currentDate) next = rollTo(next, endKey);
+    next = creditFocus(next, mode);
+    next = { ...next, focusTimer: { ...next.focusTimer, endsAt: null, secondsLeft: mode * 60 } };
+  }
+  const today = toKeyOf(now);
+  // A clock that is years off is put right later: until then the current day stays
+  if (isReal(today) || !isReal(next.currentDate)) next = rollTo(next, today);
+  return isReal(next.currentDate) ? moveUnreal(next) : next;
+}
+
 /** The days firestore.rules takes. Any other comes from a wrong clock. */
 const FIRST_DAY = "2020-01-01";
 const LAST_DAY = "2099-12-31";
@@ -410,23 +429,4 @@ function moveUnreal(state: PlannerState): PlannerState {
     delete days[key];
   }
   return { ...state, days };
-}
-
-/**
- * Brings the state up to the moment `now`: a finished focus timer is credited
- * (once, to the day it ended on) and the day is rolled over.
- */
-export function settle(state: PlannerState, now: Date, toKeyOf: (d: Date) => string): PlannerState {
-  let next = state;
-  const { endsAt, mode } = state.focusTimer;
-  if (endsAt !== null && endsAt <= now.getTime()) {
-    const endKey = toKeyOf(new Date(endsAt));
-    if (endKey > next.currentDate) next = rollTo(next, endKey);
-    next = creditFocus(next, mode);
-    next = { ...next, focusTimer: { ...next.focusTimer, endsAt: null, secondsLeft: mode * 60 } };
-  }
-  const today = toKeyOf(now);
-  // A clock that is years off is put right later: until then the current day stays
-  if (isReal(today) || !isReal(next.currentDate)) next = rollTo(next, today);
-  return isReal(next.currentDate) ? moveUnreal(next) : next;
 }
