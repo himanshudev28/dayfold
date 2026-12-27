@@ -13,6 +13,7 @@ import { diffDocs, type Docs } from "../src/lib/cloud/merge";
 import { toDocs } from "../src/lib/cloud/shape";
 import { userKey } from "../src/lib/cloud/sync";
 import { addDays } from "../src/lib/dates";
+import { gainXp } from "../src/lib/day";
 import type { PlannerState } from "../src/lib/types";
 import { createCloud, micro, task, type Client } from "./helpers/cloud";
 
@@ -83,7 +84,10 @@ async function live(seed: number, mix: Mix, plain = false) {
   };
 
   const cloud = createCloud(
-    { goals: [{ id: "g", shortTitle: "g", title: "g", tagline: "t", tone: "blue", milestones: [] }] },
+    {
+      goals: [{ id: "g", shortTitle: "g", title: "g", tagline: "t", tone: "blue", milestones: [] }],
+      savingsJars: [{ id: "j", saved: 0, target: 1e6 }] as unknown as PlannerState["savingsJars"],
+    },
     START,
   );
   const { server } = cloud;
@@ -105,6 +109,9 @@ async function live(seed: number, mix: Mix, plain = false) {
     entry.by.add(d.name);
     entry.value = value;
   };
+
+  /** Times the running totals were added to, on any device. */
+  let taps = 0;
 
   let count = 0;
   function edit(d: Device) {
@@ -190,7 +197,16 @@ async function live(seed: number, mix: Mix, plain = false) {
       const dailyBudget = 100 + ++count;
       next = { ...s, dailyBudget };
       record = () => note(d, "budget", dailyBudget);
-    } else next = { ...s, waterGlasses: Math.min(12, s.waterGlasses + 1) };
+    } else {
+      next = gainXp({
+        ...s,
+        waterGlasses: Math.min(12, s.waterGlasses + 1),
+        steps: s.steps + 10,
+        savingsJars: s.savingsJars.map((j) => ({ ...j, saved: j.saved + 5 })),
+      }, 30);
+      record = () => void (taps += 1);
+      say(`${d.name} adds to the totals on ${s.currentDate}`);
+    }
     if (!d.store.dead) record(); // an edit the dead app never stored is rightly gone
     d.state = next;
     d.commit();
@@ -355,6 +371,12 @@ async function live(seed: number, mix: Mix, plain = false) {
     if (unticked.has(id)) continue;
     if (actual !== value) problems.push(`lost change: ${field} is ${String(actual)}, not ${String(value)}`);
   }
+  const inDays = (key: string) =>
+    Object.values(server.docs).reduce((sum, doc) => sum + (typeof doc[key] === "number" ? doc[key] : 0), 0);
+  const { level, xp } = server.docs["data/settings"] as { level: number; xp: number };
+  const jars = server.docs["data/money"].jars as unknown as { items: Record<string, { saved: number }> };
+  const totals = [inDays("waterGlasses"), inDays("steps") / 10, jars.items.j.saved / 5, (level * 100 + xp - 100) / 30];
+  if (totals.some((n) => n !== taps)) problems.push(`totals (water, steps, jar, XP) are ${totals}, not ${taps}`);
   devices.forEach((d) => d.engine.stop());
   vi.unstubAllGlobals();
   return { problems, log };

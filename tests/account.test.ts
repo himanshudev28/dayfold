@@ -80,6 +80,7 @@ vi.mock("../src/lib/cloud/remote", () => ({ createRemote: async (_db: unknown, u
 import { diffDocs } from "../src/lib/cloud/merge";
 import { toDocs } from "../src/lib/cloud/shape";
 import * as sync from "../src/lib/cloud/sync";
+import { createUsage, DAILY_LIMIT } from "../src/lib/cloud/usage";
 import { cachedUserPlanner, useCloudSync } from "../src/lib/cloud/useCloudSync";
 import { toKey } from "../src/lib/dates";
 import { loadState, saveState, STORAGE_KEY } from "../src/lib/persist";
@@ -326,5 +327,77 @@ describe("the name in the greeting", () => {
     await api.signOut(true);
     await settleAll();
     expect(api.greetName).toBe("");
+  });
+});
+
+describe("an account this version cannot read", () => {
+  let reads = 0;
+  let wakes: (() => void)[] = [];
+  const wake = async () => {
+    wakes.forEach((f) => f());
+    await settleAll();
+  };
+  const broken = () => {
+    const today = stateRef.current.currentDate;
+    const habit = { id: "h", name: "x", icon: "from-a-later-version", days: Array(7).fill(false), streak: 0, doneToday: false };
+    return toDocs({ ...createEmptyState(today), dailyBudget: 9999, habits: [habit] as never });
+  };
+
+  beforeEach(async () => {
+    reads = 0;
+    wakes = [];
+    vi.stubGlobal("document", {
+      visibilityState: "visible",
+      addEventListener: (_: string, f: () => void) => void wakes.push(f),
+      removeEventListener: (_: string, f: () => void) => { wakes = wakes.filter((x) => x !== f); },
+    });
+    cloud.remoteFor = (uid) => {
+      const remote = remoteFor(uid);
+      return { ...remote, fetchAll: async () => { reads += 1; return remote.fetchAll(); } };
+    };
+    await load();
+    serverOf("alice").apply(diffDocs({}, broken()));
+    cloud.tell = null; // left over from the test before
+    await signIn(ALICE);
+  });
+
+  it("is read again less and less often, and not at each return to the page", async () => {
+    expect(reads).toBe(1);
+    for (let i = 0; i < 5; i++) await wake();
+    expect(reads).toBe(1);
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(reads).toBeGreaterThan(3);
+    expect(reads).toBeLessThanOrEqual(8);
+    // Readable again: it opens by itself
+    serverOf("alice").docs["data/habits"] = {};
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    await settleAll();
+    expect(stateRef.current.dailyBudget).toBe(9999);
+  });
+
+  it("is left alone above the daily limit, unless the user signs in again", async () => {
+    createUsage(store, "dayfold_cloud_usage", () => toKey(new Date())).add(DAILY_LIMIT, 1);
+    await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+    await wake();
+    expect(reads).toBe(1);
+    await signIn(ALICE);
+    expect(reads).toBe(2);
+  });
+
+  it("is tried at once when only the connection was missing", async () => {
+    await api.signOut(true);
+    await settleAll();
+    serverOf("bob").apply(diffDocs({}, { ...broken(), "data/habits": {} }));
+    let offline = true;
+    const online = cloud.remoteFor;
+    cloud.remoteFor = (uid) => {
+      if (offline) throw { code: "unavailable" };
+      return online(uid);
+    };
+    await signIn(BOB);
+    expect(stateRef.current.dailyBudget).not.toBe(9999);
+    offline = false;
+    await wake();
+    expect(stateRef.current.dailyBudget).toBe(9999);
   });
 });
