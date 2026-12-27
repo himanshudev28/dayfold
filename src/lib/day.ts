@@ -348,6 +348,7 @@ export function toggleHabit(state: PlannerState, habitId: string, dayIdx: number
       ...h,
       days,
       doneToday: dayIdx === todayIdx ? on : h.doneToday,
+      isNew: h.isNew && !run.n, // until its first streak
       streak: run.n,
       run,
       oldRun: joined ? undefined : old,

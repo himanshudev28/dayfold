@@ -191,3 +191,21 @@ describe("XP", () => {
     expect(day.addGlasses({ ...full, waterGlasses: 11 }, 3, "21:00").waterGlasses).toBe(12);
   });
 });
+
+describe("a new habit", () => {
+  const journal = (s: PlannerState) => s.habits.find((h) => h.id === "h5")!;
+
+  it("stops being new with its first streak, in planners saved before too", () => {
+    const s = createInitialState("2026-12-27");
+    expect(journal(s).isNew).toBe(true);
+    const ticked = toggleHabit(s, "h5", 6);
+    expect(journal(ticked)).toMatchObject({ streak: 1, isNew: false });
+    expect(journal(synced(rollTo(ticked, "2026-12-28")))).toMatchObject({ streak: 1, isNew: false });
+
+    const saved = { ...ticked, habits: ticked.habits.map((h) => ({ ...h, isNew: true })) };
+    expect(journal(toggleHabit(rollTo(saved, "2026-12-28"), "h5", 0))).toMatchObject({ streak: 2, isNew: false });
+    // Nothing to show yet: still new
+    expect(journal(rollTo(s, "2026-12-28")).isNew).toBe(true);
+    expect(journal(toggleHabit(s, "h5", 1)).isNew).toBe(true);
+  });
+});
