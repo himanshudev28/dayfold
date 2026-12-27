@@ -1,0 +1,87 @@
+/* Morning review, cloud sync: one test for each way two devices could lose something. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { creditFocus, gainXp } from "../src/lib/day";
+import { PUSH_DELAY } from "../src/lib/cloud/sync";
+import type { PlannerState } from "../src/lib/types";
+import { createCloud } from "./helpers/cloud";
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+const advance = () => vi.advanceTimersByTimeAsync(PUSH_DELAY + 10);
+
+const DAY = "2027-03-10";
+
+/** Two devices with the same planner, neither of which has pulled. */
+function pair(over: Partial<PlannerState> = {}) {
+  const cloud = createCloud(over, DAY);
+  return { ...cloud, a: cloud.device(advance), b: cloud.device(advance) };
+}
+
+describe("running totals changed on both devices", () => {
+  const jar = { id: "j", name: "Goa", emoji: "x", saved: 1000, target: 5000, tone: "blue" };
+  const start = {
+    waterGlasses: 2, steps: 1000, focusSessionsDone: 1, focusMinutesToday: 25, focusSessionsTotal: 6,
+    gardenFlowers: [0, 0, 1, 0, 0, 0, 0], level: 3, xp: 95, spanishXp: 100,
+    savingsJars: [jar] as unknown as PlannerState["savingsJars"],
+    family: [{ id: "m", name: "Me", role: "Owner", avatar: "", tone: "coral", helpedCount: 5 }] as PlannerState["family"],
+  };
+  const tap = (glasses: number, rupees: number, xp: number, more: number) => (s: PlannerState) =>
+    gainXp({
+      ...s,
+      waterGlasses: Math.min(12, s.waterGlasses + glasses),
+      savingsJars: s.savingsJars.map((j) => ({ ...j, saved: Math.min(j.target, j.saved + rupees) })),
+      steps: s.steps + more * 1000,
+      spanishXp: s.spanishXp + more * 10,
+      family: s.family.map((m) => ({ ...m, helpedCount: m.helpedCount + more })),
+    }, xp);
+  const totals = (s: PlannerState) => ({
+    water: s.waterGlasses, jar: s.savingsJars[0].saved, level: s.level, xp: s.xp, steps: s.steps,
+    spanish: s.spanishXp, helped: s.family[0].helpedCount,
+  });
+
+  for (const closed of [true, false]) {
+    it(`are added up when the phone was ${closed ? "closed before the first answer" : "open"}`, async () => {
+      const { a: phone, b: laptop } = pair(start);
+      phone.edit(tap(1, 200, 4, 1));
+      if (closed) {
+        await phone.hide();
+        phone.engine.stop();
+      }
+      await laptop.pull();
+      laptop.edit(tap(5, 500, 20, 2));
+      await laptop.sync();
+      if (closed) phone.visible = true;
+      if (closed) phone.boot();
+      await phone.sync();
+      await laptop.sync();
+      const right = { water: 8, jar: 1700, level: 4, xp: 19, steps: 4000, spanish: 130, helped: 8 };
+      expect(totals(phone.state)).toEqual(right);
+      expect(totals(laptop.state)).toEqual(right);
+    });
+  }
+
+  it("count two equal additions twice, on a day neither had used", async () => {
+    const { a, b } = pair();
+    const glass = (s: PlannerState) => ({ ...s, waterGlasses: s.waterGlasses + 1 });
+    a.edit(glass);
+    b.edit(glass);
+    await a.sync();
+    await b.sync();
+    await a.sync();
+    expect([a.state.waterGlasses, b.state.waterGlasses]).toEqual([2, 2]);
+  });
+
+  it("add up focus time, and stay inside the limits the app has", async () => {
+    const { server, a, b } = pair({ ...start, waterGlasses: 10, focusSessionsDone: 5, savingsJars: [{ ...jar, saved: 4900 }] as never });
+    a.edit((s) => creditFocus(tap(2, 100, 0, 0)(s), 25));
+    b.edit((s) => creditFocus(tap(2, 100, 0, 0)(s), 25));
+    for (let i = 0; i < 2; i++) for (const c of [a, b]) await c.sync();
+    for (const { state } of [a, b]) {
+      expect([state.focusMinutesToday, state.focusSessionsDone, state.gardenFlowers[2]]).toEqual([75, 6, 3]);
+      expect([state.waterGlasses, state.savingsJars[0].saved]).toEqual([12, 5000]);
+    }
+    const written = server.written.length;
+    for (let i = 0; i < 3; i++) for (const c of [a, b]) await c.sync();
+    expect(server.written.length).toBe(written);
+  });
+});

@@ -93,11 +93,45 @@ function mergeCollection(base: Collection, local: Collection, server: Collection
   return { items, order: weave(present, Object.keys(items).sort()) };
 }
 
-/** Where this device changed something it keeps its value; otherwise the server's is taken. */
-export function merge3(base: Json | undefined, local: Json | undefined, server: Json | undefined): Json | undefined {
+/* Numbers that are only added to or taken from: what each device added counts.
+   A day leaves those at 0 out of its document, and may cap them */
+const DAY_TOTALS = new Map([
+  ["waterGlasses", 12],
+  ...["steps", "focusSessions", "focusMinutes", "flowers"].map((key) => [key, Infinity] as const),
+]);
+const TOTALS = new Set(["saved", "helpedCount", "spanishXp"]);
+
+function mergeTotal(base: number | undefined, local: number, server: number) {
+  if (base === undefined) return Math.max(local, server); // nothing in common to count from
+  // Whole paise, so sums like 0.1 + 0.2 never reach the screen
+  return Math.max(0, Math.round((server + local - base) * 100) / 100);
+}
+
+/** Every 100 XP is a level, so the two are one number. */
+const points = ({ level, xp }: Doc) =>
+  typeof level === "number" && typeof xp === "number" ? level * 100 + xp : undefined;
+
+/**
+ * Where this device changed something it keeps its value; otherwise the server's
+ * is taken. `key` is the name of the field the three are in.
+ */
+export function merge3(
+  base: Json | undefined,
+  local: Json | undefined,
+  server: Json | undefined,
+  key = "",
+): Json | undefined {
   if (equal(local, base)) return server;
-  if (equal(server, base) || equal(local, server)) return local;
+  if (equal(server, base)) return local;
   const all = [base, local, server].filter((v) => v !== undefined);
+  if (all.every((v) => typeof v === "number")) {
+    const [b, l, s] = [base, local, server] as (number | undefined)[];
+    const most = DAY_TOTALS.get(key);
+    if (most !== undefined) return Math.min(most, mergeTotal(b ?? 0, l ?? 0, s ?? 0)) || undefined;
+    if (TOTALS.has(key) && l !== undefined && s !== undefined) return mergeTotal(b, l, s);
+  }
+  // Two equal documents can still hold two additions to one total
+  if (equal(local, server) && !isMap(local)) return local;
   if (all.some(isCollection) && all.every(isMap)) {
     const as = (v: Json | undefined) => (isCollection(v) ? v : { items: {}, order: [] });
     return mergeCollection(as(base), as(local), as(server));
@@ -107,10 +141,17 @@ export function merge3(base: Json | undefined, local: Json | undefined, server: 
     const l = (local ?? {}) as Doc;
     const s = (server ?? {}) as Doc;
     const out: Doc = {};
-    for (const key of new Set([...Object.keys(l), ...Object.keys(s)])) {
-      const value = merge3(b[key], l[key], s[key]);
-      if (value !== undefined) out[key] = value;
+    for (const name of new Set([...Object.keys(l), ...Object.keys(s)])) {
+      const value = merge3(b[name], l[name], s[name], name);
+      if (value !== undefined) out[name] = value;
     }
+    const [mine, theirs] = [points(l), points(s)];
+    if (mine !== undefined && theirs !== undefined) {
+      const total = mergeTotal(points(b), mine, theirs);
+      Object.assign(out, { level: Math.floor(total / 100), xp: total % 100 });
+    }
+    // A jar is full at its target
+    if (typeof out.saved === "number" && typeof out.target === "number") out.saved = Math.min(out.target, out.saved);
     return out;
   }
   // Exercise sets: each tick on its own
@@ -206,11 +247,22 @@ function ancestors(base: Docs, name: string, local: Doc | undefined, server: Doc
   return { ...before, tasks: { items: { ...done.items, ...items }, order: [...done.order, ...found] } };
 }
 
-/** Folds documents received from the server into this device's documents. */
-export function mergeDocs(base: Docs, local: Docs, incoming: Docs): Docs {
+/**
+ * Folds documents received from the server into this device's documents. `known`
+ * is everything this device has, when `local` is only the part being sent.
+ */
+export function mergeDocs(base: Docs, local: Docs, incoming: Docs, known = local): Docs {
   const out: Docs = { ...local };
   for (const [name, server] of Object.entries(incoming)) {
     out[name] = (merge3(ancestors(base, name, local[name], server), local[name] ?? {}, server) ?? {}) as Doc;
+  }
+  // No more focus sessions in a day than were planned
+  const planned = (out["data/settings"] ?? known["data/settings"])?.focusSessionsTotal;
+  for (const name of Object.keys(incoming)) {
+    const done = out[name].focusSessions;
+    if (typeof done === "number" && typeof planned === "number" && done > planned) {
+      out[name] = { ...out[name], focusSessions: planned };
+    }
   }
   gatherFinished(base, out, incoming);
   return out;

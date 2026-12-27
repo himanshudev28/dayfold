@@ -415,7 +415,7 @@ export function createSync(options: {
          writing now could bring the task back, or lose what both started from */
       behind = putOff < MAX_REPEATS && changedTasks(Object.keys(theirs), base, theirs).size > 0;
       if (behind) return [];
-      result = mergeDocs(base, sent, theirs);
+      result = mergeDocs(base, sent, theirs, local);
       const writes = names.map((n) => ({
         doc: n,
         changes: diffDocs({ [n]: theirs[n] ?? {} }, { [n]: result[n] ?? {} })[0]?.changes ?? [],
