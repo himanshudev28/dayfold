@@ -34,6 +34,14 @@ export function changeSticky(state: PlannerState, id: string, change: StickyChan
   };
 }
 
+/** What an edit changed, compared with the item as it was opened: the rest may have changed elsewhere since. */
+export function editedSticky(opened: StickyItem, now: Pick<StickyItem, "text" | "kind">): StickyChange | null {
+  const change: StickyChange = {};
+  if (stickyText(now.text) && stickyText(now.text) !== stickyText(opened.text)) change.text = now.text;
+  if (now.kind !== opened.kind) change.kind = now.kind;
+  return Object.keys(change).length ? change : null;
+}
+
 export interface RemovedSticky {
   item: StickyItem;
   at: number;

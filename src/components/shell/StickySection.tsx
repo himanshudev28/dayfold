@@ -4,7 +4,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Plus, Square, SquareCheck, StickyNote, X } from "lucide-react";
 import { announce } from "@/components/shared/announce";
-import { MAX_STICKY, MAX_STICKY_TEXT, stickyFull, stickyText } from "@/lib/sticky";
+import { editedSticky, MAX_STICKY, MAX_STICKY_TEXT, stickyFull, stickyText, type StickyChange } from "@/lib/sticky";
 import { usePlanner } from "@/lib/store";
 import type { StickyItem } from "@/lib/types";
 
@@ -43,8 +43,10 @@ function StickyEdit({
   onClose,
 }: {
   item: StickyItem;
-  onClose: (change: StickyDraft | null, byKey: boolean) => void;
+  onClose: (change: StickyChange | null, byKey: boolean) => void;
 }) {
+  // As it was opened: another device may change it meanwhile
+  const [opened] = useState(item);
   const [text, setText] = useState(item.text);
   const [kind, setKind] = useState(item.kind);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -53,7 +55,7 @@ function StickyEdit({
   const close = (save: boolean, byKey: boolean) => {
     if (closed.current) return; // leaving the field after Enter or Escape is not a second answer
     closed.current = true;
-    onClose(save ? { text, kind } : null, byKey);
+    onClose(save ? editedSticky(opened, { text, kind }) : null, byKey);
   };
 
   useEffect(() => {
@@ -134,10 +136,10 @@ export function StickySection({ draft, onDraft }: { draft: StickyDraft; onDraft:
     announce(`Added to Sticky: ${text}`);
   };
 
-  const closeEdit = (item: StickyItem, change: StickyDraft | null, byKey: boolean) => {
+  const closeEdit = (item: StickyItem, change: StickyChange | null, byKey: boolean) => {
     if (byKey) returnTo.current = item.id;
     setEditing((now) => (now === item.id ? null : now));
-    if (change && (change.text !== item.text || change.kind !== item.kind)) updateSticky(item.id, change);
+    if (change) updateSticky(item.id, change);
   };
 
   const remove = (e: React.MouseEvent<HTMLElement>, item: StickyItem) => {

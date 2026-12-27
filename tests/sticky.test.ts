@@ -9,7 +9,7 @@ import { rollTo } from "../src/lib/day";
 import { CORRUPT_KEY, loadState, saveState, STORAGE_KEY, V2_KEY } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import {
-  addSticky, changeSticky, keepSticky, MAX_REMOVED_STICKY, MAX_STICKY, MAX_STICKY_TEXT, removeSticky, restoreSticky,
+  addSticky, changeSticky, editedSticky, keepSticky, MAX_REMOVED_STICKY, MAX_STICKY, MAX_STICKY_TEXT, removeSticky, restoreSticky,
   stickyFull,
 } from "../src/lib/sticky";
 import type { PlannerState, StickyItem } from "../src/lib/types";
@@ -55,6 +55,23 @@ describe("adding and changing", () => {
     expect(s.sticky).toEqual([item("a", { text: "new", kind: "todo", done: true }), item("b")]);
     // A plain note has no tick, so turning back into a to-do starts open
     expect(change("a", { kind: "todo" })(change("a", { kind: "note" })(s)).sticky![0].done).toBe(false);
+  });
+});
+
+describe("an open edit", () => {
+  const opened = item("a", { text: "milk" });
+  const save = (now: Pick<StickyItem, "text" | "kind">, meanwhile: PlannerState) => {
+    const edit = editedSticky(opened, now);
+    return (edit ? changeSticky(meanwhile, "a", edit) : meanwhile).sticky![0];
+  };
+
+  it("saves only what was changed in it, so a newer edit from another device stays", () => {
+    const meanwhile = empty(item("a", { text: "milk and eggs", kind: "todo", done: true }));
+    // Opened and left as it was, or emptied
+    expect(save({ text: "milk", kind: "note" }, meanwhile)).toEqual(meanwhile.sticky![0]);
+    expect(save({ text: " ", kind: "note" }, meanwhile)).toEqual(meanwhile.sticky![0]);
+    expect(save({ text: "bread", kind: "note" }, meanwhile)).toMatchObject({ text: "bread", kind: "todo", done: true });
+    expect(save({ text: "milk", kind: "todo" }, empty(item("a", { text: "milk and eggs" })))).toMatchObject({ text: "milk and eggs", kind: "todo" });
   });
 });
 
