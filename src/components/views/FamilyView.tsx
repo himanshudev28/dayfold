@@ -730,7 +730,7 @@ function MemberTile({
           aria-label={`Edit: ${member.name}`}
           title="Edit"
           onClick={onEdit}
-          className="absolute top-2 right-2 cursor-pointer rounded-md p-1.5 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+          className="absolute top-0.5 right-0.5 cursor-pointer rounded-md p-1.5 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
         >
           <Pencil className="h-3.5 w-3.5" />
         </button>
