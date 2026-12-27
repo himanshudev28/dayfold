@@ -309,3 +309,42 @@ describe("Moving a block in Your day", () => {
     expect(press("ArrowLeft", block(22 * 60, 240))).toBe(21 * 60 + 45);
   });
 });
+
+describe("Numbers and buttons on Today", () => {
+  const demo = createInitialState(TODAY); // a Sunday
+  const task = (id: string, duration: string, done = false) => ({ id, title: `Task ${id}`, category: "Work", duration, done, starred: true });
+  const list = (...tasks: PlannerState["tasks"]) => ({ ...createEmptyState(TODAY), tasks });
+
+  it("adds up the work that is left", () => {
+    expect(page(TodayView, list(task("a", "1h 30m"), task("b", "15m"), task("c", "2h", true)))).toContain(
+      "|1 of 3 done · about 1h 45m of work left|",
+    );
+    expect(page(TodayView, list(task("a", "15m", true)))).toContain("|1 of 1 done|");
+    expect(page(TodayView, list())).toContain("|0 of 0 done|");
+  });
+
+  it("opens a task only when there is something inside, and shows its note", () => {
+    const html = markup(TodayView, list(task("a", "15m"), { ...task("b", "15m"), note: "Prefer Tuesday morning." }));
+    expect(html).not.toContain('aria-label="Details of Task a"');
+    expect(html).toContain('aria-label="Details of Task b" aria-expanded="false"');
+    const open = drive(TodayView, list({ ...task("b", "15m"), note: "Prefer Tuesday morning." }), click(button("Details of Task b")));
+    expect(open).toContain("Prefer Tuesday morning.");
+    expect(open).toContain('aria-label="Details of Task b" aria-expanded="true"');
+  });
+
+  it("names every habit letter, and leaves the days to come alone", () => {
+    const wednesday = markup(TodayView, { ...createInitialState("2026-12-23") });
+    const letters = [...wednesday.matchAll(/<button([^>]*aria-label="Read, [^>]*)>/g)].map((m) => m[1]);
+    expect(letters).toHaveLength(7);
+    expect(letters[1]).toContain('aria-label="Read, Tuesday 22 Dec"');
+    expect(letters.map((l) => /aria-pressed="(true|false)"/.test(l))).toEqual(Array(7).fill(true));
+    expect(letters.map((l) => l.includes("disabled="))).toEqual([false, false, false, true, true, true, true]);
+  });
+
+  it("shows no steps in the year of a planner that has none", () => {
+    expect(page(PlansView, createEmptyState(TODAY))).toContain("|0|steps|");
+    expect(page(PlansView, demo)).toContain("|41|steps|");
+    const goal = { ...demo.goals[0], id: "goal-new", milestones: [{ id: "m1", text: "One", done: true }, { id: "m2", text: "Two", done: false }] };
+    expect(page(PlansView, { ...createEmptyState(TODAY), goals: [goal] })).toContain("|1|steps|");
+  });
+});

@@ -43,7 +43,7 @@ import {
 } from "@/lib/schedule";
 import { useLocalFile } from "@/components/books/useLocalFile";
 import { TONE_HEX } from "@/lib/seed";
-import { WEEKDAY_SHORT, addDays, formatDayMonth, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
+import { WEEKDAY_SHORT, addDays, formatDayMonth, formatWeekday, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
 import { recordFor, weekRecords } from "@/lib/day";
 import { billDue } from "./billDue";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
@@ -911,6 +911,10 @@ function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: numb
   );
 }
 
+/** Minutes in a length such as "45m", "1h" or "1h 30m"; 0 when it holds none. */
+const lengthMin = (text: string) =>
+  Number(/([\d.]+)\s*h/.exec(text)?.[1] ?? 0) * 60 + Number(/(\d+)\s*m/.exec(text)?.[1] ?? 0);
+
 export function TodayView() {
   const {
     state,
@@ -951,7 +955,8 @@ export function TodayView() {
   // One bar per day of this week, from the day records
   const todayIdx = weekdayIndex(todayKey);
   const records = weekRecords(state);
-  const weekFocus = weekKeys(todayKey).map((key, i) => ({
+  const weekDates = weekKeys(todayKey);
+  const weekFocus = weekDates.map((key, i) => ({
     day: WEEKDAY_SHORT[i],
     date: fromKey(key).getDate(),
     hours: (records[i]?.focusMinutes ?? 0) / 60,
@@ -981,6 +986,7 @@ export function TodayView() {
   );
   const tasksCount = state.tasks.length + calendarTasks.length;
   const doneTasksCount = [...state.tasks, ...calendarTasks].filter((t) => t.done).length;
+  const workLeft = state.tasks.reduce((sum, t) => sum + (t.done ? 0 : lengthMin(t.duration)), 0);
   const tasksPct = Math.round((doneTasksCount / Math.max(1, tasksCount)) * 100);
   const habitsDoneCount = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
 
@@ -1332,7 +1338,8 @@ export function TodayView() {
               <div>
                 <h2 className="dl-label">Today&apos;s list</h2>
                 <p className="text-[12px] text-[var(--dl-ink-2)]">
-                  {doneTasksCount} of {tasksCount} done · about 2h 20m of work left
+                  {doneTasksCount} of {tasksCount} done
+                  {workLeft > 0 && ` · about ${formatDuration(workLeft)} of work left`}
                 </p>
               </div>
             </div>
@@ -1435,22 +1442,26 @@ export function TodayView() {
                   >
                     <Star className="h-4 w-4 fill-current" />
                   </button>
-                  <button
-                    type="button"
-                    aria-label="Expand task"
-                    onClick={() => setExpandedTask(expandedTask === task.id ? null : task.id)}
-                    className="text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)] p-1 cursor-pointer"
-                  >
-                    <ChevronDown
-                      className={`h-4 w-4 transition-transform ${
-                        expandedTask === task.id ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
+                  {(Boolean(task.subtasks?.length) || task.note) && (
+                    <button
+                      type="button"
+                      aria-label={`Details of ${task.title}`}
+                      aria-expanded={expandedTask === task.id}
+                      onClick={() => setExpandedTask(expandedTask === task.id ? null : task.id)}
+                      className="text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)] p-1 cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          expandedTask === task.id ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  )}
                 </div>
-                {expandedTask === task.id && task.subtasks && (
+                {expandedTask === task.id && (Boolean(task.subtasks?.length) || task.note) && (
                   <div className="mt-2.5 ml-8 space-y-1.5 rounded-xl bg-[var(--dl-surface-2)] p-2.5">
-                    {task.subtasks.map((st) => (
+                    {task.note && <p className="text-[12px] text-[var(--dl-ink-2)]">{task.note}</p>}
+                    {task.subtasks?.map((st) => (
                       <button
                         key={st.id}
                         type="button"
@@ -1735,12 +1746,16 @@ export function TodayView() {
                   <div className="mt-3 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     {dayLetters.map((letter, idx) => {
                       const on = h.days[idx];
+                      const date = weekDates[idx];
                       return (
                         <button
                           key={idx}
                           type="button"
+                          aria-label={`${h.name}, ${formatWeekday(date)} ${formatDayMonth(date)}`}
+                          aria-pressed={on}
+                          disabled={idx > todayIdx}
                           onClick={() => toggleHabitDay(h.id, idx)}
-                          className={`flex h-5 flex-1 items-center justify-center rounded-full text-[9.5px] font-bold transition-all cursor-pointer ${
+                          className={`flex h-5 flex-1 items-center justify-center rounded-full text-[9.5px] font-bold transition-all cursor-pointer disabled:cursor-default ${
                             idx === todayIdx && !on
                               ? "border-[1.5px] text-[var(--dl-ink)]"
                               : on

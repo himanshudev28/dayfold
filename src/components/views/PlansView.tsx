@@ -42,7 +42,8 @@ const FLAG_POSITIONS = [
   { x: 406, y: 128 },
 ];
 
-const MILESTONE_MONTHS = [
+/** The demo's year of ticked milestones. */
+const DEMO_MONTHS = [
   { m: "Jan", count: 2 },
   { m: "Feb", count: 3 },
   { m: "Mar", count: 1 },
@@ -155,13 +156,23 @@ export function PlansView() {
   );
   const overallPct = Math.round((doneMilestones / Math.max(1, totalMilestones)) * 100);
 
+  // A planner does not store when a milestone was ticked: outside the demo they
+  // count as this month, as they do in the goal's drawer
+  const thisMonth = fromKey(todayKey).getMonth();
+  const isDemo = state.goals.some((g) => /^goal\d$/.test(g.id));
+  const months = isDemo
+    ? DEMO_MONTHS
+    : DEMO_MONTHS.map(({ m }, i) => ({ m, count: i === thisMonth ? doneMilestones : 0 }));
+  const barTop = Math.max(6, 2 * Math.ceil(Math.max(...months.map((m) => m.count)) / 2));
+
   // Running cumulative total for line chart overlay
-  const cumulativePts = MILESTONE_MONTHS.reduce<number[]>((acc, m) => {
+  const cumulativePts = months.reduce<number[]>((acc, m) => {
     const prev = acc.length ? acc[acc.length - 1] : 0;
     acc.push(prev + m.count);
     return acc;
   }, []);
-  const maxCum = cumulativePts[cumulativePts.length - 1] || 1;
+  const totalSteps = cumulativePts[cumulativePts.length - 1];
+  const maxCum = totalSteps || 1;
 
   const weekDates = weekKeys(todayKey);
   const weekPlan = weekDates.map((key, i) => ({
@@ -613,7 +624,7 @@ export function PlansView() {
                 </div>
                 <div className="text-right">
                   <span className="dl-font-display text-[32px] leading-none text-[var(--dl-ink)]">
-                    {maxCum}
+                    {totalSteps}
                   </span>
                   <span className="text-[11px] text-[var(--dl-ink-3)] ml-1">steps</span>
                 </div>
@@ -634,8 +645,8 @@ export function PlansView() {
                     <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
                   </linearGradient>
                 </defs>
-                {[0, 3, 6].map((tick) => {
-                  const y = 174 - (tick / 6) * 145;
+                {[0, barTop / 2, barTop].map((tick) => {
+                  const y = 174 - (tick / barTop) * 145;
                   return (
                     <g key={tick}>
                       <line x1="24" y1={y} x2="588" y2={y} stroke="var(--dl-line)" strokeWidth="1" />
@@ -655,9 +666,9 @@ export function PlansView() {
                 />
 
                 {/* Bars */}
-                {MILESTONE_MONTHS.map((bar, i) => {
+                {months.map((bar, i) => {
                   const x = 40 + i * 46;
-                  const h = (bar.count / 6) * 145;
+                  const h = (bar.count / barTop) * 145;
                   const isHov = hoveredMsIdx === i;
                   const dim = hoveredMsIdx !== null && !isHov;
                   return (
@@ -685,7 +696,7 @@ export function PlansView() {
                         width="20"
                         height={h}
                         rx="6"
-                        fill={i === 11 ? "#ef5d7c" : "url(#mcBarGrad)"}
+                        fill={i === thisMonth ? "#ef5d7c" : "url(#mcBarGrad)"}
                         opacity={dim ? 0.35 : 1}
                         className="dl-bar-rise"
                         style={{ animationDelay: `${i * 35}ms`, transition: "opacity 0.16s ease" }}
