@@ -37,7 +37,7 @@ const moodOf = (level: number) => (level ? MOODS[level - 1] : undefined);
 const moodNamed = (name: Mood) => MOODS.find((m) => m.name === name) ?? MOODS[2];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** Demo moods, used only for days of 2026 that have no record. One digit a day: 0 not logged, 1 rough to 5 great. */
+/** Demo moods, used only in the demo, for days of 2026 that have no record. One digit a day: 0 not logged, 1 rough to 5 great. */
 const YEAR = [
   "2455122120513424432323443221433",
   "3320444522245333223334255442",
@@ -146,6 +146,9 @@ export function JournalView() {
   const firstOffset = firstDayOffset(todayKey, state.days);
   const offset = Math.min(0, diffDays(todayKey, shownKey));
 
+  /** Began as the demo: only that has spending known by the month, and nothing in the app removes it. */
+  const demo = Object.keys(state.monthBaseline).length > 0;
+
   /** 0 not logged, 1 rough to 5 great. Records win over the demo pixels. */
   const levelAt = (key: string) => {
     if (key > todayKey) return 0;
@@ -154,7 +157,7 @@ export function JournalView() {
       const mood = record ? record.mood : state.todayMood;
       return mood === null ? 0 : mood + 1;
     }
-    if (key.slice(0, 4) !== DEMO_YEAR) return 0;
+    if (!demo || key.slice(0, 4) !== DEMO_YEAR) return 0;
     const [, month, day] = key.split("-").map(Number);
     return Number(YEAR[month - 1][day - 1] ?? 0);
   };
@@ -487,7 +490,7 @@ function MoodChart({
           viewBox="0 0 600 190"
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Mood over the last 30 days, average ${average.toFixed(1)} of 5`}
+          aria-label={`Mood over the last 30 days, ${last ? `average ${average.toFixed(1)} of 5` : "nothing logged yet"}`}
           className="block h-[190px] w-full cursor-crosshair touch-pan-y"
           onMouseMove={(e) => setHover(dayUnder(e))}
           onMouseLeave={() => setHover(null)}
@@ -827,7 +830,7 @@ function Entries({
         </AnimatePresence>
         {shown.length === 0 && (
           <p className="py-8 text-center text-[13.5px] text-[var(--dl-ink-3)] md:col-span-2">
-            Nothing matches “{query.trim()}”. Try another word or tag.
+            {q ? `Nothing matches “${query.trim()}”. Try another word or tag.` : "No entries yet. Write your first one."}
           </p>
         )}
       </div>

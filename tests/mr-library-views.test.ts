@@ -148,3 +148,21 @@ describe("Add a book from the keyboard", async () => {
     expect(picker).not.toContain("data-autofocus");
   });
 });
+
+describe("the Journal of a planner that started empty", async () => {
+  const { JournalView } = await import("../src/components/views/JournalView");
+
+  it("shows no moods that were never logged, and invites a first entry", () => {
+    const page = show(JournalView, createEmptyState(TODAY));
+    expect(page).toContain("nothing logged yet");
+    expect(page).not.toContain("Felt");
+    expect(page).toMatch(/>0<\/span> days logged/);
+    expect(page).toContain("No entries yet. Write your first one.");
+    expect(page).not.toContain("Nothing matches");
+  });
+  it("leaves the demo as it was, without its entries too", () => {
+    const page = show(JournalView, { ...createInitialState(TODAY), journalEntries: [] });
+    expect(page).toContain("average 3.");
+    expect(page).not.toMatch(/>0<\/span> days logged/);
+  });
+});
