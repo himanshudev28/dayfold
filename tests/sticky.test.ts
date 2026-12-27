@@ -379,11 +379,11 @@ describe("as a document", () => {
 
   it("a removed item is not shown even if its document still has it", () => {
     const docs = toDocs(remove("a")(empty(item("a"), item("b"))));
-    const theirs = toDocs(change("a", { text: "edited" })(empty(item("a"), item("b"))));
-    const base = toDocs(empty(item("a"), item("b")));
-    const merged = mergeDocs(base, theirs, docs); // the merge itself keeps the edit
-    expect(JSON.stringify(merged["data/sticky"].sticky)).toContain("edited");
-    expect(ids(fromDocs(merged, empty()))).toEqual(["b"]);
+    // As an older Dayfold may have left it: remembered as removed, and still in the list
+    const both = toDocs(change("a", { text: "edited" })(empty(item("a"), item("b"))));
+    docs["data/sticky"] = { ...docs["data/sticky"], sticky: both["data/sticky"].sticky };
+    expect(JSON.stringify(docs["data/sticky"].sticky)).toContain("edited");
+    expect(ids(fromDocs(docs, empty()))).toEqual(["b"]);
   });
 });
 
