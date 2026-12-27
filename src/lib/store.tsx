@@ -27,7 +27,7 @@ import { cachedUserPlanner, useCloudSync } from "./cloud/useCloudSync";
 import { PENDING_KEY, STALE_MS } from "./books/db";
 import { addBook as shelve, finishBook as closeBook, finishCurrent, removeBook, restoreBook, type NewBook } from "./books/model";
 import { addDays, formatDayMonth, monthKey, toKey, weekdayIndex } from "./dates";
-import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, toggleHabit } from "./day";
+import { creditFocus, gainXp, saveGratitudeFor, settle, splitByDate, tickTask, toggleHabit } from "./day";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
@@ -584,20 +584,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTask = useCallback(
     (id: string) => {
-      setState((s) => {
-        // A scheduled task ticked early is finished today
-        const early = s.laterTasks.find((t) => t.id === id);
-        if (early) {
-          const { date, ...task } = early;
-          void date;
-          return {
-            ...s,
-            tasks: [...s.tasks, { ...task, done: true }],
-            laterTasks: s.laterTasks.filter((t) => t.id !== id),
-          };
-        }
-        return { ...s, tasks: s.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)) };
-      });
+      setState((s) => tickTask(s, id));
       addXp(10);
     },
     [setState, addXp]

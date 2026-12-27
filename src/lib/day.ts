@@ -161,6 +161,27 @@ export function splitByDate(tasks: TaskItem[], today: string) {
 }
 
 /**
+ * Ticks a task, or takes the tick back. A scheduled task ticked early is finished
+ * today; it keeps its date, so that unticking it can put it back on its day.
+ */
+export function tickTask(state: PlannerState, id: string): PlannerState {
+  const { tasks, laterTasks, currentDate } = state;
+  const early = laterTasks.find((t) => t.id === id);
+  if (early) {
+    return { ...state, tasks: [...tasks, { ...early, done: true }], laterTasks: laterTasks.filter((t) => t !== early) };
+  }
+  const task = tasks.find((t) => t.id === id);
+  if (task?.done && task.date !== undefined && task.date > currentDate) {
+    return {
+      ...state,
+      tasks: tasks.filter((t) => t !== task),
+      laterTasks: splitByDate([...laterTasks, { ...task, done: false }], currentDate).later,
+    };
+  }
+  return { ...state, tasks: tasks.map((t) => (t === task ? { ...t, done: !t.done } : t)) };
+}
+
+/**
  * Moves the "today" fields to `newKey`, archiving the old day first.
  * Returns the same object when there is nothing to do.
  */
