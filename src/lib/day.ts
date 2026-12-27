@@ -238,7 +238,7 @@ export function addGlasses(state: PlannerState, delta: number, at: string): Plan
   const waterGlasses = Math.max(0, Math.min(12, state.waterGlasses + delta));
   if (waterGlasses === state.waterGlasses) return state;
   return gainXp(
-    { ...state, waterGlasses, waterLastTime: delta > 0 ? at : state.waterLastTime },
+    { ...state, waterGlasses, waterLastTime: delta > 0 ? at : waterGlasses ? state.waterLastTime : "" },
     4 * (waterGlasses - state.waterGlasses),
   );
 }

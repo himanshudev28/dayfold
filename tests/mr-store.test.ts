@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as day from "../src/lib/day";
 import { billDue } from "../src/components/views/billDue";
 import { fromDocs, toDocs } from "../src/lib/cloud/shape";
+import { nudgeCandidates } from "../src/lib/nudges";
 import { createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
 
@@ -207,5 +208,19 @@ describe("a new habit", () => {
     // Nothing to show yet: still new
     expect(journal(rollTo(s, "2026-12-28")).isNew).toBe(true);
     expect(journal(toggleHabit(s, "h5", 1)).isNew).toBe(true);
+  });
+});
+
+describe("the time of the last glass", () => {
+  it("goes with the last glass taken back, and is kept while there are others", () => {
+    const s = { ...createInitialState("2026-12-27"), waterGlasses: 0, waterLastTime: "" };
+    const two = day.addGlasses(day.addGlasses(s, 1, "08:00"), 1, "09:00");
+    expect(two.waterLastTime).toBe("09:00");
+    expect(day.addGlasses(two, -1, "09:01").waterLastTime).toBe("09:00");
+    const none = day.addGlasses(two, -2, "09:01");
+    expect(none).toMatchObject({ waterGlasses: 0, waterLastTime: "" });
+    expect(synced(none).waterLastTime).toBe("");
+    const water = nudgeCandidates(none, "2026-12-27", 10 * 60 + 30).find((n) => n.kind === "water");
+    expect(water?.body).toBe("No water logged yet today");
   });
 });
