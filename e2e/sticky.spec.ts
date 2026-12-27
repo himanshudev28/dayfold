@@ -138,6 +138,7 @@ test("a planner saved before Sticky opens with an empty list that says what it i
 test("a tab still open on the older version cannot wipe the list", async ({ page, context }) => {
   await withList(page, [note("a", "keep me")]);
   await open(page);
+  await settle(page); // a tab writes back what it loaded, over anything saved in that moment
   // Any page of the site that does not run the app. It saves like that version did: all but the list
   const older = await context.newPage();
   await older.goto("/icons/icon-32.png");
