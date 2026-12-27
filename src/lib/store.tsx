@@ -760,6 +760,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const removeSticky = useCallback((id: string) => {
     const result = unstick(stateRef.current, id);
     if (!result) return;
+    const back = newId("sk");
     setState(result.state);
     showToast({
       title: "Sticky removed",
@@ -769,7 +770,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       action: {
         label: "Undo",
         run: () => {
-          setState((s) => restoreSticky(s, result.removed));
+          setState((s) => restoreSticky(s, result.removed, back));
           setToast(null);
         },
       },

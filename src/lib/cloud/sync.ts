@@ -717,5 +717,6 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  return { ok: true, state: keepDevice(settle(stickyAfterRestore(state, current), new Date(), toKey), current) };
+  const next = stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  return { ok: true, state: keepDevice(settle(next, new Date(), toKey), current) };
 }

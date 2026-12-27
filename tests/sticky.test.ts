@@ -78,7 +78,7 @@ describe("limits", () => {
 
   it("Undo gives an item back even if the list has filled up meanwhile", () => {
     const { state, removed } = removeSticky(filled(), "i3")!;
-    expect(restoreSticky(add("more")(state), removed).sticky).toHaveLength(MAX_STICKY + 1);
+    expect(restoreSticky(add("more")(state), removed, "back").sticky).toHaveLength(MAX_STICKY + 1);
   });
 
   it("never drops items that are over the limit, as after joining two devices", () => {
@@ -91,15 +91,17 @@ describe("limits", () => {
 });
 
 describe("removing and Undo", () => {
-  it("remembers what was removed, and Undo puts it back where it was", () => {
+  it("remembers what was removed, and Undo puts it back where it was, as a new item", () => {
     const s = empty(item("a"), item("b", { kind: "todo", done: true }), item("c"));
     const { state, removed } = removeSticky(s, "b")!;
     expect(ids(state)).toEqual(["a", "c"]);
     expect(state.removedStickyIds).toEqual(["b"]);
-    const back = restoreSticky(state, removed);
-    expect(back.sticky).toEqual(s.sticky);
-    expect(back.removedStickyIds).toEqual([]);
-    expect(restoreSticky(back, removed)).toBe(back); // pressed twice
+    const back = restoreSticky(state, removed, "b2");
+    expect(back.sticky).toEqual([item("a"), item("b2", { text: "b", kind: "todo", done: true }), item("c")]);
+    expect(back.removedStickyIds).toEqual(["b"]);
+    expect(restoreSticky(back, removed, "b2")).toBe(back); // pressed twice
+    const again = remove("b2")(back);
+    expect(restoreSticky(again, removed, "b2")).toBe(again);
     expect(removeSticky(state, "b")).toBeNull();
   });
 
@@ -323,11 +325,13 @@ describe("backups", () => {
     expect(restore(old, before(empty())).sticky).toBeUndefined();
   });
 
-  it("replace the list: what they do not have counts as removed, what they bring back does not", () => {
+  it("replace the list: what they do not have counts as removed, what they bring back is new", () => {
     const now = remove("back")(empty(item("later"), item("both"), item("back")));
     const next = restore(empty(item("both"), item("back")), now);
-    expect(ids(next)).toEqual(["both", "back"]);
-    expect(next.removedStickyIds).toEqual(["later"]);
+    expect(next.sticky!.map((x) => x.text)).toEqual(["both", "back"]);
+    expect(ids(next)[0]).toBe("both");
+    expect(next.removedStickyIds).toEqual(["back", "later"]);
+    expect(next.removedStickyIds).not.toContain(ids(next)[1]);
   });
 });
 
@@ -447,9 +451,40 @@ describe("two devices", () => {
     a.edit(() => state);
     await settle(a, b);
     expect(ids(b.state)).toEqual(["y"]);
-    a.edit((s) => restoreSticky(s, removed));
+    a.edit((s) => restoreSticky(s, removed, "x2"));
     await settle(a, b);
-    for (const d of [a, b]) expect(ids(d.state)).toEqual(["x", "y"]);
+    for (const d of [a, b]) expect(d.state.sticky).toEqual([item("x2", { text: "x" }), item("y")]);
+    same(server, a, b);
+  });
+
+  it("Undo while the removal is on its way, its answer lost, brings the item back on both", async () => {
+    const { server, a, b } = await two(item("x"), item("y"));
+    const { state, removed } = removeSticky(a.state, "x")!;
+    a.edit(() => state);
+    await a.push();
+    a.serverGets();
+    a.edit((s) => restoreSticky(s, removed, "x2"));
+    await a.ack();
+    b.edit(change("y", { text: "y2" }));
+    await settle(a, b, a, b);
+    for (const d of [a, b]) expect(d.state.sticky).toEqual([item("x2", { text: "x" }), item("y", { text: "y2" })]);
+    same(server, a, b);
+  });
+
+  it("an offline Undo does not bring back what another device deleted meanwhile", async () => {
+    const { server, a, b } = await two(item("x"), item("y"));
+    a.connect(false);
+    const { state, removed } = removeSticky(a.state, "x")!;
+    a.edit(() => state);
+    a.edit((s) => restoreSticky(s, removed, "x2"));
+    b.edit(remove("y"));
+    await b.sync();
+    a.connect(true);
+    await settle(a, b);
+    for (const d of [a, b]) {
+      expect(d.state.sticky).toEqual([item("x2", { text: "x" })]);
+      expect([...d.state.removedStickyIds!].sort()).toEqual(["x", "y"]);
+    }
     same(server, a, b);
   });
 
