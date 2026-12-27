@@ -170,3 +170,31 @@ describe("time ranges", () => {
     expect(spend("Parking 50 6-7pm")).toBe("50 Parking");
   });
 });
+
+describe("lakh, crore and thousand", () => {
+  it.each([
+    ["Rent ₹1.5 lakh", "150000 Rent"],
+    ["Rent ₹1.15 lakhs", "115000 Rent"],
+    ["Laptop ₹2L", "200000 Laptop"],
+    ["₹1.2 cr flat", "12000000 flat"],
+    ["Flat ₹1.275 crore", "12750000 Flat"],
+    ["Rent ₹12 thousand", "12000 Rent"],
+    ["Rent ₹12k", "12000 Rent"],
+    ["Fees 1 lakh rupees", "100000 Fees"],
+    ["Lunch ₹250/-", "250 Lunch"],
+    ["Lunch 250/-", "250 Lunch"],
+    ["Lunch Rs. 1,250/- with Ana", "1250 Lunch with Ana"],
+  ])("%s", (text, expected) => {
+    expect(spend(text, "Auto")).toBe(expected);
+    expect(spend(text)).toBe(expected);
+  });
+  it("needs no mark in Expense mode, where 2L is litres", () => {
+    expect(spend("Rent 1.5 lakh")).toBe("150000 Rent");
+    expect(spend("Rent 12 thousand")).toBe("12000 Rent");
+    expect(spend("milk 120 2L")).toBe("120 milk 2L");
+  });
+  it("does not take the first letter of a word for lakh", () => {
+    expect(spend("₹50 L'Oreal shampoo")).toBe("50 L'Oreal shampoo");
+    expect(spend("₹500 crisps")).toBe("500 crisps");
+  });
+});

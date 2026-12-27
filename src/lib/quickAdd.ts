@@ -51,11 +51,14 @@ export function parseNumber(raw: string): number | null {
   return /^(\d+(\.\d{1,2})?|\.\d{1,2})$/.test(t) ? Number(t) : null;
 }
 
-const NUM = String.raw`(\d[\d.,]*|\.\d+)(k\b)?`;
+const DIGITS = String.raw`\d[\d.,]*|\.\d+`;
+const SCALE = String.raw`k\b|\s*(?:thousand|lakhs?|lacs?|crores?|cr)\b`;
+const NUM = String.raw`(${DIGITS})(${SCALE})?`;
 // A typed $ is still read as an amount, so old habits do not lose an entry
 const MARK = String.raw`(?:₹|\$|€|£|\brs\.?|\binr\b)`;
-const WORD = String.raw`(?:rupees?\b|rs\b\.?|inr\b|bucks\b|dollars?\b|₹|\$)`;
-const MARKED = new RegExp(`${MARK}\\s*${NUM}|(?<![\\w.,])${NUM}\\s*${WORD}`, "i");
+const WORD = String.raw`(?:rupees?\b|rs\b\.?|inr\b|bucks\b|dollars?\b|₹|\$|/-)`;
+// "₹2L" is two lakh; with no mark before it, 2L is litres
+const MARKED = new RegExp(String.raw`${MARK}\s*(${DIGITS})(${SCALE}|l\b)?(?:\s*/-)?|(?<![\w.,])${NUM}\s*${WORD}`, "i");
 
 interface Found {
   amount: number;
@@ -63,10 +66,13 @@ interface Found {
   end: number;
 }
 
-function toAmount(digits: string, k: string | undefined): number | null {
-  const n = parseNumber(digits);
+function toAmount(digits: string, scale: string | undefined): number | null {
+  const unit = scale?.trim()[0].toLowerCase();
+  const times = !unit ? 1 : unit === "l" ? 1e5 : unit === "c" ? 1e7 : 1000;
+  // "1.275 crore" has a decimal point, whereas "1.275" alone is 1,275
+  const n = unit && /^\d+\.\d+$/.test(digits) ? Number(digits) : parseNumber(digits);
   if (n === null) return null;
-  const amount = k ? n * 1000 : n;
+  const amount = unit ? Math.round(n * times * 100) / 100 : n;
   return amount > 0 && amount < 1e12 ? amount : null;
 }
 
@@ -84,7 +90,7 @@ function markedAmount(text: string): Found | null {
 }
 
 /** Words after a number that make it a count or a measure, not a price. */
-const UNIT = /^\s*(?:x\b|(?:coffees|teas|items?|tickets?|people|persons?|glasses|glass|pages?|kgs?|g\b|kms?|k\b|litres?|liters?|ml\b|days?|weeks?|months?|hours?|hrs?|h\b|minutes?|mins?|m\b|pcs|pieces|packs?|bottles?|cups?)(?![a-z]))/i;
+const UNIT = /^\s*(?:x\b|(?:coffees|teas|items?|tickets?|people|persons?|glasses|glass|pages?|kgs?|g\b|kms?|k\b|litres?|liters?|l\b|ml\b|days?|weeks?|months?|hours?|hrs?|h\b|minutes?|mins?|m\b|pcs|pieces|packs?|bottles?|cups?)(?![a-z]))/i;
 
 /** A bare number, with times, dates and counts left out. Only used in Expense mode. */
 function bareAmount(text: string): Found | null {
@@ -93,7 +99,7 @@ function bareAmount(text: string): Found | null {
     masked = masked.replace(pattern, (s) => "#".repeat(s.length));
   }
   const found: (Found & { score: number })[] = [];
-  for (const m of masked.matchAll(/(?<![\w.,#])(\d[\d.,]*|\.\d+)(k\b)?/gi)) {
+  for (const m of masked.matchAll(new RegExp(String.raw`(?<![\w.,#])${NUM}`, "gi"))) {
     const end = m.index + m[0].length;
     if (UNIT.test(masked.slice(end)) || /^(?:st|nd|rd|th)\b/i.test(masked.slice(end))) continue;
     const amount = toAmount(m[1], m[2]);
