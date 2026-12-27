@@ -12,6 +12,7 @@ import {
   Plus,
   Sparkles,
   Target,
+  Trash2,
 } from "lucide-react";
 import { TONE_HEX } from "@/lib/seed";
 import { newId, usePlanner } from "@/lib/store";
@@ -159,6 +160,7 @@ export function PlansView() {
     setWeekPlan,
     moveWeekPlanChip,
     togglePacked,
+    showToast,
   } = usePlanner();
   const [subTab, setSubTab] = useState<"goals" | "trips" | "week" | "review">("goals");
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -216,6 +218,30 @@ export function PlansView() {
   const moveChip = (id: string, title: string, to: string) => {
     moveWeekPlanChip(id, to);
     announce(`${title} moved to ${WEEKDAY_SHORT[weekdayIndex(to)]} ${formatDayMonth(to)}`);
+  };
+
+  // Undo adds to the list as it is by then, not as it was
+  const planNow = useRef(state.weekPlan);
+  useLayoutEffect(() => {
+    planNow.current = state.weekPlan;
+  }, [state.weekPlan]);
+
+  const removeChip = (chip: WeekChip, day: string) => {
+    setMovingChipId(null);
+    setWeekPlan(day, (state.weekPlan[day] ?? []).filter((c) => c.id !== chip.id));
+    announce(`${chip.t} removed`);
+    showToast({
+      title: "Plan removed",
+      subtitle: chip.t,
+      tone: "coral",
+      icon: "check",
+      action: { label: "Undo", run: () => setWeekPlan(day, [...(planNow.current[day] ?? []), chip]) },
+    });
+  };
+
+  const renameChip = (chip: WeekChip, day: string, title: string) => {
+    if (!title.trim() || title.trim() === chip.t) return;
+    setWeekPlan(day, (state.weekPlan[day] ?? []).map((c) => (c.id === chip.id ? { ...c, t: title.trim() } : c)));
   };
 
   const addWeekChip = (e: React.FormEvent) => {
@@ -943,7 +969,7 @@ export function PlansView() {
                 <div>
                   <h2 className="dl-label">This week</h2>
                   <p className="text-[12px] text-[var(--dl-ink-2)]">
-                    {weekPlanCount} {weekPlanCount === 1 ? "plan" : "plans"} · drag a chip, or tap it, to move it
+                    {weekPlanCount} {weekPlanCount === 1 ? "plan" : "plans"} · drag a chip to move it, or tap it to change it
                   </p>
                 </div>
               </div>
@@ -1050,13 +1076,18 @@ export function PlansView() {
                           data-chip={item.id}
                           role="button"
                           tabIndex={0}
-                          aria-label={`${item.t}, ${col.day}. Left and right arrow keys move it, Enter lists the days`}
+                          aria-label={`${item.t}, ${col.day}. Left and right arrow keys move it, Enter opens its options, Delete removes it`}
                           aria-expanded={movingChipId === item.id}
                           onClick={() => setMovingChipId(movingChipId === item.id ? null : item.id)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
                               setMovingChipId(movingChipId === item.id ? null : item.id);
+                              return;
+                            }
+                            if (e.key === "Delete" || e.key === "Backspace") {
+                              e.preventDefault();
+                              removeChip(item, col.key);
                               return;
                             }
                             if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -1086,28 +1117,50 @@ export function PlansView() {
                           <span className="truncate">{item.t}</span>
                         </div>
                         {movingChipId === item.id && (
-                          <select
-                            aria-label={`Move ${item.t} to`}
-                            value={col.key}
-                            onChange={(e) => {
-                              setMovingChipId(null);
-                              refocusChip.current = { id: item.id, old: document.querySelector(`[data-chip="${CSS.escape(item.id)}"]`) };
-                              moveChip(item.id, item.t, e.target.value);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key !== "Escape") return;
-                              setMovingChipId(null);
-                              // The chip stays put, so focus it straight away
-                              document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(item.id)}"]`)?.focus();
-                            }}
-                            className="dl-input mt-1 h-8 w-full cursor-pointer text-[12px]"
-                          >
-                            {weekPlan.map((d) => (
-                              <option key={d.key} value={d.key}>
-                                {d.day} {d.num}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="mt-1 space-y-1">
+                            <input
+                              aria-label={`Rename ${item.t}`}
+                              defaultValue={item.t}
+                              onBlur={(e) => renameChip(item, col.key, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.currentTarget.blur();
+                              }}
+                              className="dl-input h-8 w-full text-[12px]"
+                            />
+                            <div className="flex items-center gap-1">
+                              <select
+                                aria-label={`Move ${item.t} to`}
+                                value={col.key}
+                                onChange={(e) => {
+                                  setMovingChipId(null);
+                                  refocusChip.current = { id: item.id, old: document.querySelector(`[data-chip="${CSS.escape(item.id)}"]`) };
+                                  moveChip(item.id, item.t, e.target.value);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key !== "Escape") return;
+                                  setMovingChipId(null);
+                                  // The chip stays put, so focus it straight away
+                                  document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(item.id)}"]`)?.focus();
+                                }}
+                                className="dl-input h-8 min-w-0 flex-1 cursor-pointer text-[12px]"
+                              >
+                                {weekPlan.map((d) => (
+                                  <option key={d.key} value={d.key}>
+                                    {d.day} {d.num}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item.t}`}
+                                title="Remove"
+                                onClick={() => removeChip(item, col.key)}
+                                className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-coral)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         )}
                         </div>
                       ))}

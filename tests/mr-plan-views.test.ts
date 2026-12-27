@@ -1,8 +1,8 @@
-import { createElement, type ComponentType } from "react";
+import { createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { rollTo } from "../src/lib/day";
-import { createEmptyState } from "../src/lib/seed";
+import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { BillItem, CalendarEvent, PlannerState } from "../src/lib/types";
 import { buildItems } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
@@ -13,6 +13,11 @@ vi.mock("@/lib/store", async (load) => ({
   ...(await load<typeof import("../src/lib/store")>()),
   usePlanner: () => shown.planner,
 }));
+// There is no page to read aloud to
+vi.mock("@/components/shared/announce", async (load) => ({
+  ...(await load<typeof import("../src/components/shared/announce")>()),
+  announce: () => {},
+}));
 
 const TODAY = "2026-12-27";
 
@@ -22,13 +27,41 @@ function page(View: ComponentType, state: PlannerState) {
   return html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|").replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
 }
 
+/** What the page asked of the planner: [action, ...arguments]. */
+let asked: unknown[][] = [];
+
 function markup(View: ComponentType, state: PlannerState) {
-  // Every action the page asks for does nothing
+  asked = [];
   shown.planner = new Proxy({ state, todayKey: state.currentDate, greetName: "" } as Record<string, unknown>, {
-    get: (known, name: string) => (name in known ? known[name] : () => {}),
+    get: (known, name: string) => (name in known ? known[name] : (...args: unknown[]) => void asked.push([name, ...args])),
   });
   return renderToStaticMarkup(createElement(View));
 }
+
+type El = ReactElement<Record<string, unknown> & { children?: ReactNode }>;
+const elements = (node: ReactNode): El[] =>
+  Array.isArray(node) ? node.flatMap(elements) : isValidElement(node) ? [node as El, ...elements((node as El).props.children)] : [];
+const words = (node: ReactNode): string =>
+  Array.isArray(node) ? node.map(words).join("") : isValidElement(node) ? words((node as El).props.children) : typeof node === "boolean" ? "" : String(node ?? "");
+
+/** Uses the page's own handlers, one step per render, and returns the page as it is after them. */
+function drive(View: () => ReactNode, state: PlannerState, ...steps: ((find: (match: (el: El) => boolean) => El) => void)[]) {
+  let step = 0;
+  return markup(() => {
+    const tree = View();
+    const find = (match: (el: El) => boolean) => {
+      const el = elements(tree).find(match);
+      if (!el) throw new Error(`step ${step}: not on the page`);
+      return el;
+    };
+    if (step < steps.length) steps[step++](find);
+    return tree;
+  }, state);
+}
+const click = (match: (el: El) => boolean) => (find: (match: (el: El) => boolean) => El) =>
+  (find(match).props.onClick as (e: object) => void)({ stopPropagation() {}, preventDefault() {} });
+const button = (label: string) => (el: El) =>
+  typeof el.props.onClick === "function" && (el.props["aria-label"] === label || words(el) === label);
 
 describe("Plans without a goal", () => {
   it("offers a new goal, and nothing to open that has no id", () => {
@@ -112,5 +145,29 @@ describe("Bills in the Calendar", () => {
     expect(onDec28(rollTo(paid, "2027-01-01"))).toMatchObject({ tickable: false, meta: "All day · Bill · Paid" });
     const missed = onDec28(rollTo(planner({}), "2027-01-01"));
     expect(missed).toMatchObject({ done: false, tickable: false, meta: "All day · Bill · Not paid" });
+  });
+});
+
+describe("A plan in This week", () => {
+  const chips = [{ id: "w1", t: "Long run", c: "#3451e8" }, { id: "w2", t: "Call the bank", c: "#3451e8" }];
+  const state = { ...createEmptyState(TODAY), weekPlan: { [TODAY]: chips } };
+  const chip = (el: El) => el.props["data-chip"] === "w1";
+  const thisWeek = click((el) => el.props.role === "tab" && words(el) === "This week");
+
+  it("can be removed, and Undo brings it back", () => {
+    drive(PlansView, state, thisWeek, click(chip), click(button("Remove Long run")));
+    expect(asked[0]).toEqual(["setWeekPlan", TODAY, [chips[1]]]);
+    const toast = asked.find(([name]) => name === "showToast")![1] as { action: { run: () => void } };
+    toast.action.run();
+    expect(asked.at(-1)).toEqual(["setWeekPlan", TODAY, expect.arrayContaining([chips[0]])]);
+  });
+
+  it("can be renamed, but not to nothing", () => {
+    const type = (value: string) => (find: (match: (el: El) => boolean) => El) =>
+      (find((el) => el.props["aria-label"] === "Rename Long run").props.onBlur as (e: object) => void)({ target: { value } });
+    drive(PlansView, state, thisWeek, click(chip), type("Long run 16k "));
+    expect(asked).toEqual([["setWeekPlan", TODAY, [{ ...chips[0], t: "Long run 16k" }, chips[1]]]]);
+    drive(PlansView, state, thisWeek, click(chip), type("  "));
+    expect(asked).toEqual([]);
   });
 });
