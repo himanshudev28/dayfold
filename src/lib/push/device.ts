@@ -303,7 +303,10 @@ async function refreshAll(uid: string, state: PlannerState, deadline: number) {
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) return;
   const subscription = await registration.pushManager.getSubscription();
-  if (slot && subscription?.endpoint === mine.endpoint) return;
+  // Nothing arrives at one made with an earlier key of this site. Older browsers do not tell the key
+  const key = subscription?.options?.applicationServerKey;
+  const sameKey = !key || String(new Uint8Array(key)) === String(keyBytes(PUBLIC_KEY));
+  if (slot && sameKey && subscription?.endpoint === mine.endpoint) return;
   await register(cloud, uid, slots, state, phoneKinds(getPrefs()), deadline);
 }
 
