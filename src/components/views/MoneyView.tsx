@@ -7,8 +7,8 @@ import { SPEND_CATEGORIES } from "@/lib/seed";
 import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
 import { addMonths, billDue, dueIn, paidUpTo } from "@/lib/bills";
-import { billLook } from "@/lib/items";
-import { CURRENCY, formatMoney, parseAmount } from "@/lib/money";
+import { billLook, jarSteps } from "@/lib/items";
+import { CURRENCY, formatMoney, monthBudget, parseAmount } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -35,7 +35,6 @@ const CATEGORY: Record<Category, { hex: string; tone: ToneKey }> = {
 };
 const CATEGORIES = Object.keys(CATEGORY) as Category[];
 
-const MONTH_BUDGET = 2400;
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 /** The 30-day strip, starting today. */
@@ -75,11 +74,12 @@ function donutSlices(byCategory: Record<Category, number>) {
 
 /** Six-month trend geometry, ending with this month. Months with nothing recorded get no point. */
 function spendTrend(state: PlannerState, todayKey: string) {
+  const budget = monthBudget(state);
   const months: string[] = [monthKey(todayKey)];
   while (months.length < 6) months.unshift(monthKey(addDays(`${months[0]}-01`, -1)));
   const totals = months.map((m) => monthSpend(state, m).total);
-  // Gridline step: 500, wider if a month runs past 2.5k
-  const step = Math.max(500, Math.ceil(Math.max(...totals) / 5 / 500) * 500);
+  // Gridline step: 500, wider if a month or the budget runs past 2.5k
+  const step = Math.max(500, Math.ceil(Math.max(budget, ...totals) / 5 / 500) * 500);
   const scale = 128.05 / (step * 5);
   const points = months.map((key, i) => ({
     key,
@@ -104,9 +104,9 @@ function spendTrend(state: PlannerState, todayKey: string) {
     average: known.length ? Math.round(known.reduce((s, p) => s + p.amount, 0) / known.length) : 0,
     gridLabels: Array.from({ length: 6 }, (_, i) => {
       const v = i * step;
-      return v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(1)}k`;
+      return v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step < 2000 ? 1 : 0)}k`;
     }),
-    budgetY: Math.round((166 - MONTH_BUDGET * scale) * 100) / 100,
+    budgetY: Math.round((166 - budget * scale) * 100) / 100,
   };
 }
 
@@ -129,6 +129,7 @@ export function MoneyView() {
   /** Bill whose row is under the pointer; its badge on the strip grows. */
   const [billHover, setBillHover] = useState<string | null>(null);
 
+  const budget = monthBudget(state);
   const spent = state.expenses.reduce((s, e) => s + e.amount, 0);
   const left = Math.max(0, state.dailyBudget - spent);
   const usedPct = Math.round((spent / state.dailyBudget) * 100);
@@ -144,7 +145,7 @@ export function MoneyView() {
   const biggest = slices.reduce((a, b) => (b.share > a.share ? b : a));
   const perDay = Math.round(thisMonth.total / fromKey(todayKey).getDate());
   const trend = spendTrend(state, todayKey);
-  const underPct = Math.round(((MONTH_BUDGET - monthSpent) / MONTH_BUDGET) * 100);
+  const underPct = Math.round(((budget - monthSpent) / budget) * 100);
   const strip = billStrip(todayKey);
   const daysUntil = (bill: (typeof state.bills)[number]) => billDue(bill, todayKey).days;
 
@@ -211,7 +212,13 @@ export function MoneyView() {
             icon={PieChart}
             tone="violet"
             title={`Where ${monthName} went`}
-            sub={`${formatMoney(monthSpent)} of ${formatMoney(MONTH_BUDGET)} budget · hover a slice`}
+            sub={`${formatMoney(monthSpent)} of ${formatMoney(budget)} budget · hover a slice`}
+            right={
+              <button type="button" onClick={() => setEditing({ kind: "budget" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Pencil className="h-3.5 w-3.5" />
+                Budget
+              </button>
+            }
           />
           <div
             className="flex flex-1 flex-col items-center justify-center gap-5 sm:flex-row lg:flex-col xl:flex-row"
@@ -257,7 +264,7 @@ export function MoneyView() {
                   <p className="mt-0.5 text-[11px] text-[var(--dl-ink-3)]">
                     {activeSlice
                       ? `${Math.round(activeSlice.share * 100)}% of spend`
-                      : `${formatMoney(MONTH_BUDGET)} budget`}
+                      : `${formatMoney(budget)} budget`}
                   </p>
                 </motion.div>
               </div>
@@ -282,7 +289,7 @@ export function MoneyView() {
           </div>
           <div className="mt-auto grid grid-cols-3 gap-2 pt-5">
             <StatTile tone="sun" label="Biggest" value={monthSpent ? `${Math.round(biggest.share * 100)}%` : "–"} sub={monthSpent ? biggest.name : "nothing yet"} />
-            <StatTile tone="green" label="Left" value={formatMoney(Math.max(0, MONTH_BUDGET - monthSpent))} sub="this month" />
+            <StatTile tone="green" label="Left" value={formatMoney(Math.max(0, budget - monthSpent))} sub="this month" />
             <StatTile tone="blue" label="Per day" value={formatMoney(perDay)} sub="on average" />
           </div>
         </div>
@@ -692,7 +699,7 @@ export function MoneyView() {
               />
               <line x1="44" x2="622" y1={trend.budgetY} y2={trend.budgetY} stroke="#e5486a" strokeWidth="1.5" strokeDasharray="6 6" />
               <text x="622" y={trend.budgetY - 6} textAnchor="end" fontSize="10.5" fontWeight="600" fill="#e5486a">
-                Budget {formatMoney(MONTH_BUDGET)}
+                Budget {formatMoney(budget)}
               </text>
               {month !== null && (
                 <line
@@ -712,7 +719,7 @@ export function MoneyView() {
                     cy={m.y}
                     r={month === i ? 8 : 5}
                     fill="var(--dl-surface)"
-                    stroke={m.amount > MONTH_BUDGET ? "#e5486a" : "#7c5cff"}
+                    stroke={m.amount > budget ? "#e5486a" : "#7c5cff"}
                     strokeWidth="3"
                     style={{ transition: "r 0.2s cubic-bezier(0.34,1.56,0.64,1)" }}
                   />}
@@ -753,10 +760,10 @@ export function MoneyView() {
                 <p className="text-[15px] font-semibold tabular-nums">{trend.points[month].amount ? formatMoney(trend.points[month].amount) : "No data"}</p>
                 <p
                   className="text-[11px] whitespace-nowrap"
-                  style={{ color: trend.points[month].amount > MONTH_BUDGET ? "#ff8fa6" : "#7fe3bd" }}
+                  style={{ color: trend.points[month].amount > budget ? "#ff8fa6" : "#7fe3bd" }}
                 >
                   {trend.points[month].amount
-                    ? `${formatMoney(Math.abs(MONTH_BUDGET - trend.points[month].amount))} ${trend.points[month].amount > MONTH_BUDGET ? "over" : "under"}`
+                    ? `${formatMoney(Math.abs(budget - trend.points[month].amount))} ${trend.points[month].amount > budget ? "over" : "under"}`
                     : "Nothing recorded"}
                 </p>
               </div>
@@ -950,7 +957,7 @@ function Jar({
         </p>
       </div>
       <div className="mt-auto flex gap-2 pt-4">
-        {[25, 100].map((n) => (
+        {jarSteps(jar).map((n) => (
           <button
             key={n}
             type="button"

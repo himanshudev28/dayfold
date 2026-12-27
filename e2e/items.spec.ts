@@ -48,12 +48,12 @@ test("a fresh planner: my own bill, jar and birthday, changed, deleted and broug
   await page.getByRole("button", { name: "Edit: Cycle" }).click();
   const other = await page.context().newPage();
   await other.goto("/#money");
-  await other.getByRole("button", { name: "+₹100" }).click();
+  await other.getByRole("button", { name: "+₹250" }).click();
   await settle(other);
   await other.close();
   await form(page).getByLabel("Name").fill("New cycle");
   await add(page, "Save");
-  await expect(page.getByText("₹5,100 of ₹20,000")).toBeVisible();
+  await expect(page.getByText("₹5,250 of ₹20,000")).toBeVisible();
 
   await goTo(page, "Family");
   await page.getByRole("button", { name: "Add", exact: true }).first().click();
@@ -71,7 +71,7 @@ test("a fresh planner: my own bill, jar and birthday, changed, deleted and broug
   await settle(page);
   const state = await saved(page);
   expect(state.bills).toHaveLength(1);
-  expect(state.savingsJars[0]).toMatchObject({ name: "New cycle", target: 20000, saved: 5100 });
+  expect(state.savingsJars[0]).toMatchObject({ name: "New cycle", target: 20000, saved: 5250 });
   expect(state.birthdays[0].gifts).toHaveLength(2);
   await page.reload();
   await expect(page.getByRole("button", { name: "Edit: Asha's birthday" })).toBeVisible();
@@ -140,15 +140,98 @@ for (const theme of ["light", "dark"] as const) {
     await fits("block");
     await page.getByRole("button", { name: /^Edit: / }).first().click();
     await fits("task");
-    for (const [hash, button, name] of [["money", "Add bill", "bill"], ["money", "Add a savings jar", "jar"], ["family", "Edit: Ana's birthday", "birthday"]]) {
+    for (const [hash, button, name] of [["money", "Add bill", "bill"], ["money", "Add a savings jar", "jar"], ["family", "Edit: Ana's birthday", "birthday"],
+      ["money", "Budget", "budget"], ["family", "Edit: Rosa", "member"], ["family", "Edit: Uncle Ravi", "contact"], ["family", "Edit: Monty", "plant"],
+    ]) {
       await page.goto(`/#${hash}`);
-      await page.getByRole("button", { name: button }).click();
+      await page.getByRole("button", { name: button, exact: true }).click();
       await fits(name);
     }
-    for (const hash of ["today", "calendar", "money", "family"]) {
+    for (const hash of ["today", "calendar", "money", "family", "plans", "journal"]) {
       await page.goto(`/#${hash}`);
       await page.waitForTimeout(500);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), hash).toBeLessThanOrEqual(0);
     }
   });
 }
+
+test("my own budget, family member, contact, plant, goal and entry", async ({ page }) => {
+  await seedPlanner(page, createEmptyState(today));
+  await open(page);
+
+  await goTo(page, "Money");
+  await page.getByRole("button", { name: "Budget", exact: true }).click();
+  await expect(form(page).getByLabel("For the month")).toBeFocused();
+  await form(page).getByLabel("For the month").fill("45,000");
+  await form(page).getByLabel("For a day").fill("");
+  await add(page, "Save");
+  await expect(form(page).getByRole("alert")).toContainText("Write both as numbers");
+  await form(page).getByLabel("For a day").fill("900");
+  await add(page, "Save");
+  await expect(page.getByText("₹0 of ₹45,000 budget")).toBeVisible();
+  await expect(page.getByText("₹0 spent of ₹900 a day")).toBeVisible();
+
+  await goTo(page, "Family");
+  await page.getByRole("button", { name: "Add a family member" }).click();
+  await form(page).getByLabel("Name").fill("Asha");
+  await form(page).getByLabel("Who they are").fill("Sister");
+  await add(page, "Add family member");
+  await expect(page.getByRole("button", { name: "Edit: Asha" })).toBeVisible();
+  await page.getByRole("button", { name: "Edit: You" }).click();
+  await expect(form(page).getByRole("button", { name: /^Delete/ })).toHaveCount(0);
+  await form(page).getByRole("button", { name: "Close" }).click();
+  await expect(form(page)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Add a contact" }).click();
+  await form(page).getByLabel("Name").fill("Nani");
+  await form(page).getByLabel(/^Call/).selectOption("7");
+  await form(page).getByLabel("Last call").fill("2099-01-01");
+  await add(page, "Add contact");
+  await expect(form(page).getByRole("alert")).toHaveText("Pick today or an earlier day.");
+  await form(page).getByLabel("Last call").fill(today);
+  await add(page, "Add contact");
+  await expect(page.getByRole("button", { name: "Nani, called today. Mark as called" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add a plant" }).click();
+  await form(page).getByLabel("Name").fill("Tulsi");
+  await form(page).getByLabel(/^Water/).selectOption("2");
+  await add(page, "Add plant");
+  await expect(page.getByText("Water in 2 days")).toBeVisible();
+  await page.getByRole("button", { name: "Edit: Tulsi" }).click();
+  await add(page, "Delete plant");
+  await expect(page.getByText("No plants yet.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "Water Tulsi" })).toBeVisible();
+
+  await goTo(page, "Plans");
+  await page.getByRole("button", { name: "New goal" }).click();
+  await page.getByLabel("Goal title").fill("Run");
+  await page.getByLabel("Goal title").press("Enter");
+  await page.getByRole("button", { name: /^0% Run/ }).click();
+  await page.getByRole("button", { name: "Edit goal" }).click();
+  await expect(page.getByRole("dialog", { name: "Edit goal" })).toBeVisible();
+  const goal = page.getByRole("dialog", { name: "Edit goal" });
+  await goal.getByLabel("Title").fill("Run a half marathon");
+  await goal.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Run a half marathon").first()).toBeVisible();
+
+  await goTo(page, "Journal");
+  await page.getByRole("button", { name: "Write", exact: true }).click();
+  await page.getByLabel("Entry title").fill("Quiet day");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Edit: Quiet day" }).click();
+  await form(page).getByLabel("Text").fill("Rain all day.");
+  await form(page).getByLabel("Tags").fill("Home, #rain");
+  await add(page, "Save");
+  await expect(page.getByRole("article").getByText("Rain all day.")).toBeVisible();
+
+  await settle(page);
+  await page.reload();
+  const state = await saved(page);
+  expect(state).toMatchObject({ monthBudget: 45000, dailyBudget: 900 });
+  expect(state.family[1]).toMatchObject({ name: "Asha", role: "Sister" });
+  expect(state.contacts[0]).toMatchObject({ name: "Nani", everyDays: 7, daysSince: 0 });
+  expect(state.plants[0]).toMatchObject({ name: "Tulsi", everyDays: 2, daysUntilWater: 2 });
+  expect(state.goals[0]).toMatchObject({ title: "Run a half marathon" });
+  expect(state.journalEntries[0]).toMatchObject({ title: "Quiet day", body: "Rain all day.", tags: ["home", "rain"], dateKey: today });
+});

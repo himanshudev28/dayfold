@@ -76,8 +76,8 @@ service cloud.firestore {
               && map_('packed') && map_('unscheduled') && map_('weeklyReviews')
             : name == 'health' ? shaped(['exercises', 'plannedMeals', 'waterGoal', 'stepsGoal'])
               && map_('exercises') && map_('plannedMeals') && number_('waterGoal') && number_('stepsGoal')
-            : name == 'money' ? shaped(['bills', 'jars', 'monthBaseline', 'budget'])
-              && map_('bills') && map_('jars') && map_('monthBaseline') && number_('budget')
+            : name == 'money' ? shaped(['bills', 'jars', 'monthBaseline', 'budget', 'monthBudget'])
+              && map_('bills') && map_('jars') && map_('monthBaseline') && number_('budget') && number_('monthBudget')
             : name == 'home' ? shaped(['family', 'chores', 'birthdays', 'shared', 'groceries',
                                        'contacts', 'plants'])
               && map_('family') && map_('chores') && map_('birthdays') && map_('shared')

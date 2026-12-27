@@ -23,3 +23,7 @@ export function parseAmount(text: string) {
   else if (/^\d*,\d{1,2}$/.test(t)) t = t.replace(",", ".");
   return /^(\d+\.?\d{0,2}|\.\d{1,2})$/.test(t) ? parseFloat(t) : 0;
 }
+
+/** The month's budget until one is set. */
+const MONTH_BUDGET = 2400;
+export const monthBudget = (state: { monthBudget?: number }) => state.monthBudget ?? MONTH_BUDGET;

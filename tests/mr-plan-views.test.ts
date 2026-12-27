@@ -262,8 +262,15 @@ describe("Needs attention", () => {
   it("lists the chores you add yourself, and only yours", () => {
     const chore = (id: string, text: string, assigneeId: string) => ({ id, text, assigneeId, list: "chores" as const, done: false });
     const fresh = createEmptyState(TODAY);
-    const state = { ...fresh, sharedLists: [chore("x1", "Buy light bulbs", fresh.family[0].id), chore("x2", "Mow the lawn", "sam")] };
+    const sam = { ...fresh.family[0], id: "sam", name: "Sam" };
+    const state = {
+      ...fresh,
+      family: [...fresh.family, sam],
+      sharedLists: [chore("x1", "Buy light bulbs", fresh.family[0].id), chore("x2", "Mow the lawn", "sam")],
+    };
     expect(titles(markup(NeedsAttention, state))).toEqual(["Buy light bulbs"]);
+    // Sam's come to you once Sam is no longer in the family
+    expect(titles(markup(NeedsAttention, { ...state, family: fresh.family }))).toEqual(["Buy light bulbs", "Mow the lawn"]);
     expect(page(NeedsAttention, fresh)).toContain("All clear.");
   });
 

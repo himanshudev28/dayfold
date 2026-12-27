@@ -1,9 +1,15 @@
-/** Deleting a task, a calendar event, a journal entry, a bill, a jar or a birthday, and putting it back. No React, no storage. */
+/** Deleting an item of any of these lists, and putting it back. No React, no storage. */
+import { diffDays } from "./dates";
 import { rollBirthday } from "./day";
-import type { BillItem, BirthdayItem, CalendarEvent, JournalEntry, PlannerState, SavingsJar, TaskItem } from "./types";
+import type {
+  BillItem, BirthdayItem, CalendarEvent, ContactBubble, FamilyMember, GoalExtras, GoalItem, JournalEntry, PlannerState, PlantItem, SavingsJar, TaskItem,
+} from "./types";
 
-type Item = TaskItem | CalendarEvent | JournalEntry | BillItem | SavingsJar | BirthdayItem;
-type List = "tasks" | "laterTasks" | "calendarEvents" | "journalEntries" | "bills" | "savingsJars" | "birthdays";
+type Item =
+  | TaskItem | CalendarEvent | JournalEntry | BillItem | SavingsJar | BirthdayItem | FamilyMember | ContactBubble | PlantItem | GoalItem;
+type List =
+  | "tasks" | "laterTasks" | "calendarEvents" | "journalEntries" | "bills" | "savingsJars" | "birthdays"
+  | "family" | "contacts" | "plants" | "goals";
 
 export interface RemovedItem {
   list: List;
@@ -13,8 +19,10 @@ export interface RemovedItem {
   timed: boolean;
   /** The Calendar's own entries for a bill or a birthday, which go with it. */
   events?: CalendarEvent[];
-  /** The day a birthday was counted down from. */
+  /** The day a birthday, a call or a watering was counted from. */
   day?: string;
+  /** What else was kept for a goal. */
+  extras?: Partial<GoalExtras>;
 }
 
 /** Bills and birthdays are only mirrored in the calendar: their day would mark them again at once. */
@@ -57,8 +65,24 @@ function takeWithEvents(state: PlannerState, list: "bills" | "birthdays", id: st
   };
 }
 
-export function removeOwn(state: PlannerState, kind: "bill" | "jar" | "birthday", id: string) {
+export type OwnKind = "bill" | "jar" | "birthday" | "member" | "contact" | "plant" | "goal";
+
+/** The first in the family is whose planner this is. */
+export const canDeleteMember = (state: PlannerState, id: string) => state.family[0]?.id !== id;
+
+export function removeOwn(state: PlannerState, kind: OwnKind, id: string): { state: PlannerState; removed: RemovedItem } | null {
   if (kind === "jar") return take(state, "savingsJars", id);
+  if (kind === "member") return canDeleteMember(state, id) ? take(state, "family", id) : null;
+  if (kind === "contact" || kind === "plant") {
+    const result = take(state, kind === "contact" ? "contacts" : "plants", id);
+    return result && { ...result, removed: { ...result.removed, day: state.currentDate } };
+  }
+  if (kind === "goal") {
+    const result = take(state, "goals", id);
+    if (!result) return null;
+    const { [id]: extras, ...goalExtras } = state.goalExtras;
+    return { state: { ...result.state, goalExtras }, removed: { ...result.removed, extras } };
+  }
   if (kind === "bill") {
     const bill = state.bills.find((b) => b.id === id);
     return bill ? takeWithEvents(state, "bills", id, (e) => mirrorsBill(e, bill)) : null;
@@ -68,12 +92,17 @@ export function removeOwn(state: PlannerState, kind: "bill" | "jar" | "birthday"
 }
 
 /** Undo: the item goes back where it was, unless a sync has already brought it back. */
-export function restoreItem(state: PlannerState, { list, item, at, timed, events = [], day }: RemovedItem): PlannerState {
+export function restoreItem(state: PlannerState, { list, item, at, timed, events = [], day, extras }: RemovedItem): PlannerState {
   // A scheduled task may have been ticked elsewhere, which moves it to the other list
   const here: Item[] = list === "tasks" || list === "laterTasks" ? [...state.tasks, ...state.laterTasks] : state[list];
   if (here.some((x) => x.id === item.id)) return state;
   const items: Item[] = [...state[list]];
-  const back = list === "birthdays" && day ? rollBirthday(item as BirthdayItem, day, state.currentDate) : item;
+  const gap = day ? diffDays(day, state.currentDate) : 0;
+  const back =
+    list === "birthdays" && day ? rollBirthday(item as BirthdayItem, day, state.currentDate)
+    : list === "contacts" ? { ...(item as ContactBubble), daysSince: (item as ContactBubble).daysSince + gap }
+    : list === "plants" ? { ...(item as PlantItem), daysUntilWater: (item as PlantItem).daysUntilWater - gap }
+    : item;
   items.splice(Math.min(at, items.length), 0, back);
   const { focusTimer } = state;
   const missing = events.filter((e) => !state.calendarEvents.some((x) => x.id === e.id));
@@ -81,6 +110,7 @@ export function restoreItem(state: PlannerState, { list, item, at, timed, events
     ...state,
     ...(missing.length && { calendarEvents: [...state.calendarEvents, ...missing] }),
     [list]: items,
+    ...(extras && { goalExtras: { ...state.goalExtras, [item.id]: extras } }),
     // Unless another task was picked meanwhile
     ...(timed && focusTimer.taskId === null && { focusTimer: { ...focusTimer, taskId: item.id } }),
   };

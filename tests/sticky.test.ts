@@ -1,6 +1,6 @@
 /* The Sticky list: its rules, loading, backups, and how it travels between devices. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { diffDocs, mergeDocs } from "../src/lib/cloud/merge";
+import { diffDocs } from "../src/lib/cloud/merge";
 import { fromDocs, isUntouchedDemo, toDocs } from "../src/lib/cloud/shape";
 import {
   exportPlanner, importPlanner, PUSH_DELAY, readUserCopy, removeUserData, saveUserCopy, saveUserState, userKey,

@@ -754,7 +754,7 @@ export function NeedsAttention() {
   const rows = [
     ...state.plants.map(plantRow),
     ...state.bills.map(billRow),
-    ...state.sharedLists.filter((i) => i.list === "chores" && i.assigneeId === state.family[0]?.id).map(choreRow),
+    ...state.sharedLists.filter((i) => i.list === "chores" && !state.family.slice(1).some((m) => m.id === i.assigneeId)).map(choreRow),
     ...state.birthdays.map(birthdayRow),
     ...contacts.map(contactRow),
     ...state.trips.filter((t) => t.daysAway >= 0).sort(byDays).slice(0, 1).map(tripRow),

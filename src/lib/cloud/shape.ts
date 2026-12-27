@@ -241,6 +241,8 @@ export function toDocs(state: PlannerState): Docs {
     jars: encode(state.savingsJars, "jars"),
     monthBaseline: state.monthBaseline,
     budget: state.dailyBudget,
+    // Only once it is set, so nobody else's money document changes
+    ...(state.monthBudget !== undefined && { monthBudget: state.monthBudget }),
   });
   data("home", {
     family: encode(state.family, "family"),
@@ -456,6 +458,7 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     savingsJars: list(money, "jars"),
     monthBaseline: (money.monthBaseline ?? {}) as PlannerState["monthBaseline"],
     dailyBudget: money.budget as number,
+    monthBudget: money.monthBudget as number | undefined,
     family: list(home, "family"),
     turnChores: list(home, "chores"),
     birthdays: list<Obj & { on: string; born: number; gifts?: BirthdayItem["gifts"] }>(home, "birthdays").map(
@@ -494,6 +497,7 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
   };
   if (!slept) delete next.sleepSetOn;
   if (!gratitude) delete next.gratitudeRun;
+  if (next.monthBudget === undefined) delete next.monthBudget;
   return next;
 }
 

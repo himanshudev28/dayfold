@@ -20,7 +20,8 @@ import {
 import { usePlanner } from "@/lib/store";
 import { addDays } from "@/lib/dates";
 import { birthdayLabel } from "@/lib/day";
-import type { FamilyMember, PlantItem, ToneKey, TurnChore } from "@/lib/types";
+import { callEvery } from "@/lib/items";
+import type { ContactBubble, FamilyMember, PlantItem, ToneKey, TurnChore } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, toneGradient, ViewRoot } from "@/components/shared/Drawers";
 
@@ -29,9 +30,6 @@ type ListTab = (typeof LIST_TABS)[number];
 
 /** Icing colour per birthday, where it differs from the tone stored with it. */
 const CAKE_TONE: Record<string, ToneKey> = { bd1: "pink" };
-
-/** How often each person likes a call, in days. Drives the bubble size and pulse. */
-const CALL_EVERY: Record<string, number> = { c1: 4, c2: 14, c3: 30, c4: 21, c5: 7 };
 
 const WHEEL: { label: string; tone: ToneKey }[] = [
   { label: "Vacuum", tone: "blue" },
@@ -55,6 +53,19 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const turnOf = (name: string) => (name === "You" ? "Your turn" : `${name}'s turn`);
 
 function Avatar({ member, size, ring }: { member: FamilyMember; size: number; ring?: boolean }) {
+  const shadow = ring ? `0 0 0 2.5px var(--dl-surface), 0 0 0 4.5px var(--dl-tone-${member.tone})` : undefined;
+  if (!member.avatar) {
+    return (
+      <span
+        role="img"
+        aria-label={member.name}
+        className="flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
+        style={{ width: size, height: size, fontSize: size * 0.42, background: toneGradient(member.tone), boxShadow: shadow }}
+      >
+        {[...member.name][0]?.toUpperCase()}
+      </span>
+    );
+  }
   return (
     <img
       src={member.avatar}
@@ -64,9 +75,7 @@ function Avatar({ member, size, ring }: { member: FamilyMember; size: number; ri
         width: size,
         height: size,
         background: `var(--dl-soft-${member.tone})`,
-        boxShadow: ring
-          ? `0 0 0 2.5px var(--dl-surface), 0 0 0 4.5px var(--dl-tone-${member.tone})`
-          : undefined,
+        boxShadow: shadow,
       }}
     />
   );
@@ -106,7 +115,7 @@ export function FamilyView() {
   const nextBirthday = [...state.birthdays].sort((a, b) => a.daysLeft - b.daysLeft)[0];
   const cakeTone = (b: { id: string; tone: ToneKey }) => CAKE_TONE[b.id] ?? b.tone;
 
-  const callRatio = (c: { id: string; daysSince: number }) => c.daysSince / (CALL_EVERY[c.id] ?? 14);
+  const callRatio = (c: ContactBubble) => c.daysSince / callEvery(c);
   const overdue = state.contacts.filter((c) => callRatio(c) >= 1).length;
   const thirsty = state.plants.filter((p) => p.daysUntilWater <= 0).length;
 
@@ -145,6 +154,12 @@ export function FamilyView() {
             tone="coral"
             title="The family"
             sub={state.turnChores.length ? "Whose turn is it? Tap Pass when a job is done." : "No shared chores yet."}
+            right={
+              <button type="button" aria-label="Add a family member" onClick={() => setEditing({ kind: "member" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            }
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {family.map((m, i) => (
@@ -153,7 +168,8 @@ export function FamilyView() {
                 member={m}
                 index={i}
                 up={state.turnChores.filter((c) => c.currentId === m.id).length}
-                toDo={state.sharedLists.filter((c) => c.list === "chores" && !c.done && c.assigneeId === m.id).length}
+                toDo={state.sharedLists.filter((c) => c.list === "chores" && !c.done && memberById(c.assigneeId).id === m.id).length}
+                onEdit={() => setEditing({ kind: "member", id: m.id })}
               />
             ))}
           </div>
@@ -461,14 +477,20 @@ export function FamilyView() {
                   ? `Bubbles grow the longer it's been. ${overdue} would love a call.`
                   : "Bubbles grow the longer it's been. All caught up."
             }
+            right={
+              <button type="button" aria-label="Add a contact" onClick={() => setEditing({ kind: "contact" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            }
           />
           <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-3 py-5">
             {state.contacts.map((c) => {
               const size = Math.round(68 + 30 * Math.min(2.2, callRatio(c)));
               const since = c.daysSince === 0 ? "today" : plural(c.daysSince, "day");
               return (
+                <div key={c.id} className="relative shrink-0">
                 <motion.button
-                  key={c.id}
                   type="button"
                   title={`Tap when you've called ${c.name}`}
                   aria-label={`${c.name}, ${c.daysSince === 0 ? "called today" : `${since} since a call`}. Mark as called`}
@@ -493,10 +515,20 @@ export function FamilyView() {
                     {c.daysSince === 0 && <Check className="h-3 w-3" strokeWidth={3} />}
                   </span>
                 </motion.button>
+                <button
+                  type="button"
+                  aria-label={`Edit: ${c.name}`}
+                  title="Edit"
+                  onClick={() => setEditing({ kind: "contact", id: c.id })}
+                  className="absolute -top-1 -right-1 cursor-pointer rounded-full border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1.5 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+                </div>
               );
             })}
           </div>
-          {state.contacts.length > 0 && (
+          {state.contacts.some((c) => /^c\d$/.test(c.id)) && (
             <button
               type="button"
               title="Demo: move time forward three days"
@@ -523,7 +555,8 @@ export function FamilyView() {
                 : "Everyone's had a drink."
           }
           right={
-            state.plants.length > 0 && (
+            <>
+              {state.plants.some((p) => /^pl\d$/.test(p.id)) && (
               <button
                 type="button"
                 title="Demo: two days pass"
@@ -532,12 +565,17 @@ export function FamilyView() {
               >
                 Two days pass
               </button>
-            )
+              )}
+              <button type="button" aria-label="Add a plant" onClick={() => setEditing({ kind: "plant" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            </>
           }
         />
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {state.plants.map((p) => (
-            <PlantTile key={p.id} plant={p} onWater={() => waterPlant(p.id)} />
+            <PlantTile key={p.id} plant={p} onWater={() => waterPlant(p.id)} onEdit={() => setEditing({ kind: "plant", id: p.id })} />
           ))}
         </div>
       </div>
@@ -636,11 +674,13 @@ function MemberTile({
   index,
   up,
   toDo,
+  onEdit,
 }: {
   member: FamilyMember;
   index: number;
   up: number;
   toDo: number;
+  onEdit: () => void;
 }) {
   const [tilt, setTilt] = useState<{ x: number; y: number } | null>(null);
   return (
@@ -685,6 +725,15 @@ function MemberTile({
             background: `radial-gradient(180px circle at ${(tilt?.x ?? 0.5) * 100}% ${(tilt?.y ?? 0.5) * 100}%, var(--dl-glow), transparent 60%)`,
           }}
         />
+        <button
+          type="button"
+          aria-label={`Edit: ${member.name}`}
+          title="Edit"
+          onClick={onEdit}
+          className="absolute top-2 right-2 cursor-pointer rounded-md p-1.5 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
       </div>
     </motion.div>
   );
@@ -873,7 +922,7 @@ function Leaves({ kind, a, b }: { kind: PlantItem["kind"]; a: string; b: string 
   );
 }
 
-function PlantTile({ plant, onWater }: { plant: PlantItem; onWater: () => void }) {
+function PlantTile({ plant, onWater, onEdit }: { plant: PlantItem; onWater: () => void; onEdit: () => void }) {
   const [pouring, setPouring] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -884,6 +933,7 @@ function PlantTile({ plant, onWater }: { plant: PlantItem; onWater: () => void }
   const pot = POT[plant.kind];
 
   return (
+    <div className="relative">
     <motion.button
       type="button"
       aria-label={`Water ${plant.name}`}
@@ -896,7 +946,7 @@ function PlantTile({ plant, onWater }: { plant: PlantItem; onWater: () => void }
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setPouring(false), 1000);
       }}
-      className="relative flex cursor-pointer flex-col items-center rounded-[22px] px-2 pt-3 pb-3 text-center transition-colors"
+      className="relative flex h-full w-full cursor-pointer flex-col items-center rounded-[22px] px-2 pt-3 pb-3 text-center transition-colors"
       style={{ background: dry ? "var(--dl-thirsty)" : "var(--dl-surface-2)" }}
     >
       <div className="dl-plant-sway" style={{ animationDelay: "0.8s" }}>
@@ -944,9 +994,19 @@ function PlantTile({ plant, onWater }: { plant: PlantItem; onWater: () => void }
       </div>
       <span className="mt-1.5 flex items-center gap-1 text-[10.5px] text-[var(--dl-ink-3)]">
         <Droplets className="h-3 w-3" />
-        every {plant.everyDays} days
+        {plant.everyDays === 1 ? "every day" : `every ${plant.everyDays} days`}
       </span>
     </motion.button>
+      <button
+        type="button"
+        aria-label={`Edit: ${plant.name}`}
+        title="Edit"
+        onClick={onEdit}
+        className="absolute top-2 right-2 cursor-pointer rounded-md p-1.5 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+      >
+        <Pencil className="h-3.5 w-3.5" />
+      </button>
+    </div>
   );
 }
 

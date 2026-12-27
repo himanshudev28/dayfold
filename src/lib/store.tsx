@@ -44,7 +44,7 @@ import {
 } from "./day";
 import { CATEGORY_TONE, saveItem as save, type Editing, type ItemEdit } from "./items";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
-import { removeEntry, removeEvent, removeOwn, removeTask, restoreItem, type RemovedItem } from "./remove";
+import { removeEntry, removeEvent, removeOwn, removeTask, restoreItem, type OwnKind, type RemovedItem } from "./remove";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
   addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
@@ -94,8 +94,8 @@ interface PlannerContextValue {
   setEditing: (e: Editing | null) => void;
   /** Saves a form and closes it. */
   saveItem: (edit: ItemEdit) => void;
-  /** Deletes a bill, a savings jar or a birthday, with Undo. */
-  deleteOwn: (kind: "bill" | "jar" | "birthday", id: string) => void;
+  /** Deletes something of one's own, with Undo. */
+  deleteOwn: (kind: OwnKind, id: string) => void;
   toggleTheme: () => void;
   cycleWeather: () => void;
   resetDemo: () => void;
@@ -697,8 +697,11 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     deleteItem("Entry deleted", removeEntry(stateRef.current, id));
   }, [deleteItem]);
 
-  const deleteOwn = useCallback((kind: "bill" | "jar" | "birthday", id: string) => {
-    const title = { bill: "Bill deleted", jar: "Savings jar deleted", birthday: "Birthday deleted" }[kind];
+  const deleteOwn = useCallback((kind: OwnKind, id: string) => {
+    const title = {
+      bill: "Bill deleted", jar: "Savings jar deleted", birthday: "Birthday deleted", member: "Removed from the family",
+      contact: "Contact deleted", plant: "Plant deleted", goal: "Goal deleted",
+    }[kind];
     deleteItem(title, removeOwn(stateRef.current, kind, id));
   }, [deleteItem]);
 
@@ -709,7 +712,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     const v = edit.values;
     showToast({
       title: next ? (edit.id ? "Changes saved" : "Added") : "Not saved",
-      subtitle: next ? ("title" in v ? v.title : v.name) : "It was deleted in another window or on another device.",
+      subtitle: next ? ("title" in v ? v.title : "name" in v ? v.name : `${formatMoney(v.month)} a month, ${formatMoney(v.day)} a day`) : "It was deleted in another window or on another device.",
       tone: next ? "green" : "coral",
       icon: next ? "check" : "heart",
     });

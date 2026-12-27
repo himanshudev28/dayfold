@@ -11,9 +11,11 @@ import {
   Grid3x3,
   Heart,
   PenLine,
+  Pencil,
   Search,
   Sprout,
 } from "lucide-react";
+import { readTags } from "@/lib/items";
 import { usePlanner } from "@/lib/store";
 import { userKey } from "@/lib/cloud/copy";
 import { STORAGE_KEY } from "@/lib/persist";
@@ -153,7 +155,7 @@ export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) 
 };
 
 export function JournalView() {
-  const { state, owner, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, todayKey } = usePlanner();
+  const { state, owner, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, setEditing: openForm, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
@@ -217,7 +219,7 @@ export function JournalView() {
         <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
-      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} />
+      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} onEdit={(id) => openForm({ kind: "entry", id })} />
       <YearInPixels
         key={year}
         todayKey={todayKey}
@@ -620,11 +622,13 @@ function Entries({
   entries,
   onAdd,
   onDelete,
+  onEdit,
 }: {
   owner: string;
   entries: JournalEntry[];
   onAdd: (title: string, body: string, mood: Mood, tags: string[]) => void;
   onDelete: (id: string) => void;
+  onEdit: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useDraft(owner, ENTRY);
@@ -663,7 +667,7 @@ function Entries({
       title,
       body,
       mood,
-      [...new Set(tagText.split(",").map((t) => t.trim().replace(/^#/, "").toLowerCase()).filter(Boolean))]
+      readTags(tagText)
     );
     setDraft(null);
     setQuery("");
@@ -858,12 +862,23 @@ function Entries({
                     ))}
                     {/* An entry without text has nothing to open */}
                     {(whole || !entry.body) && (
+                      <button
+                        type="button"
+                        aria-label={`Edit: ${entry.title}`}
+                        title="Edit"
+                        onClick={() => onEdit(entry.id)}
+                        className="relative z-[1] -my-1 ml-auto cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
+                    )}
+                    {(whole || !entry.body) && (
                       <DeleteButton
                         name={entry.title}
                         others={() => otherCards(entry.id)}
                         last={() => toggleRef.current}
                         onDelete={() => onDelete(entry.id)}
-                        className="-my-1 ml-auto"
+                        className="-my-1"
                       />
                     )}
                   </div>

@@ -100,6 +100,7 @@ describe("rules", () => {
       ["data/plans", { goals: "x" }],
       ["data/health", { waterGoal: "8" }],
       ["data/money", { budget: {} }],
+      ["data/money", { monthBudget: "lots" }],
       ["data/home", { family: [] }],
       ["data/library", { spanishXp: "1" }],
       ["data/journal-2027", { entries: "x" }],

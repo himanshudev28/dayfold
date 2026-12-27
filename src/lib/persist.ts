@@ -285,6 +285,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   }),
   unscheduled: strings,
   dailyBudget: num,
+  monthBudget: optional(num),
   expenses,
   bills: items({
     id: str,
@@ -332,7 +333,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     assigneeId: str,
     done: bool,
   }),
-  contacts: items({ id: str, name: str, daysSince: num, tone }),
+  contacts: items({ id: str, name: str, daysSince: num, tone, everyDays: optional(num) }),
   plants: items({
     id: str,
     name: str,

@@ -4,8 +4,10 @@ import { buildItems } from "../src/components/views/CalendarView";
 import { billDue, paidUpTo, togglePaid } from "../src/lib/bills";
 import { fromDocs, toDocs } from "../src/lib/cloud/shape";
 import { rollTo } from "../src/lib/day";
-import { eventLength, freeStart, saveItem, type ItemEdit, type ItemValues } from "../src/lib/items";
-import { parseAmount } from "../src/lib/money";
+import {
+  callEvery, eventLength, freeStart, jarSteps, readTags, saveItem, type ItemEdit, type ItemValues,
+} from "../src/lib/items";
+import { monthBudget, parseAmount } from "../src/lib/money";
 import { nudgeCandidates } from "../src/lib/nudges";
 import { removeOwn, restoreItem } from "../src/lib/remove";
 import { eventMinutes, todaysEvents } from "../src/lib/schedule";
@@ -218,4 +220,71 @@ describe("delete, Undo and other devices", () => {
 
 it("amounts are read the way people here write them", () => {
   expect(["499", "₹1,20,000", "Rs. 250", "4.5", "abc", "-5"].map(parseAmount)).toEqual([499, 120000, 250, 4.5, 0, 0]);
+});
+
+describe("budget, family, contacts, plants, goals and entries", () => {
+  const start = () => createInitialState("2026-12-26");
+  const synced = (s: PlannerState) => fromDocs(structuredClone(toDocs(s)), createEmptyState(s.currentDate));
+
+  it("a budget is kept on this device and on the others, and is not there until it is set", () => {
+    expect(toDocs(start())["data/money"]).not.toHaveProperty("monthBudget");
+    expect("monthBudget" in synced(start())).toBe(false);
+    const s = save(start(), { kind: "budget", values: { month: 45000, day: 900 } });
+    for (const x of [s, synced(s)]) expect([monthBudget(x), x.dailyBudget]).toEqual([45000, 900]);
+    expect(monthBudget(start())).toBe(2400);
+  });
+
+  it("the quick buttons of a jar go with its goal; the demo's stay", () => {
+    const steps = (target: number) =>
+      jarSteps({ id: "x", name: "", subtitle: "", saved: 0, target, monthly: 0, tone: "sky", presets: [25, 100] });
+    expect([100, 3000, 20000, 500000].map(steps)).toEqual([[5], [25, 100], [250, 1000], [5000, 25000]]);
+    expect(start().savingsJars.map(jarSteps)).toEqual([[25, 100], [25, 100], [25, 100]]);
+  });
+
+  it("a family member can be added, changed and removed, but not the first one", () => {
+    let s = save(start(), { kind: "member", values: { name: "Asha", role: "Sister" } });
+    const asha = s.family.at(-1)!;
+    expect(asha).toMatchObject({ name: "Asha", role: "Sister", avatar: "", helpedCount: 0 });
+    s = save(s, { kind: "member", id: asha.id, values: { name: "Asha", role: "" } });
+    expect(synced(s).family.at(-1)).toEqual({ ...asha, role: "" });
+    const removed = removeOwn(s, "member", asha.id)!;
+    expect(removed.state.family).toHaveLength(4);
+    expect(restoreItem(removed.state, removed.removed).family).toEqual(s.family);
+    expect(removeOwn(s, "member", s.family[0].id)).toBeNull();
+  });
+
+  it("a contact and a plant are counted from the day given", () => {
+    let s = save(start(), { kind: "contact", values: { name: "Nani", everyDays: 7, last: "2026-12-20" } });
+    s = save(s, { kind: "plant", values: { name: "Tulsi", kind: "fern", everyDays: 2, last: "2026-12-25" } });
+    for (const x of [s, synced(s)]) {
+      expect(x.contacts.at(-1)).toMatchObject({ name: "Nani", daysSince: 6, everyDays: 7 });
+      expect(x.plants.at(-1)).toMatchObject({ name: "Tulsi", daysUntilWater: 1, everyDays: 2, kind: "fern" });
+    }
+    expect(s.contacts.map(callEvery)).toEqual([4, 14, 30, 21, 7, 7]);
+    const next = rollTo(s, "2026-12-28");
+    for (const [kind, list] of [["contact", "contacts"], ["plant", "plants"]] as const) {
+      const gone = removeOwn(s, kind, s[list].at(-1)!.id)!;
+      expect(restoreItem(rollTo(gone.state, "2026-12-28"), gone.removed)[list]).toEqual(next[list]);
+    }
+  });
+
+  it("a goal is changed with its steps kept, and Undo brings back all of it", () => {
+    const s = start();
+    const id = s.goals[0].id;
+    const values = { title: "Swim a whole mile", tagline: "Slowly", tone: "green" as const };
+    const next = save(s, { kind: "goal", id, values });
+    expect(next.goals[0]).toEqual({ ...s.goals[0], ...values, shortTitle: "Swim a whole m" });
+    expect(save(s, { kind: "goal", id, values: { ...values, title: s.goals[0].title } }).goals[0].shortTitle).toBe(s.goals[0].shortTitle);
+    const extra = { ...next, goalExtras: { ...next.goalExtras, [id]: { notes: "mine" } } };
+    const gone = removeOwn(extra, "goal", id)!;
+    expect([gone.state.goals.some((g) => g.id === id), id in gone.state.goalExtras]).toEqual([false, false]);
+    expect(restoreItem(gone.state, gone.removed)).toEqual(extra);
+  });
+
+  it("an entry keeps its day", () => {
+    const s = start();
+    const { id, date, dateKey } = s.journalEntries[1];
+    const values = { title: "Better", body: "New text", mood: "Low" as const, tags: readTags("Work, #Home, work, ") };
+    expect(save(s, { kind: "entry", id, values }).journalEntries[1]).toEqual({ id, date, dateKey, ...values, tags: ["work", "home"] });
+  });
 });

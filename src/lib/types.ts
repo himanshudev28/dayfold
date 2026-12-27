@@ -188,6 +188,7 @@ export interface FamilyMember {
   id: string;
   name: string;
   role: string;
+  /** A picture, or "" to show the first letter of the name. */
   avatar: string;
   tone: ToneKey;
   helpedCount: number;
@@ -229,6 +230,8 @@ export interface ContactBubble {
   name: string;
   daysSince: number;
   tone: ToneKey;
+  /** How often a call is due, in days. */
+  everyDays?: number;
 }
 
 export interface PlantItem {
@@ -381,6 +384,8 @@ export interface PlannerState {
   calendarEvents: CalendarEvent[];
   unscheduled: string[];
   dailyBudget: number;
+  /** Not there until it is set; see monthBudget in money.ts. */
+  monthBudget?: number;
   expenses: ExpenseItem[];
   bills: BillItem[];
   savingsJars: SavingsJar[];
