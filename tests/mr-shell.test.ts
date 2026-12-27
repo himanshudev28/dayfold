@@ -2,6 +2,7 @@
  * The shell's windows: the real components with a few lines of React and a
  * stand-in page, since there is no browser here.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /* ---------- React ---------- */
@@ -97,6 +98,7 @@ import { CloseDayModal, CommandPalette, LiveToast, QuickAddModal } from "../src/
 import { createInitialState } from "../src/lib/seed";
 
 /* ---------- the page ---------- */
+const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
 const TODAY = "2026-12-26";
 const nothing = () => {};
 let boxes: Map<string, Box>;
@@ -477,4 +479,17 @@ describe("Quick add and the command palette by keyboard", () => {
       expect(shortcuts).toEqual(["k"]);
     });
   }
+});
+
+/** The declarations of one rule in globals.css. */
+const rule = (selector: string) => css.split(`${selector} {`)[1]?.split("}")[0] ?? "";
+
+describe("typing on an iPhone", () => {
+  it("gives every text field the 16px that keeps the page from zooming in, but not the large title", () => {
+    const ios = css.split("@supports (-webkit-touch-callout: none) {")[1]?.split("\n}")[0] ?? "";
+    expect(ios).toContain(".dl :is(input, textarea, select):not(.dl-display) {");
+    expect(ios).toContain("font-size: 16px;");
+    // Inside a layer Tailwind's own text sizes would win
+    expect(css.lastIndexOf("\n}\n", css.indexOf("@supports (-webkit"))).toBeGreaterThan(css.lastIndexOf("@layer"));
+  });
 });
