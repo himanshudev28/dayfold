@@ -16,6 +16,7 @@ class El {
   dataset = {};
   data = "";
   value = "";
+  type = "text";
   clientWidth = 600;
   constructor(readonly nodeName: string) {}
   get tagName() {
@@ -39,6 +40,9 @@ class El {
   }
   set textContent(text: string) {
     this.childNodes = text ? [textNode(text)] : [];
+  }
+  set defaultValue(text: string) {
+    if (this.nodeName === "TEXTAREA") this.textContent = text;
   }
   set nodeValue(text: string) {
     this.data = text;
@@ -98,6 +102,7 @@ const textNode = (text: string) => Object.assign(new El("#text"), { nodeType: 3,
 const page = Object.assign(new El("#document"), {
   nodeType: 9,
   activeElement: null as El | null,
+  oninput: null, // so React listens for typing the usual way
   body: new El("BODY"),
   documentElement: new El("HTML"),
   createElement: (name: string) => new El(name.toUpperCase()),
@@ -195,4 +200,82 @@ describe("closing the reader while a PDF is still opening", async () => {
       expect(destroy).toHaveBeenCalledTimes(1);
     });
   }
+});
+
+describe("writing in the Journal", async () => {
+  const { JournalView } = await import("../src/components/views/JournalView");
+  const named = (label: string) => box.all().find((e) => e.attributes["aria-label"] === label)!;
+  const button = (text: string) => box.all().find((e) => e.nodeName === "BUTTON" && e.textContent === text)!;
+  /** What the browser would send React for something done to `target`. */
+  const send = async (target: El, type: string, more: object = {}) => {
+    const event = { type, target, bubbles: true, timeStamp: 1, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...more };
+    await act(async () => box.listeners[type]?.forEach((l) => l(event)));
+    return event;
+  };
+  const type = async (label: string, text: string) => {
+    named(label).value = text;
+    await send(named(label), "input");
+  };
+  const added = vi.fn();
+  const open = async (state = createEmptyState("2026-12-27")) => {
+    planner.value = { state, owner: "guest", todayKey: state.currentDate, addJournalEntry: added, saveGratitude: added, plantGardenSeed() {} };
+    await act(async () => root.render(createElement(JournalView, { key: "journal" })));
+    return state;
+  };
+  const leave = () => act(async () => root.render(null));
+
+  it("keeps an entry while you look at another page, until it is saved", async () => {
+    await open();
+    await send(button("Write"), "click");
+    await type("Entry title", "Lunch");
+    await type("Entry text", "A long story");
+    await leave();
+    expect(box.textContent).toBe("");
+    await open();
+    expect([named("Entry title").value, named("Entry text").value]).toEqual(["Lunch", "A long story"]);
+    await send(box.all().find((e) => e.nodeName === "FORM" && e.contains(named("Entry title")))!, "submit");
+    expect(added).toHaveBeenLastCalledWith("Lunch", "A long story", "Good", []);
+    await leave();
+    await open();
+    expect(named("Entry title")).toBeUndefined();
+    await leave();
+  });
+  it("keeps three good things over midnight and over a visit elsewhere", async () => {
+    await open();
+    await type("Good thing 1", "Typed at 23:59");
+    const next = { ...createEmptyState("2026-12-27"), currentDate: "2026-12-28" };
+    await open(next);
+    expect(named("Good thing 1").value).toBe("Typed at 23:59");
+    await leave();
+    await open(next);
+    expect(named("Good thing 1").value).toBe("Typed at 23:59");
+    expect(box.textContent).toContain("begun 27 Dec, not kept yet");
+    await send(button("Clear"), "click");
+    expect(named("Good thing 1").value).toBe("");
+    await leave();
+  });
+  it("goes from the title to the text with Enter, and saves nothing yet", async () => {
+    added.mockClear();
+    await open();
+    await send(button("Write"), "click");
+    const pressed = await send(named("Entry title"), "keydown", { key: "Enter", isComposing: false });
+    expect(pressed.defaultPrevented).toBe(true);
+    expect(page.activeElement).toBe(named("Entry text"));
+    expect(added).not.toHaveBeenCalled();
+    await leave();
+  });
+  it("opens a saved entry in place, and closes it again", async () => {
+    const state = createEmptyState("2026-12-27");
+    state.journalEntries = [{ id: "e1", date: "27 Dec", title: "A long day", body: "One.\nTwo.\nThree.", mood: "Good", tags: [] }];
+    await open(state);
+    const text = () => box.all().find((e) => e.nodeName === "P" && e.textContent === "One.\nTwo.\nThree.")!.attributes.class;
+    expect(text()).toContain("line-clamp-2");
+    await send(button("A long day"), "click");
+    expect(button("A long day").attributes["aria-expanded"]).toBe("true");
+    expect(text()).toContain("whitespace-pre-wrap");
+    expect(text()).not.toContain("line-clamp");
+    await send(button("A long day"), "click");
+    expect(text()).toContain("line-clamp-2");
+    await leave();
+  });
 });
