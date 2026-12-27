@@ -5,9 +5,7 @@ test("a new task can be added and ticked, and is still there after a reload", as
   const field = page.getByLabel("New task");
   await field.fill("Post the parcel");
   await field.press("Enter");
-  // Only the top three have a named tick box, so reach this one through its row
-  const row = page.getByText("Post the parcel", { exact: true }).first().locator("xpath=../..");
-  await row.getByRole("button").first().click();
+  await page.getByRole("button", { name: "Toggle Post the parcel" }).click();
   const task = async () => (await saved(page)).tasks.find((t: { title: string }) => t.title === "Post the parcel");
   await expect.poll(async () => (await task())?.done).toBe(true);
   await page.reload();
