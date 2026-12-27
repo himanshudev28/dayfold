@@ -912,6 +912,7 @@ export function TodayView() {
     setSelectedBlockId,
     toggleCalendarEvent,
     moveCalendarEvent,
+    setQuickAddOpen,
   } = usePlanner();
 
   const [newTask, setNewTask] = useState("");
@@ -1241,8 +1242,22 @@ export function TodayView() {
                 <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
               </div>
             )}
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(true)}
+              className="dl-btn-ghost inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold"
+            >
+              <Plus className="h-3 w-3" />
+              Add to today
+            </button>
           </div>
         </div>
+
+        {plan.length === 0 && (
+          <p className="mt-4 rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-4 text-center text-[13px] text-[var(--dl-ink-3)]">
+            Nothing planned yet. Add something with a time, such as &ldquo;Deep work at 3pm&rdquo;.
+          </p>
+        )}
 
         <DayTimeline
           blocks={state.blocks}
