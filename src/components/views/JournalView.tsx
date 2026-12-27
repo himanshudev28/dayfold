@@ -21,6 +21,7 @@ import { addDays, daysInMonth, diffDays, formatDayMonth, fromKey, isDateKey, toK
 import { useFollowToday } from "./useFollowToday";
 import type { JournalEntry } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import { DeleteButton } from "@/components/shared/DeleteButton";
 import { CARD, CardHead, CountUp, PageHead, StatTile, ViewRoot } from "@/components/shared/Drawers";
 
 type Mood = JournalEntry["mood"];
@@ -150,7 +151,7 @@ export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) 
 };
 
 export function JournalView() {
-  const { state, owner, saveGratitude, addJournalEntry, plantGardenSeed, todayKey } = usePlanner();
+  const { state, owner, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
@@ -214,7 +215,7 @@ export function JournalView() {
         <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
-      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} />
+      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} />
       <YearInPixels
         key={year}
         todayKey={todayKey}
@@ -614,10 +615,12 @@ function Entries({
   owner,
   entries,
   onAdd,
+  onDelete,
 }: {
   owner: string;
   entries: JournalEntry[];
   onAdd: (title: string, body: string, mood: Mood, tags: string[]) => void;
+  onDelete: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useDraft(owner, ENTRY);
@@ -663,6 +666,13 @@ function Entries({
     setOpen(false);
     toggleRef.current?.focus({ preventScroll: true });
   };
+
+  /** The first button of every other card. By id: a deleted card is still there while it fades out. */
+  const otherCards = (id: string) =>
+    shown.flatMap((e) => {
+      const first = e.id !== id && document.querySelector<HTMLElement>(`[data-entry="${CSS.escape(e.id)}"] button`);
+      return first ? [first] : [];
+    });
 
   return (
     <div className={CARD}>
@@ -794,6 +804,7 @@ function Entries({
               <motion.article
                 layout="position"
                 key={entry.id}
+                data-entry={entry.id}
                 initial={{ opacity: 0, y: 14 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96 }}
@@ -832,7 +843,7 @@ function Entries({
                       {entry.body}
                     </p>
                   )}
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span className="text-[12px] font-semibold" style={{ color: m.color }}>
                       {entry.mood}
                     </span>
@@ -841,6 +852,16 @@ function Entries({
                         #{t}
                       </span>
                     ))}
+                    {/* An entry without text has nothing to open */}
+                    {(whole || !entry.body) && (
+                      <DeleteButton
+                        name={entry.title}
+                        others={() => otherCards(entry.id)}
+                        last={() => toggleRef.current}
+                        onDelete={() => onDelete(entry.id)}
+                        className="-my-1 ml-auto"
+                      />
+                    )}
                   </div>
                 </div>
               </motion.article>

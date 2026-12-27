@@ -41,6 +41,7 @@ import {
   toggleHabit,
 } from "./day";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
+import { removeEntry, removeEvent, removeTask, restoreItem, type RemovedItem } from "./remove";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import {
   addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
@@ -110,6 +111,7 @@ interface PlannerContextValue {
   toggleStarTask: (id: string) => void;
   toggleSubtask: (taskId: string, subId: string) => void;
   addTask: (title: string, category?: string, duration?: string, date?: string) => void;
+  deleteTask: (id: string) => void;
   moveBlock: (id: string, newStartMin: number) => void;
   updateBlock: (id: string, patch: Partial<PlannerState["blocks"][number]>) => void;
   deleteBlock: (id: string) => void;
@@ -165,6 +167,7 @@ interface PlannerContextValue {
     mood: PlannerState["journalEntries"][number]["mood"],
     tags: string[]
   ) => void;
+  deleteJournalEntry: (id: string) => void;
   plantGardenSeed: () => void;
   addCalendarEvent: (
     title: string,
@@ -173,6 +176,8 @@ interface PlannerContextValue {
     kind: "event" | "task",
     time?: string
   ) => void;
+  /** Does nothing for an event that mirrors a bill or a birthday. */
+  deleteCalendarEvent: (eventId: string) => void;
   moveCalendarEvent: (eventId: string, newDate: string) => void;
   toggleCalendarEvent: (eventId: string) => void;
   scheduleUnscheduled: (title: string, date: string) => void;
@@ -648,6 +653,41 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     },
     [setState, showToast, todayKey]
   );
+
+  /** Shows what was deleted, with an Undo. XP that was earned with it stays. */
+  const deleteItem = useCallback(
+    (title: string, result: { state: PlannerState; removed: RemovedItem } | null) => {
+      if (!result) return;
+      setState(result.state);
+      showToast({
+        title,
+        subtitle: result.removed.item.title,
+        tone: "coral",
+        icon: "heart",
+        action: {
+          label: "Undo",
+          run: () => {
+            setState((s) => restoreItem(s, result.removed));
+            setToast(null);
+          },
+        },
+      });
+    },
+    [setState, showToast]
+  );
+
+  const deleteTask = useCallback((id: string) => {
+    deleteItem("Task deleted", removeTask(stateRef.current, id));
+  }, [deleteItem]);
+
+  const deleteCalendarEvent = useCallback((eventId: string) => {
+    const kind = stateRef.current.calendarEvents.find((e) => e.id === eventId)?.kind;
+    deleteItem(kind === "task" ? "Task deleted" : "Event deleted", removeEvent(stateRef.current, eventId));
+  }, [deleteItem]);
+
+  const deleteJournalEntry = useCallback((id: string) => {
+    deleteItem("Entry deleted", removeEntry(stateRef.current, id));
+  }, [deleteItem]);
 
   const moveBlock = useCallback((id: string, newStartMin: number) => {
     const clamped = Math.max(6 * 60, Math.min(22 * 60, Math.round(newStartMin / 15) * 15));
@@ -1397,6 +1437,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     toggleStarTask,
     toggleSubtask,
     addTask,
+    deleteTask,
     moveBlock,
     updateBlock,
     deleteBlock,
@@ -1441,8 +1482,10 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     answerFlashcard,
     saveGratitude,
     addJournalEntry,
+    deleteJournalEntry,
     plantGardenSeed,
     addCalendarEvent,
+    deleteCalendarEvent,
     moveCalendarEvent,
     toggleCalendarEvent,
     scheduleUnscheduled,
