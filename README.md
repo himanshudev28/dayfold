@@ -1,11 +1,19 @@
-# Dayfold — Your Day on One Calm Screen
+<div align="center">
 
-An interactive, multi-view daily planner web app built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Framer Motion** — featuring live time-synced scheduling, 60fps drag-and-drop, illustrated animated SVGs, dark/light themes, and full local persistence.
+# Dayfold
 
-[![Live Demo](https://img.shields.io/badge/Live_Demo-dayfold--nine.vercel.app-3451e8?style=for-the-badge&logo=vercel)](https://dayfold-nine.vercel.app)
-[![GitHub](https://img.shields.io/badge/Repo-himanshudev28%2Fdayfold-0e1530?style=for-the-badge&logo=github)](https://github.com/himanshudev28/dayfold)
-[![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs)](https://nextjs.org/)
+**Your day on one calm screen — an interactive daily planner with 60fps drag-and-drop, live time-sync, and 8 calm views.**
+
+[![Live Demo](https://img.shields.io/badge/Live_Demo-dayfold--nine.vercel.app-3451e8?style=for-the-badge&logo=vercel&logoColor=white)](https://dayfold-nine.vercel.app)
+[![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Framer Motion](https://img.shields.io/badge/Framer_Motion-0055FF?style=for-the-badge&logo=framer&logoColor=white)](https://www.framer.com/motion/)
+
+[Live Demo](https://dayfold-nine.vercel.app) · [Preview](#preview) · [All 8 Views](#screenshots-across-all-8-views) · [Features](#key-features) · [Architecture](#architecture) · [Getting Started](#getting-started)
+
+</div>
 
 ---
 
@@ -75,6 +83,18 @@ An interactive, multi-view daily planner web app built with **Next.js 15 (App Ro
 
 ---
 
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["User"] --> UI["Next.js 15 App Router (8 Views)"]
+    UI --> M["Framer Motion (60fps Drag & Drop)"]
+    UI --> LS["Local Persistence (Offline-First)"]
+    UI -. "Optional Sync" .-> AUTH["Auth & Cloud Sync"]
+```
+
 ## Getting Started
 
 ```bash
@@ -85,6 +105,9 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
+
+<details>
+<summary><b>Verification scripts & optional cloud sync</b></summary>
 
 ### Verification Scripts
 
@@ -111,8 +134,12 @@ NEXT_PUBLIC_FIREBASE_APP_ID=
 
 ---
 
-## Tech Stack
+</details>
 
+<details>
+<summary><b>Tech stack & repository documentation</b></summary>
+
+### Tech Stack
 - **Next.js 15** (App Router) · **React 19** · **TypeScript**
 - **Tailwind CSS v4**
 - **Framer Motion**
@@ -123,8 +150,7 @@ NEXT_PUBLIC_FIREBASE_APP_ID=
 
 ---
 
-## Documentation
-
+### Documentation
 - [`WEBSITE_ANALYSIS.md`](WEBSITE_ANALYSIS.md) — Discovered routes, layout hierarchy, fonts, CSS tokens, assets, and keyframes.
 - [`CLAUDE_SCREENSHOT_AUDIT.md`](CLAUDE_SCREENSHOT_AUDIT.md) — Side-by-side audit notes and fixes across all views.
 - [`VISUAL_COMPARISON.md`](VISUAL_COMPARISON.md) — Automated Playwright + `pixelmatch` comparisons.
@@ -133,3 +159,13 @@ NEXT_PUBLIC_FIREBASE_APP_ID=
 ---
 
 *Inspired by [smartduke.studio/demo/day-planner](https://smartduke.studio/demo/day-planner). Built for demonstration and learning.*
+
+</details>
+
+---
+
+<div align="center">
+
+Built by **[Himanshu Singh](https://github.com/himanshudev28)** · [Open Dayfold](https://dayfold-nine.vercel.app)
+
+</div>
