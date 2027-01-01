@@ -87,9 +87,9 @@ test("a time block, a task and an event can be added or changed", async ({ page 
 
   await page.getByRole("button", { name: "Add a time block" }).click();
   await form(page).getByLabel("Title").fill("Swim");
-  await form(page).getByLabel("Starts").fill("05:00");
+  await form(page).getByLabel("Starts").fill("23:30");
   await add(page, "Add time block");
-  await expect(form(page).getByRole("alert")).toContainText("06:00 to 22:00");
+  await expect(form(page).getByRole("alert")).toContainText("past midnight");
   await form(page).getByLabel("Starts").fill("20:00");
   await form(page).getByLabel("Length").selectOption("90");
   await form(page).getByRole("button", { name: "Add time block" }).dblclick();
@@ -147,8 +147,8 @@ for (const theme of ["light", "dark"] as const) {
     await fits("block");
     await page.getByRole("button", { name: /^Edit: / }).first().click();
     await fits("task");
-    for (const [hash, button, name] of [["money", "Add bill", "bill"], ["money", "Add a savings jar", "jar"], ["family", "Edit: Ana's birthday", "birthday"],
-      ["money", "Budget", "budget"], ["family", "Edit: Rosa", "member"], ["family", "Edit: Uncle Ravi", "contact"], ["family", "Edit: Monty", "plant"],
+    for (const [hash, button, name] of [["money", "Add bill", "bill"], ["money", "Add a savings jar", "jar"], ["family", "Edit: Ananya's birthday", "birthday"],
+      ["money", "Budget", "budget"], ["family", "Edit: Sudha", "member"], ["family", "Edit: Uncle Ravi", "contact"], ["family", "Edit: Monty", "plant"],
     ]) {
       await page.goto(`/#${hash}`);
       await page.getByRole("button", { name: button, exact: true }).click();

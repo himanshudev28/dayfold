@@ -241,17 +241,17 @@ describe("Needs attention", () => {
 
   it("starts with the same five rows as before", () => {
     expect(titles(markup(NeedsAttention, demo))).toEqual([
-      "Water Monty", "Water Fernanda", "Electricity · ₹64", "Book the boiler service", "Ana's birthday · turns 34",
+      "Water Monty", "Water Fernanda", "Electricity · ₹1,850", "Book the geyser service", "Ananya's birthday · turns 34",
     ]);
   });
 
   it("follows the days: what is due comes in, what is over goes", () => {
     const later = rollTo(demo, "2027-01-06");
     const rows = titles(drive(NeedsAttention, later, more));
-    for (const due of ["Water Spike", "Water Sly", "Kiki's birthday · turns 9", "Call Sam", "Gym · ₹39"]) {
+    for (const due of ["Water Spike", "Water Sly", "Kiki's birthday · turns 9", "Call Sameer", "Gym · ₹1,200"]) {
       expect(rows).toContain(due);
     }
-    expect(rows.join()).not.toContain("Ana's birthday");
+    expect(rows.join()).not.toContain("Ananya's birthday");
     // Later than the plants by what they are owed: the most overdue is first
     expect(rows[0]).toBe("Water Monty");
   });
@@ -343,9 +343,9 @@ describe("Numbers and buttons on Today", () => {
     expect(page(TodayView, list())).toContain("|0 of 0 done|");
   });
 
-  it("opens a task only when there is something inside, and shows its note", () => {
+  it("opens every task, and shows its note", () => {
     const html = markup(TodayView, list(task("a", "15m"), { ...task("b", "15m"), note: "Prefer Tuesday morning." }));
-    expect(html).not.toContain('aria-label="Details of Task a"');
+    expect(html).toContain('aria-label="Details of Task a" aria-expanded="false"');
     expect(html).toContain('aria-label="Details of Task b" aria-expanded="false"');
     const open = drive(TodayView, list({ ...task("b", "15m"), note: "Prefer Tuesday morning." }), click(button("Details of Task b")));
     expect(open).toContain("Prefer Tuesday morning.");

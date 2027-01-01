@@ -43,6 +43,7 @@ import {
   type Trip, type TripDraft,
 } from "@/lib/plans/trips";
 import { MountainScene } from "@/components/plans/MountainScene";
+import { PlansBanner } from "@/components/plans/PlansBanner";
 import { TripArt } from "@/components/plans/TripArt";
 import { TripForm, type TripEditing } from "@/components/plans/TripForm";
 import { DeleteButton } from "@/components/shared/DeleteButton";
@@ -391,66 +392,52 @@ export function PlansView() {
       };
     });
 
+  // The banner's line: on Trips, the postcards; elsewhere the first step still open, the picked goal's first
+  const stepGoal = [selectedGoal, ...state.goals].find((g) => g.milestones.some((m) => !m.done));
+  const nextStep = stepGoal?.milestones.find((m) => !m.done);
+  const bannerLine = subTab === "trips"
+    ? state.trips.length
+      ? "Your postcards, and what to pack."
+      : "No trips yet."
+    : !state.goals.length
+    ? "No goals yet. The first one starts the climb."
+    : stepGoal && nextStep
+      ? `Next step for ${stepGoal.shortTitle}: ${nextStep.text}`
+      : totalMilestones
+        ? "Every step so far is ticked off."
+        : "Give a goal its first step.";
+
   return (
     <div className="space-y-5 max-w-[1040px] mx-auto anim-in">
       {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <div className="dl-eyebrow">PLANS</div>
-          <h1 className="dl-font-display text-[44px] sm:text-[52px] leading-[1.02] tracking-[-0.02em] text-[var(--dl-ink)] mt-1">
-            Your year, step by step
-          </h1>
-          <p className="mt-2 max-w-[540px] text-[14px] text-[var(--dl-ink-2)]">
-            What you want to achieve: goals as flags up the mountain, trips on postcards, and a
-            weekly look back.
-          </p>
+      <PlansBanner
+        line={bannerLine}
+        trip={nextTrip && `${nextTrip.title} ${nextTrip.days === 0 ? "today" : `in ${nextTrip.days} ${nextTrip.days === 1 ? "day" : "days"}`}`}
+      >
+        <div role="tablist" aria-label="Plans sections" className="dl-scene-glass dl-plans-tabs">
+          {[
+            { id: "goals", label: "Goals" },
+            { id: "trips", label: "Trips" },
+            { id: "week", label: "This week" },
+            { id: "review", label: "Review" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={subTab === t.id}
+              type="button"
+              onClick={() => setSubTab(t.id as typeof subTab)}
+              className="whitespace-nowrap"
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setReviewOpen(true)}
-            className="dl-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer shadow-sm"
-          >
-            <CheckSquare className="h-3.5 w-3.5" />
-            Weekly review
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab("trips")}
-            className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
-          >
-            <Plane className="h-3.5 w-3.5 text-[var(--dl-primary)]" />
-            {nextTrip
-              ? `${nextTrip.title} ${nextTrip.days === 0 ? "today" : `in ${nextTrip.days} ${nextTrip.days === 1 ? "day" : "days"}`}`
-              : "Trips"}
-          </button>
-        </div>
-      </header>
-
-      {/* Sub-tabs: one row also on a phone */}
-      <div role="tablist" aria-label="Plans sections" className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-1">
-        {[
-          { id: "goals", label: "Goals" },
-          { id: "trips", label: "Trips" },
-          { id: "week", label: "This week" },
-          { id: "review", label: "Review" },
-        ].map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={subTab === t.id}
-            type="button"
-            onClick={() => setSubTab(t.id as typeof subTab)}
-            className={`inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-full px-3.5 text-[14px] font-semibold transition-colors cursor-pointer sm:min-h-[36px] sm:px-4 ${
-              subTab === t.id
-                ? "bg-[var(--dl-raised)] text-[var(--dl-ink)] shadow-sm"
-                : "text-[var(--dl-ink-2)] hover:text-[var(--dl-ink)]"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+        <button type="button" onClick={() => setReviewOpen(true)} className="dl-scene-glass">
+          <CheckSquare className="h-4 w-4" />
+          Weekly review
+        </button>
+      </PlansBanner>
 
       {subTab === "goals" && (
         <>

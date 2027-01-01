@@ -10,6 +10,7 @@ import { createServer } from "../tests/helpers/cloud";
 import { userKey } from "../src/lib/cloud/copy";
 import type { DocWrite } from "../src/lib/cloud/sync";
 import { STORAGE_KEY } from "../src/lib/persist";
+import { createInitialState } from "../src/lib/seed";
 import { expect, test } from "./helpers";
 
 const ADDRESS = "http://localhost:3999/";
@@ -109,6 +110,35 @@ test("six glasses in two windows, offline, are six online", async ({ page, conte
   await expect.poll(async () => [(await shown(a)).water, (await shown(b)).water]).toEqual([7, 7]);
   await a.waitForTimeout(4000);
   expect([day(server).waterGlasses, (await shown(a)).water, (await shown(b)).water]).toEqual([7, 7, 7]);
+});
+
+/* The first visit after an update: the stored planner is from a Dayfold that knew no
+   lead, and no Sticky either. What is added before this window leads is added once */
+test("what is added the moment an older planner opens is there once", async ({ page, context }) => {
+  await browser(context);
+  const old: Partial<ReturnType<typeof createInitialState>> = createInitialState("2027-03-10");
+  delete old.sticky;
+  await page.goto(ADDRESS);
+  await expect(page.locator("pre")).toBeVisible();
+  await page.addInitScript(
+    ([key, planner]) => {
+      localStorage.clear();
+      localStorage.setItem(key, planner);
+      const wait = setInterval(() => {
+        if (!document.querySelector("pre")) return;
+        clearInterval(wait);
+        for (const ms of [0, 1, 10, 50, 90, 110, 150, 300]) setTimeout(() => window.planner.addSticky(`after ${ms}`, "note"), ms);
+      }, 1);
+    },
+    [STORAGE_KEY, JSON.stringify(old)] as const,
+  );
+  for (let i = 0; i < 5; i += 1) {
+    await page.reload();
+    await page.waitForTimeout(1500);
+    const texts = await page.evaluate((key) => [window.planner.state, JSON.parse(localStorage.getItem(key)!)].map((s) => s.sticky.map((x: { text: string }) => x.text)), STORAGE_KEY);
+    const all = [300, 150, 110, 90, 50, 10, 1, 0].map((ms) => `after ${ms}`);
+    expect(texts).toEqual([all, all]);
+  }
 });
 
 test("the window with the lead is frozen or does not answer, and nothing is lost or doubled", async ({ page, context, consoleErrors }) => {

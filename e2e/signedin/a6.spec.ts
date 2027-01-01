@@ -53,7 +53,7 @@ for (const [name, theme, viewport] of [
 
       const words = await main(page).innerText();
       for (const word of DEMO_WORDS) expect(words).not.toContain(word);
-      expect(words).not.toMatch(/₹60|p\. 0\/|4,280|All clear/);
+      expect(words).not.toMatch(/₹1,500\b|₹45,000|p\. 0\/|4,280|All clear/);
       expect(words).toContain("No book yet");
       expect(words).toContain("No steps logged yet");
       await expect(main(page).locator('img[src*="/covers/"]')).toHaveCount(0);
@@ -71,8 +71,9 @@ for (const [name, theme, viewport] of [
 
       const list = card(page, "Today's list");
       await expect(list.getByText("Nothing on the list.")).toBeVisible();
+      // The list sends to the box in the hero; the focus timer to the list's own field
       await press(page, list.getByRole("button", { name: "Add a task" }), phone);
-      await expect(newTask).toBeFocused();
+      await expect(page.locator("#capture-box")).toBeFocused();
 
       const focus = card(page, "Focus timer");
       await expect(focus.getByRole("combobox", { name: "Task to focus on" })).toHaveValue("");

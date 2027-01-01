@@ -4,8 +4,12 @@ import React, { useState } from "react";
 import { ChevronDown, Pause, Play, RotateCcw, Timer } from "lucide-react";
 import { EmptyLine } from "@/components/shared/EmptyLine";
 import { usePlanner } from "@/lib/store";
+import { formatDuration } from "@/lib/schedule";
+import { cardShown } from "@/lib/today/cards";
+import { focusByTaskOn } from "@/lib/today/focus";
 import { useNow } from "@/lib/useNow";
 import { NEW_TASK_ID } from "./TodayList";
+import "./todayCards.css";
 
 const DIAL_R = 84;
 const DIAL_LENGTH = 2 * Math.PI * DIAL_R;
@@ -86,17 +90,21 @@ function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: numb
 }
 
 export function FocusTimer() {
-  const { state, startFocusTimer, pauseFocusTimer, resetFocusTimer } = usePlanner();
+  const { state, startFocusTimer, pauseFocusTimer, resetFocusTimer, todayKey } = usePlanner();
 
   // Focus timer: the store owns it, this only derives what to show
   const { mode, endsAt } = state.focusTimer;
   const running = endsAt !== null;
   const [pickedTaskId, setPickedTaskId] = useState<string | null>(null);
+  // A running session is on the timer's own task, which a row of Today's list may have chosen
+  if (running && pickedTaskId !== null) setPickedTaskId(null);
   const wantedTaskId = pickedTaskId ?? state.focusTimer.taskId;
   const focusTaskId =
     state.tasks.find((t) => t.id === wantedTaskId)?.id ?? state.tasks[0]?.id ?? "";
+  if (!cardShown(state, "focus")) return null;
+  const byTask = focusByTaskOn(state, todayKey);
   return (
-    <div id="today-focus" className="dl-card p-5 md:p-6 flex flex-col">
+    <div id="today-focus" className="dl-card p-5 md:p-6 flex flex-col lg:only:col-span-full">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-green)] text-[var(--dl-mint)]">
             <Timer className="h-[18px] w-[18px]" />
@@ -137,7 +145,8 @@ export function FocusTimer() {
             <select
               aria-label="Task to focus on"
               value={focusTaskId}
-              onChange={(e) => setPickedTaskId(e.target.value)}
+              // While it runs, the timer itself changes task
+              onChange={(e) => (running ? startFocusTimer(e.target.value) : setPickedTaskId(e.target.value))}
               className="dl-input h-[35px] cursor-pointer appearance-none pr-9"
             >
               {state.tasks.length === 0 && <option value="">Just focus (no task)</option>}
@@ -153,7 +162,7 @@ export function FocusTimer() {
           {state.tasks.length === 0 && (
             <EmptyLine
               className="mt-2"
-              action={{ label: "Add a task", onClick: () => document.getElementById(NEW_TASK_ID)?.focus() }}
+              action={{ label: "Add a task", onClick: () => (document.getElementById(NEW_TASK_ID) ?? document.getElementById("capture-box"))?.focus() }}
             >
               No tasks yet.
             </EmptyLine>
@@ -172,6 +181,20 @@ export function FocusTimer() {
             />
           ))}
         </div>
+
+        {byTask.length > 0 && (
+          <div>
+            <div className="dl-eyebrow mb-1">BY TASK</div>
+            <ul aria-label="Focus by task today" className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-[var(--dl-ink-2)]">
+              {byTask.map((t) => (
+                <li key={t.id} className="flex max-w-full items-baseline gap-1.5">
+                  <span className="truncate">{t.title}</span>
+                  <span className="shrink-0 font-semibold tabular-nums text-[var(--dl-ink)]">{formatDuration(t.minutes)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="flex items-center gap-2.5">
           <button

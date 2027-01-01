@@ -29,6 +29,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { finishedDay } from "@/lib/books/model";
+import { removePagesRead } from "@/lib/planner-docs";
+import { coverTone, editBook } from "@/lib/library/details";
+import { markOf, turnTo } from "@/lib/library/pages";
+import { BookDetailsForm } from "@/components/library/BookDetailsForm";
+import { CoverArt } from "@/components/library/CoverArt";
+import { dayBlocks, removeBlock, renameLinked, restoreBlock, taskIdOf } from "@/lib/plan/link";
 import { addDays, diffDays, formatDayMonth, fromKey, isDateKey, weekdayIndex } from "@/lib/dates";
 import { newId, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
@@ -336,6 +342,9 @@ function formatMin(m: number) {
   return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
+/** An end at midnight reads as the end of this day, not the start of it. */
+const formatEnd = (m: number) => (m === 24 * 60 ? "24:00" : formatMin(m));
+
 function formatSpan(min: number) {
   const h = Math.floor(min / 60);
   const m = min % 60;
@@ -354,8 +363,11 @@ export function BlockDetailDrawer({
   block: ScheduleBlock | null;
   onClose: () => void;
 }) {
+  const { state } = usePlanner();
+  // A planned block is named by its task
+  const title = (block && dayBlocks(state).find((b) => b.id === block.id)?.title) ?? block?.title;
   return (
-    <DrawerShell open={!!block} label={block?.title ?? "Block"} width={440} onClose={onClose}>
+    <DrawerShell open={!!block} label={title ?? "Block"} width={440} onClose={onClose}>
       {block && <BlockDrawerBody key={block.id} block={block} onClose={onClose} />}
     </DrawerShell>
   );
@@ -391,11 +403,32 @@ function TimeStepper({
 }
 
 function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: () => void }) {
-  const { state, updateBlock, deleteBlock } = usePlanner();
+  const { state, updateBlock, toggleTask, change, showToast } = usePlanner();
   const now = useNow(60 * 1000);
   const [stepDraft, setStepDraft] = useState("");
 
-  const live = state.blocks.find((b) => b.id === block.id) || block;
+  // Title and tick of a planned block are its task's, and its own `done` is never read or written
+  const taskId = taskIdOf(block.id);
+  const stored = state.blocks.find((b) => b.id === block.id) || block;
+  const live =
+    dayBlocks(state).find((b) => b.id === block.id) ?? (taskId === null ? stored : { ...stored, done: false });
+  // Saved when the field is left: a task is never renamed to half a word or to nothing
+  const taskTitle = useNameDraft(live.title, (text) => {
+    if (taskId !== null) change((s) => renameLinked(s, taskId, text));
+  });
+  const remove = () => {
+    onClose();
+    const gone = removeBlock(state, live.id);
+    if (!gone) return;
+    change((s) => removeBlock(s, live.id)?.state ?? null);
+    showToast({
+      title: "Block removed",
+      subtitle: live.title,
+      tone: "coral",
+      icon: "check",
+      action: { label: "Undo", run: () => change((s) => restoreBlock(s, gone.removed)) },
+    });
+  };
   const checklist = live.checklist || [];
   const endMin = live.startMin + live.durationMin;
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -433,14 +466,20 @@ function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: ()
         <p className="text-[11.5px] font-semibold tracking-[0.14em] text-white/80 uppercase">{status}</p>
         <input
           aria-label="Title"
-          value={live.title}
+          value={taskId === null ? live.title : taskTitle.value}
           placeholder="Untitled block"
-          onChange={(e) => updateBlock(live.id, { title: e.target.value })}
+          onChange={(e) =>
+            taskId === null ? updateBlock(live.id, { title: e.target.value }) : taskTitle.type(e.target.value)
+          }
+          onBlur={taskTitle.save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) taskTitle.save();
+          }}
           className="dl-display relative mt-1 w-full bg-transparent pr-10 text-[30px] leading-tight text-white outline-none placeholder:text-white/60"
         />
         <p className="mt-1 flex items-center gap-1.5 text-[13.5px] text-white/85">
           <Clock className="h-3.5 w-3.5" />
-          {formatMin(live.startMin)}–{formatMin(endMin)} · {formatSpan(live.durationMin)}
+          {formatMin(live.startMin)}–{formatEnd(endMin)} · {formatSpan(live.durationMin)}
         </p>
       </div>
 
@@ -451,15 +490,17 @@ function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: ()
             name="start"
             value={formatMin(live.startMin)}
             onStep={(d) =>
-              updateBlock(live.id, { startMin: Math.max(6 * 60, Math.min(22 * 60, live.startMin + d)) })
+              updateBlock(live.id, { startMin: Math.max(0, Math.min(24 * 60 - live.durationMin, live.startMin + d)) })
             }
           />
           <TimeStepper
             label="Ends"
             name="end"
-            value={formatMin(endMin)}
+            value={formatEnd(endMin)}
             onStep={(d) =>
-              updateBlock(live.id, { durationMin: Math.max(15, Math.min(240, live.durationMin + d)) })
+              updateBlock(live.id, {
+                durationMin: Math.max(15, Math.min(240, 24 * 60 - live.startMin, live.durationMin + d)),
+              })
             }
           />
         </div>
@@ -585,7 +626,8 @@ function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: ()
           <button
             type="button"
             onClick={(e) => {
-              updateBlock(live.id, { done: !live.done });
+              if (taskId === null) updateBlock(live.id, { done: !live.done });
+              else toggleTask(taskId);
               if (!live.done) triggerBurst(e, "Block done!", 780);
             }}
             className="dl-btn dl-btn-primary flex-1"
@@ -597,10 +639,7 @@ function BlockDrawerBody({ block, onClose }: { block: ScheduleBlock; onClose: ()
           <button
             type="button"
             aria-label="Delete block"
-            onClick={() => {
-              onClose();
-              deleteBlock(live.id);
-            }}
+            onClick={remove}
             className="dl-btn dl-btn-ghost w-[44px] !px-0 hover:!text-[var(--dl-coral)]"
           >
             <Trash2 className="h-4 w-4" />
@@ -1260,6 +1299,7 @@ export function BookCover({ book, className = "" }: { book: BookItem; className?
   // The first page of an added PDF, kept on this device
   const local = useLocalFile(book.fileHash);
   const cover = book.cover || local?.cover;
+  const background = toneGradient(coverTone(book, bookLook(book.id).tone));
   if (cover) {
     return (
       <img
@@ -1267,29 +1307,12 @@ export function BookCover({ book, className = "" }: { book: BookItem; className?
         alt={`${book.title} cover`}
         draggable={false}
         // The book's own colour until the picture is there
-        style={{ background: toneGradient(bookLook(book.id).tone) }}
+        style={{ background }}
         className={`aspect-[2/3] w-full rounded-[10px] object-cover ${className}`}
       />
     );
   }
-  return (
-    <div
-      role="img"
-      aria-label={`${book.title} cover`}
-      className={`flex aspect-[2/3] w-full flex-col justify-between overflow-hidden rounded-[10px] p-[9%] text-white ${className}`}
-      style={{ background: toneGradient(bookLook(book.id).tone), containerType: "inline-size" }}
-    >
-      <span className="opacity-85" style={{ fontSize: "7cqw" }}>
-        {book.author}
-      </span>
-      <span className="dl-display leading-[1.05]" style={{ fontSize: "17cqw" }}>
-        {book.title}
-      </span>
-      <span className="opacity-75" style={{ fontSize: "6.5cqw" }}>
-        {book.pages} pages
-      </span>
-    </div>
-  );
+  return <CoverArt book={book} background={background} className={className} />;
 }
 
 const BOOK_STATUSES = [
@@ -1313,22 +1336,66 @@ export function BookDetailDrawer({ book, onClose, onRead, onDelete }: { book: Bo
 }
 
 function BookDrawerBody({ book, onClose, onRead, onDelete }: { book: BookItem } & BookActions) {
-  const { state, updateBook, startQueuedBook } = usePlanner();
+  const { state, updateBook, startQueuedBook, change, showToast, dismissToast } = usePlanner();
   const [hoverStar, setHoverStar] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const closeForm = () => {
+    setEditing(false);
+    requestAnimationFrame(() => editButton.current?.focus());
+  };
   const live = state.books.find((b) => b.id === book.id) || book;
-  const tone = bookLook(live.id).tone;
+  const tone = coverTone(live, bookLook(live.id).tone);
   const pct = Math.round((live.currentPage / Math.max(1, live.pages)) * 100);
   const rating = live.rating ?? 0;
   const finished = finishedDay(state, live);
 
+  /* What marking it read changed, so that a second thought puts it back */
+  const marked = useRef<{ day: string; pages: number; page: number; readTo: number; counted: boolean } | null>(null);
+
   const setStatus = (status: BookItem["status"]) => {
     const current = state.books.find((b) => b.status === "reading" && b.id !== live.id);
+    // Finishing the book being read turns its last pages. One marked read from elsewhere was not read today
+    let back: typeof marked.current = null;
+    if (status === "read" && live.status === "reading" && live.currentPage < live.pages) {
+      const readTo = markOf(live);
+      const made = { day: state.currentDate, pages: live.pages - readTo, page: live.currentPage, readTo, counted: live.pages > readTo };
+      marked.current = made;
+      change((s) => turnTo(s, live.id, live.pages));
+      if (made.counted) {
+        showToast({
+          title: "Book finished!",
+          subtitle: `${made.pages} ${made.pages === 1 ? "page" : "pages"} counted for today.`,
+          tone: "violet",
+          icon: "sparkle",
+          action: {
+            label: "Don't count",
+            run: () => {
+              if (made.counted) change((s) => removePagesRead(s, made.day, made.pages));
+              made.counted = false;
+              dismissToast?.();
+            },
+          },
+        });
+      }
+    } else if (status !== "read") {
+      back = marked.current;
+      marked.current = null;
+      if (back?.counted) {
+        const { day, pages } = back;
+        back.counted = false;
+        change((s) => removePagesRead(s, day, pages));
+        dismissToast?.();
+      }
+    }
     if (status !== "want") {
       // Takes the book off the pile and puts the current one down, so only one is ever being read
       startQueuedBook(live.id);
     }
+    // Back where it was. Opened again later instead, it starts over
+    if (back) updateBook(live.id, { currentPage: back.page, readTo: back.readTo });
     if (status === "reading") {
-      if (live.status === "read") updateBook(live.id, { currentPage: 0 });
+      if (!back && live.status === "read") updateBook(live.id, { currentPage: 0, readTo: 0 });
     } else {
       updateBook(live.id, status === "read" ? { status, currentPage: live.pages } : { status });
       if (current) updateBook(current.id, { status: "reading" });
@@ -1354,10 +1421,35 @@ function BookDrawerBody({ book, onClose, onRead, onDelete }: { book: BookItem } 
       >
         <BookCover book={live} />
       </motion.div>
-      <h2 className="dl-display mt-6 text-center text-[32px] leading-[1.05]">{live.title}</h2>
-      <p className="mt-1 text-center text-[14px] text-[var(--dl-ink-2)]">
-        {live.author} · {live.pages} pages
-      </p>
+      {editing ? (
+        <BookDetailsForm
+          book={live}
+          tone={tone}
+          swatch={toneGradient}
+          onCancel={closeForm}
+          onSave={(details) => {
+            change((s) => editBook(s, live.id, details));
+            showToast({ title: "Changes saved", subtitle: details.title.trim() || live.title, tone: "green", icon: "check" });
+            closeForm();
+          }}
+        />
+      ) : (
+        <>
+          <h2 className="dl-display mt-6 text-center text-[32px] leading-[1.05] break-words">{live.title}</h2>
+          <p className="mt-1 text-center text-[14px] text-[var(--dl-ink-2)]">
+            {live.author} · {live.pages} pages
+          </p>
+          <button
+            ref={editButton}
+            type="button"
+            onClick={() => setEditing(true)}
+            className="dl-btn dl-btn-ghost dl-btn-sm mt-2 self-center pointer-coarse:min-h-[44px]"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Edit details
+          </button>
+        </>
+      )}
 
       <div
         className="mt-5 flex justify-center gap-1"

@@ -289,6 +289,30 @@ describe("the lead", () => {
     t.lead.close();
   });
 
+  it("knows by a planner from a later lead that it has lost its own, and does not go on from that", async () => {
+    const t = single(planner("first", { first: 1 }, Date.now() - 5000, 20));
+    void t.lead.take();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(t.lead.holds()).toBe(true);
+    const fence = t.store.getItem(leadKey(KEY));
+    await vi.advanceTimersByTimeAsync(5000); // it sleeps, and others lead
+    t.hear({ give: "third", at: Date.now() - 3000, record: planner("second", { first: 1, second: 1 }, Date.now() - 4000, 50), next: [] });
+    expect(t.lead.holds()).toBe(false);
+    expect(t.store.getItem(leadKey(KEY))).toBe(fence); // no lead of its own over that of the third
+    t.lead.close();
+  });
+
+  it("takes what a window on an older Dayfold saved, also when that passed the mark on", async () => {
+    const t = single(planner("first", { first: 1 }, Date.now() - 5000, 20));
+    t.lead.edit(steps(1));
+    await vi.advanceTimersByTimeAsync(1000);
+    const mine = t.store.getItem(KEY)!;
+    expect(JSON.parse(mine).steps).toBe(21);
+    expect(t.lead.heard(KEY, JSON.stringify({ steps: 30 }))).toBe(true);
+    expect(t.lead.heard(KEY, JSON.stringify({ ...JSON.parse(mine), steps: 30 }))).toBe(true);
+    t.lead.close();
+  });
+
   it("a write of a window that lost it is refused by the fence alone", () => {
     const store = memory();
     const saved: unknown[] = [];

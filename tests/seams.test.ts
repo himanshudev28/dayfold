@@ -72,18 +72,20 @@ describe("the budget", () => {
   });
 
   it("is the demo's own figures in the demo, and none for anyone else until it is set", () => {
-    expect(budgetOf(demo, true)).toEqual({ month: 2400, day: demo.dailyBudget });
-    expect(budgetOf(demo, false)).toBeNull();
+    expect(budgetOf(demo, true)).toEqual({ month: 45000, day: demo.dailyBudget });
+    // The demo's month budget is a figure of the planner, so it goes wherever the planner goes
+    expect(budgetOf(demo, false)).toEqual({ month: 45000, day: demo.dailyBudget });
     expect(budgetOf(empty, false)).toBeNull();
   });
 
   it("keeps a fresh demo's own figure on reset", () => {
     const here = { monthBudget: 30000 };
     expect(resetBudget({ monthBudget: 45000 }, here).monthBudget).toBe(45000);
-    expect(resetBudget(createInitialState(TODAY), here).monthBudget).toBe(2400);
-    // With none ever set, none is written, and the demo stays untouched
-    const fresh = resetBudget(createInitialState(TODAY), createInitialState(TODAY));
-    expect(fresh.monthBudget).toBeUndefined();
+    expect(resetBudget(createInitialState(TODAY), here).monthBudget).toBe(45000);
+    // With none ever set, none is written; the demo keeps its own and stays untouched
+    expect(resetBudget(createEmptyState(TODAY), createEmptyState(TODAY)).monthBudget).toBeUndefined();
+    const fresh = resetBudget(createInitialState(TODAY), createEmptyState(TODAY));
+    expect(fresh.monthBudget).toBe(45000);
     expect(isUntouchedDemo(fresh)).toBe(true);
   });
 });

@@ -362,6 +362,7 @@ export class Tab {
         ready: () => this.settle(),
         visible: () => this.visible,
         start: () => {
+          this.settle();
           if (this.state !== this.stored) this.writer.schedule();
           this.startEngine();
         },

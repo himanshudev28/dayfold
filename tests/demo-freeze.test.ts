@@ -1,7 +1,8 @@
 /**
  * A visitor may still hold an earlier demo, untouched. It must not be offered as
  * their own at first sign-in. The planners in `fixtures/` were saved by running
- * the code of commit cb50b26 itself, not by the frozen copy.
+ * the code of that time itself (commit cb50b26, and aa367e7 for the second
+ * demo), not by the frozen copy.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,11 +16,15 @@ import type { PlannerState } from "../src/lib/types";
 
 const read = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
 
-const saved = ["kolkata", "newyork", "auckland"].flatMap((zone) =>
-  Object.entries(read(`demo-cb50b26-${zone}`).planners as Record<string, PlannerState>).map(
-    ([name, planner]) => [`${zone} ${name}`, planner] as const,
-  ),
-);
+const planners = (file: string, label: string) =>
+  Object.entries(read(file).planners as Record<string, PlannerState>).map(
+    ([name, planner]) => [`${label} ${name}`, planner] as const,
+  );
+
+const saved = [
+  ...["kolkata", "newyork", "auckland"].flatMap((zone) => planners(`demo-cb50b26-${zone}`, `cb50b26 ${zone}`)),
+  ...["kolkata", "newyork", "utc"].flatMap((zone) => planners(`demo-v2-${zone}`, `v2 ${zone}`)),
+];
 
 /** As the app reads it from storage. */
 const load = (planner: PlannerState) => {
@@ -39,7 +44,7 @@ const edits: Record<string, (s: PlannerState) => PlannerState> = {
   },
 };
 
-describe("planners saved by cb50b26", () => {
+describe("planners saved with an earlier demo", () => {
   it.each(saved)("%s loads whole and counts as untouched, on later days too", (_name, planner) => {
     const loaded = load(planner);
     // Nothing of what a visitor holds is rewritten or filled in by today's app
@@ -86,7 +91,7 @@ function fingerprint(create: (day: string) => PlannerState) {
 }
 
 /** One per demo there has been, oldest first. The last is today's; only add to this list. */
-const DEMOS: string[] = ["21891e3ed2fb4e59", "87c28827a025cafa"];
+const DEMOS: string[] = ["21891e3ed2fb4e59", "87c28827a025cafa", "7909f06fd0b429a7"];
 
 const HOW = `
 The demo has changed. Browsers still hold the one before, so freeze it first:

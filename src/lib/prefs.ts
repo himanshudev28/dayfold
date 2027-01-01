@@ -77,6 +77,26 @@ export const DEFAULT_PREFS: Prefs = {
 };
 
 export const ALWAYS_SHOWN = ["today", "settings"];
+
+/** The cards of Today that can be hidden (`hiddenCards`), in the order they show. */
+export const TODAY_CARDS = [
+  { id: "list", label: "Today's list" },
+  { id: "focus", label: "Focus timer" },
+  { id: "attention", label: "Needs attention" },
+  { id: "habits", label: "Habits" },
+  { id: "mood", label: "How are you today?" },
+  { id: "week", label: "This week" },
+] as const;
+export type TodayCardId = (typeof TODAY_CARDS)[number]["id"];
+/** The stat tiles (`tiles`), each with the page it belongs to. */
+export const TODAY_TILES = [
+  { id: "water", label: "Water", page: "health" },
+  { id: "steps", label: "Steps", page: "health" },
+  { id: "reading", label: "Reading", page: "library" },
+  { id: "money", label: "Left today", page: "money" },
+  { id: "coming", label: "Coming up", page: "plans" },
+] as const;
+export type TodayTileId = (typeof TODAY_TILES)[number]["id"];
 export const MAX_NAME = 60;
 /** At most `max` characters, never half of an emoji. */
 export const cut = (s: string, max = MAX_NAME) => Array.from(s).slice(0, max).join("");

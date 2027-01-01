@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { BellRing, Check, Pencil, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat, Trash2, TrendingDown } from "lucide-react";
 import { SPEND_CATEGORIES } from "@/lib/seed";
@@ -12,11 +12,14 @@ import { budgetOf, CURRENCY, formatMoney, parseAmount } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import { MoneyListDrawer, type MoneyList } from "@/components/money/MoneyListDrawer";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { MoneyMotif } from "@/components/scene/motifs/money";
+import { scrollBehavior } from "@/components/shared/announce";
 import {
   CARD,
   CardHead,
   CountUp,
-  PageHead,
   StatTile,
   TONE_STOPS,
   toneGradient,
@@ -140,6 +143,8 @@ export function MoneyView() {
   const [month, setMonth] = useState<number | null>(null);
   /** Bill whose row is under the pointer; its badge on the strip grows. */
   const [billHover, setBillHover] = useState<string | null>(null);
+  const [openList, setOpenList] = useState<MoneyList | null>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
 
   /** Null until this person sets one: the stored daily figure is then only a placeholder. */
   const budgets = budgetOf(state, demo);
@@ -191,29 +196,39 @@ export function MoneyView() {
     setLabel("");
   };
 
+  const monthLeft = Math.round((budget - monthSpent) * 100) / 100;
+  const bannerLine = !budgets
+    ? "Set a budget to see what is left this month."
+    : monthLeft >= 0
+      ? `${formatMoney(monthLeft)} left of ${formatMoney(budget)} this month.`
+      : `${formatMoney(-monthLeft)} over this month's budget of ${formatMoney(budget)}.`;
+
+  /** The expense form is further down the page: bring it up and start typing. */
+  const startExpense = () => {
+    amountInput.current?.focus({ preventScroll: true });
+    amountInput.current?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+  };
+
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Money"
+      <SceneBanner
         title="Every coin, calmly counted."
-        intro="This month at a glance, today's spend inside its budget, bills before they surprise you, then a jar for each dream."
-      >
-        <div className="dl-card flex items-center gap-3 py-2.5 pr-4 pl-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]">
-            <PiggyBank className="dl-hop-icon h-4 w-4" />
-          </span>
-          <span className="text-[13px] leading-tight">
-            {state.savingsJars.length > 0 ? (
-              <>
-                <b className="text-[15px]">
-                  <CountUp value={(saved / Math.max(1, target)) * 100} />%
-                </b>{" "}
-                of all goals saved
-              </>
-            ) : (
-              "No savings goals yet"
-            )}
-            <span className="block text-[11.5px] text-[var(--dl-ink-3)]">
+        line={
+          <>
+            <span className="block">{bannerLine}</span>
+            <span className="mt-2 block text-[13px] leading-snug">
+              {state.savingsJars.length > 0 ? (
+                <>
+                  <b>
+                    <CountUp value={(saved / Math.max(1, target)) * 100} />%
+                  </b>{" "}
+                  of all goals saved
+                </>
+              ) : (
+                "No savings goals yet"
+              )}
+            </span>
+            <span className="block text-[13px] leading-snug">
               {!state.bills.length
                 ? "No bills yet"
                 : !nextBill
@@ -222,9 +237,26 @@ export function MoneyView() {
                     ? `${nextBill.name} is overdue`
                     : `Next bill: ${nextBill.name}, in ${daysUntil(nextBill)}d`}
             </span>
-          </span>
-        </div>
-      </PageHead>
+          </>
+        }
+        motif={MoneyMotif}
+        control={
+          <>
+            <button type="button" onClick={startExpense} className="dl-scene-glass">
+              <Plus className="h-4 w-4" />
+              Add expense
+            </button>
+            <button type="button" aria-haspopup="dialog" onClick={() => setOpenList("bill")} className="dl-scene-glass">
+              <Repeat className="h-4 w-4" />
+              Edit bills
+            </button>
+            <button type="button" aria-haspopup="dialog" onClick={() => setOpenList("jar")} className="dl-scene-glass">
+              <PiggyBank className="h-4 w-4" />
+              Edit savings
+            </button>
+          </>
+        }
+      />
 
       {/* Donut + today's spend */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
@@ -371,6 +403,7 @@ export function MoneyView() {
           <form className="mt-4" onSubmit={logExpense}>
             <div className="flex gap-2">
               <input
+                ref={amountInput}
                 className="dl-input !w-[96px] shrink-0"
                 inputMode="decimal"
                 placeholder={`${CURRENCY}0.00`}
@@ -825,6 +858,7 @@ export function MoneyView() {
           </div>
         </div>
       </div>
+      <MoneyListDrawer list={openList} onClose={() => setOpenList(null)} />
     </ViewRoot>
   );
 }

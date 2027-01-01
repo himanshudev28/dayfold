@@ -1,5 +1,6 @@
 /* Health, Money and Family, as they read on screen for a given planner and day. */
 import { createElement, type ComponentType } from "react";
+import { groceryList, shownMeals } from "../src/lib/health/meals";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { billDue } from "../src/components/views/billDue";
@@ -7,6 +8,7 @@ import { FamilyView } from "../src/components/views/FamilyView";
 import { HealthView } from "../src/components/views/HealthView";
 import { MoneyView } from "../src/components/views/MoneyView";
 import { rollTo } from "../src/lib/day";
+import { setList } from "../src/lib/planner-docs";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
 import { fakePlanner } from "./helpers/planner";
@@ -54,7 +56,7 @@ describe("a bill left unpaid into the next month", () => {
   it("is named in Money on 1 January", () => {
     const text = words(MoneyView, rollTo(createInitialState(TODAY), "2027-01-01"));
     expect(text).toContain("Electricity is overdue");
-    expect(text).toContain("Overdue by 4 days · ₹64");
+    expect(text).toContain("Overdue by 4 days · ₹1,850");
   });
 });
 
@@ -76,8 +78,12 @@ describe("a bill paid before its first tracked due day", () => {
 });
 
 describe("the grocery list", () => {
-  it("holds what the plan needs on a fresh planner", () => {
-    const text = words(HealthView, { ...createEmptyState(TODAY), plannedMeals: ["mon", "tue"] });
+  it("holds what the plan needs from one's own meals", () => {
+    const meals = [
+      { id: "a", name: "Lentil soup", ingredients: ["Red lentils", "Carrots", "Onions"] },
+      { id: "b", name: "Chickpea curry", ingredients: ["Chickpeas", "Coconut milk", "Spinach", "Onions", "Rice"] },
+    ];
+    const text = words(HealthView, { ...setList(createEmptyState(TODAY), "meals", meals), plannedMeals: ["a", "b"] });
     expect(text).toContain("made from the plan Carrots Chickpeas Coconut milk Onions Red lentils Rice Spinach");
     expect(text).toContain("0/7 in basket");
     expect(text).not.toContain("groceries land here");
@@ -87,8 +93,11 @@ describe("the grocery list", () => {
 
   it("keeps the saved ticks", () => {
     const demo = { ...createInitialState(TODAY), plannedMeals: ["mon"] };
-    expect(words(HealthView, demo)).toContain("3/3 in basket");
-    expect(html(HealthView, demo).match(/dl-check/g)).toHaveLength(3);
+    const list = groceryList(demo, shownMeals(demo, true));
+    const ticked = list.filter((g) => g.done).length;
+    expect(ticked).toBeGreaterThan(0);
+    expect(words(HealthView, demo)).toContain(`${ticked}/${list.length} in basket`);
+    expect(html(HealthView, demo).match(/dl-check/g)).toHaveLength(list.length);
     expect(words(HealthView, { ...demo, plannedMeals: [] })).toContain("groceries land here");
   });
 });
@@ -164,20 +173,20 @@ describe("a savings jar's time to go", () => {
     const text = words(MoneyView, createInitialState(TODAY));
     expect(text).toMatch(/Bali trip \d+ % 3 mo to go · Mar 2027 /);
     expect(text).toMatch(/New laptop \d+ % 6 mo to go · Jun 2027 /);
-    expect(text).toMatch(/Rainy-day fund \d+ % 3 mo to go · Mar 2027 /);
+    expect(text).toMatch(/Rainy-day fund \d+ % 4 mo to go · Apr 2027 /);
   });
 
   it("counts down as money goes in, and as time passes", () => {
     const state = createInitialState(TODAY);
-    expect(bali(state, { saved: 2850 })).toBe("1 mo to go · Jan 2027");
-    expect(bali(state, { saved: 3200 })).toBe("Goal reached");
+    expect(bali(state, { saved: 110000 })).toBe("1 mo to go · Jan 2027");
+    expect(bali(state, { saved: 120000 })).toBe("Goal reached");
     expect(bali(rollTo(state, "2027-02-01"), {})).toBe("3 mo to go · May 2027");
   });
 
   it("promises no month when nothing is put aside", () => {
     const state = createInitialState(TODAY);
     const text = words(MoneyView, { ...state, savingsJars: state.savingsJars.map((j) => ({ ...j, monthly: 0 })) });
-    expect(text).toContain("New laptop 36 %");
+    expect(text).toContain("New laptop 37 %");
     expect(text).not.toContain("mo to go");
   });
 });

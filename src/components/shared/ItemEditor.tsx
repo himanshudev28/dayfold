@@ -11,7 +11,8 @@ import {
 } from "@/lib/items";
 import { CURRENCY, budgetOf, formatMoney, parseAmount } from "@/lib/money";
 import { canDeleteEvent, canDeleteMember } from "@/lib/remove";
-import { DAY_END_MIN, DAY_START_MIN, formatClock, formatDuration, todaysEvents } from "@/lib/schedule";
+import { formatClock, formatDuration, todaysEvents } from "@/lib/schedule";
+import { dayBlocks } from "@/lib/plan/link";
 import { usePlanner } from "@/lib/store";
 import type { PlannerState, ToneKey } from "@/lib/types";
 import { DrawerShell } from "./Drawers";
@@ -117,7 +118,7 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number, demo:
     const e = state.exercises.find((x) => x.id === id);
     return { name: e?.name ?? "", reps: exerciseReps(e?.detail ?? ""), sets: String(e?.sets.length ?? 3) };
   }
-  const at = freeStart([...state.blocks, ...todaysEvents(state.calendarEvents, today)], nowMin);
+  const at = freeStart([...dayBlocks(state), ...todaysEvents(state.calendarEvents, today)], nowMin);
   return { name: "", category: "Work", time: formatClock(at), durationMin: "60", place: "" };
 }
 
@@ -187,10 +188,12 @@ function read({ kind, id }: Editing, f: Record<string, string>, today: string): 
   }
   if (!f.time) return "Pick a start time.";
   const startMin = minutesOf(f.time);
-  if (startMin < DAY_START_MIN || startMin > DAY_END_MIN) {
-    return `Your day runs from ${formatClock(DAY_START_MIN)} to ${formatClock(DAY_END_MIN)}. For other times, add it in the Calendar.`;
+  const durationMin = Number(f.durationMin);
+  // Any time of day, as long as it ends by midnight
+  if (startMin + durationMin > 24 * 60) {
+    return `It would run past midnight. Start at ${formatClock(24 * 60 - durationMin)} or earlier, or pick a shorter length.`;
   }
-  return { kind, values: { title: name, startMin, durationMin: Number(f.durationMin), place: f.place.trim(), category } };
+  return { kind, values: { title: name, startMin, durationMin, place: f.place.trim(), category } };
 }
 
 /** One form for adding or changing any of these. */

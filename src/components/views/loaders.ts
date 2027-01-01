@@ -5,6 +5,7 @@ export const VIEW_LOADERS = {
   calendar: () => import("./CalendarView"),
   plans: () => import("./PlansView"),
   health: () => import("./HealthView"),
+  practice: () => import("./PracticeView"),
   money: () => import("./MoneyView"),
   family: () => import("./FamilyView"),
   library: () => import("./LibraryView"),

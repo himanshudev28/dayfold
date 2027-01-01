@@ -8,6 +8,8 @@ import { EmptyLine } from "@/components/shared/EmptyLine";
 import { turnsLabel } from "@/lib/day";
 import { formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
+import { cardShown, pageShown } from "@/lib/today/cards";
+import "./todayCards.css";
 import type { BillItem, BirthdayItem, ContactBubble, PlantItem, SharedListItem, ToneKey, TripItem, ViewId } from "@/lib/types";
 
 /** How many rows show before the rest goes behind the +N pill. */
@@ -183,7 +185,8 @@ export function NeedsAttention() {
     ...contacts.map(contactRow),
     ...state.trips.filter((t) => t.daysAway >= 0).sort(byDays).slice(0, 1).map(tripRow),
   ]
-    .filter((row) => row.due || row.id in ticked)
+    // A page that is turned off says nothing here either
+    .filter((row) => (row.due || row.id in ticked) && pageShown(state, row.view))
     .sort((a, b) => place(a) - place(b));
   const main = rows.slice(0, ATTENTION_ROWS);
   const more = rows.slice(ATTENTION_ROWS);
@@ -191,9 +194,11 @@ export function NeedsAttention() {
   const open = (rows: AttentionRow[]) => rows.filter((r) => !r.done).length;
   const total = open(main) + open(more);
 
+  if (!cardShown(state, "attention")) return null;
+
   return (
     // With nothing to show it stays compact beside the habits
-    <div className={`dl-card p-5 md:p-6 ${rows.length ? "" : "self-start"}`}>
+    <div className={`dl-card p-5 md:p-6 lg:only:col-span-full ${rows.length ? "" : "self-start"}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--dl-soft-coral)] text-[var(--dl-coral)]">

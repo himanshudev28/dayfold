@@ -3,27 +3,17 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { AnimatePresence, Reorder, motion, useDragControls } from "framer-motion";
-import {
-  BookMarked,
-  BookOpen,
-  CalendarDays,
-  Check,
-  Flame,
-  GripVertical,
-  Languages,
-  Layers,
-  Play,
-  Plus,
-  RotateCcw,
-  Target,
-  Trash2,
-} from "lucide-react";
-import { SPANISH_CARDS } from "@/lib/seed";
+import { BookMarked, BookOpen, CalendarDays, Check, Flame, GripVertical, Layers, Play, Plus, Trash2 } from "lucide-react";
 import { usePlanner } from "@/lib/store";
 import { hasReadDay, newlyRead, readIn, readOn } from "@/lib/books/model";
 import { demoDay } from "@/lib/day";
-import { addDays, diffDays, fromKey, weekdayIndex } from "@/lib/dates";
-import type { BookItem, ToneKey } from "@/lib/types";
+import { addDays, diffDays, fromKey } from "@/lib/dates";
+import { readingHistory } from "@/lib/library/charts";
+import { coverTone } from "@/lib/library/details";
+import { goalsOf } from "@/lib/library/goals";
+import { countRead, markOf, turnTo, turnedBy, undoTurn } from "@/lib/library/pages";
+import { removePagesRead } from "@/lib/planner-docs";
+import type { BookItem } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import {
   BookCover,
@@ -31,7 +21,6 @@ import {
   CARD,
   CardHead,
   CountUp,
-  PageHead,
   StatTile,
   bookLook,
   toneGradient,
@@ -40,39 +29,21 @@ import {
 import { BookFile } from "@/components/books/BookFile";
 import { EmptyLine } from "@/components/shared/EmptyLine";
 import { DeleteBookDialog } from "@/components/books/DeleteBookDialog";
+import { LanguageCard } from "@/components/library/LanguageCard";
+import { ReadingGoal, shortDay, weekday } from "@/components/library/ReadingGoal";
+import { TwelveWeeks } from "@/components/library/ReadingHistory";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { LibraryMotif } from "@/components/scene/motifs/library";
 
 // Nothing about PDFs is downloaded until one of these is opened
 const AddBookDialog = dynamic(() => import("@/components/books/AddBookDialog"));
 const Reader = dynamic(() => import("@/components/books/Reader"));
 
-/** The date `offset` days from today. */
-const dayAt = (todayKey: string, offset: number) => fromKey(addDays(todayKey, offset));
-const shortDay = (d: Date) => `${d.getDate()} ${d.toLocaleDateString("en-GB", { month: "short" }).slice(0, 3)}`;
-const weekday = (d: Date) => d.toLocaleDateString("en-GB", { weekday: "short" });
-
-const GOAL = 24;
-// Everything from here to PAGES_84 is the demo's own: an account records no pages per day
 /** Books the demo finished in 2026 that are no longer on its shelf. */
 const READ_BEFORE = 14;
-const PACE = 28;
-const TICK_TONES: ToneKey[] = ["blue", "coral", "green", "violet", "sun", "sky"];
-const PAGES_14 = [22, 35, 18, 0, 41, 30, 26, 12, 38, 44, 20, 0, 33, 14];
-const PAGES_MAX = Math.max(...PAGES_14);
-
-/** Demo reading log (the planner does not record pages per day): the 84 days up to today. */
-const PAGES_84 = [
-  38, 51, 24, 4, 0, 19, 0, 5, 38, 39, 22, 35, 48, 0, 0, 14, 21, 2, 8, 41, 44, 24, 0, 43, 19, 0, 10, 23, 8, 11, 44, 0,
-  24, 25, 38, 17, 0, 8, 27, 15, 0, 45, 50, 23, 18, 32, 15, 0, 7, 0, 22, 18, 45, 51, 21, 11, 26, 15, 0, 8, 36, 29, 21,
-  43, 49, 18, 5, 0, 16, 0, 10, 41, 36, 22, 39, 46, 0, 0, 17, 18, 0, 13, 45, 41,
-];
-const HEAT = ["var(--dl-track)", "#c9ecff", "#7cc8f5", "#3d9be6", "#2f45d6"];
-const heatLevel = (pages: number) => (pages === 0 ? 0 : Math.min(4, 1 + Math.floor(pages / 12)));
 
 const SHELF_FILTERS = ["all", "read", "reading", "want"] as const;
 type ShelfFilter = (typeof SHELF_FILTERS)[number];
-
-const WEEK = ["M", "T", "W", "T", "F", "S", "S"];
-const WEEK_DONE = 4;
 
 /** Cover, title and buttons of a book in the pile. */
 function PileBook({ book: b, onStart, onDelete }: { book: BookItem; onStart: () => void; onDelete: () => void }) {
@@ -167,9 +138,19 @@ function QueuedBook({
 }
 
 export function LibraryView() {
-  const { state, owner, demo, updateBook, updateBookPage, finishCurrentBook, startQueuedBook, reorderBookQueue, todayKey } =
-    usePlanner();
-  const dayFrom = (offset: number) => dayAt(todayKey, offset);
+  const {
+    state,
+    owner,
+    demo,
+    change,
+    showToast,
+    dismissToast,
+    updateBook,
+    finishCurrentBook,
+    startQueuedBook,
+    reorderBookQueue,
+    todayKey,
+  } = usePlanner();
   const year = todayKey.slice(0, 4);
   const daysLeft = diffDays(todayKey, `${year}-12-31`) + 1;
   const [filter, setFilter] = useState<ShelfFilter>("all");
@@ -178,8 +159,6 @@ export function LibraryView() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ file?: File } | null>(null);
   const [over, setOver] = useState(false);
-  const [bar, setBar] = useState<number | null>(null);
-  const [square, setSquare] = useState<number | null>(null);
 
   const reading = state.books.find((b) => b.status === "reading");
   const book: BookItem = reading ??
@@ -197,7 +176,11 @@ export function LibraryView() {
   const pagesLeft = book.pages - book.currentPage;
   const progress = (book.currentPage / Math.max(1, book.pages)) * 100;
   const chapter = Math.max(1, Math.round((book.currentPage / book.pages) * 24));
-  const doneBy = dayFrom(Math.ceil(pagesLeft / PACE));
+  const goals = goalsOf(state, demo);
+  /** Pages a day to reckon with: the person's goal, or the demo's pace. */
+  const pace = goals.pages;
+  const doneBy = fromKey(addDays(todayKey, pace ? Math.ceil(pagesLeft / pace) : 0));
+  const history = readingHistory(state, todayKey, demo);
 
   // The demo's shelf belongs to the year it was made in, whichever that is.
   // A signed-in planner that began as the demo counts only the books it holds.
@@ -205,10 +188,6 @@ export function LibraryView() {
   // Its finished books carry no day, which counts as 2026 unless the demo is newer
   const undated = year === "2026" ? 0 : state.books.filter((b) => b.status === "read" && !hasReadDay(b)).length;
   const readCount = readIn(state, year) + (demoYear === year ? READ_BEFORE + undated : 0);
-  const toGo = Math.max(0, GOAL - readCount);
-  /** Short of an even pace through the year. */
-  const behind = Math.max(0, Math.round(GOAL * (1 - (daysLeft - 1) / 365)) - readCount);
-
   /* The drawer marks a book read without saying when: its day is noted here, for the goal */
   const seen = useRef({ owner, books: state.books });
   useEffect(() => {
@@ -218,6 +197,63 @@ export function LibraryView() {
     }
     seen.current = { owner, books: state.books };
   }, [owner, state.books, todayKey, updateBook]);
+
+  const logTen = (e: React.MouseEvent) => {
+    const turned = turnedBy(state, book.id, book.currentPage + 10);
+    if (!turned) return;
+    triggerBurst(e, "+10 pages", 680);
+    change((s) => turnTo(s, turned.bookId, turned.to));
+    const pages = turned.to - turned.from;
+    showToast({
+      title: `${pages} ${pages === 1 ? "page" : "pages"} logged`,
+      subtitle: book.title,
+      tone: "blue",
+      icon: "check",
+      action: {
+        label: "Undo",
+        run: () => {
+          change((s) => undoTurn(s, turned));
+          dismissToast?.();
+        },
+      },
+    });
+  };
+
+  const finish = (e: React.MouseEvent) => {
+    triggerBurst(e, "Finished!", 840);
+    // Pages counted once already, before a turn back, are not read again
+    const left = book.pages - markOf(book);
+    const day = state.currentDate;
+    change((s) => turnTo(s, book.id, book.pages));
+    finishCurrentBook();
+    if (left <= 0) return;
+    showToast({
+      title: "Book finished!",
+      subtitle: `${left} ${left === 1 ? "page" : "pages"} counted for today.`,
+      tone: "violet",
+      icon: "sparkle",
+      action: {
+        label: "Don't count",
+        run: () => {
+          change((s) => removePagesRead(s, day, left));
+          dismissToast?.();
+        },
+      },
+    });
+  };
+
+  /* The reader turns pages through the store, so what it added is counted when it closes */
+  const readFrom = useRef<{ id: string; page: number } | null>(null);
+  const read = (id: string) => {
+    readFrom.current = { id, page: state.books.find((b) => b.id === id)?.currentPage ?? 0 };
+    setReadId(id);
+  };
+  useEffect(() => {
+    const from = readFrom.current;
+    if (readId || !from) return;
+    readFrom.current = null;
+    change((s) => countRead(s, from.id, from.page));
+  }, [readId, change]);
 
   const count = (f: ShelfFilter) => (f === "all" ? state.books.length : state.books.filter((b) => b.status === f).length);
   const shelf = state.books.filter((b) => filter === "all" || b.status === filter);
@@ -266,32 +302,24 @@ export function LibraryView() {
 
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Library"
+      <SceneBanner
         title="Reading & learning"
-        intro={`${readCount} ${readCount === 1 ? "book" : "books"} this year, one chapter at a time.${
-          demo ? " Pull a book off the shelf, log your pages, and keep the streak warm." : bare ? "" : " Pull a book off the shelf and log your pages."
-        }`}
-      >
-        <div className="flex items-stretch divide-x divide-[var(--dl-line)] rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-[var(--dl-shadow)]">
-          <div className="px-4 py-2.5">
-            <p className="dl-display text-[26px] leading-none">
-              <CountUp value={readCount} />
-              <span className="text-[15px] text-[var(--dl-ink-3)]">/{GOAL}</span>
-            </p>
-            <p className="mt-1 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">Books read</p>
-          </div>
-          {demo && (
-            <div className="px-4 py-2.5">
-              <p className="dl-display flex items-center gap-1 text-[26px] leading-none">
-                <Flame className="h-5 w-5 text-[var(--dl-coral)]" />
-                <CountUp value={state.spanishStreak} />
-              </p>
-              <p className="mt-1 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">Spanish streak</p>
-            </div>
-          )}
-        </div>
-      </PageHead>
+        line={`${readCount} ${readCount === 1 ? "book" : "books"} this year, one chapter at a time.`}
+        motif={LibraryMotif}
+        control={
+          <>
+            <span className="dl-scene-glass px-4 text-[13px] font-semibold tabular-nums">
+              {goals.books === null ? `${readCount} read in ${year}` : `${readCount} of ${goals.books} read`}
+            </span>
+            {demo && (
+              <span className="dl-scene-glass px-4 text-[13px] font-semibold">
+                <Flame className="h-4 w-4" />
+                {state.spanishStreak}-day Spanish streak
+              </span>
+            )}
+          </>
+        }
+      />
 
       {/* Reading now + goal */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
@@ -414,16 +442,19 @@ export function LibraryView() {
                   value={book.currentPage}
                   aria-label="Current page"
                   disabled={!reading}
-                  onChange={(e) => updateBookPage(book.id, Number(e.target.value))}
+                  onChange={(e) => {
+                    const page = Number(e.target.value);
+                    change((s) => turnTo(s, book.id, page));
+                  }}
                   className="dl-range mt-3 w-full"
                   style={{ accentColor: "var(--dl-tone-blue)" }}
                 />
-                {/* The date rests on the demo's pace */}
-                {(demo || pagesLeft <= 0) && (
+                {/* The date rests on the pages-a-day goal */}
+                {(pace !== null || pagesLeft <= 0) && (
                   <p className="mt-2 flex items-center gap-1.5 text-[12.5px] text-[var(--dl-ink-3)]">
                     <CalendarDays className="h-3.5 w-3.5 shrink-0" />
                     {pagesLeft > 0
-                      ? `Done by ${weekday(doneBy)} ${shortDay(doneBy)} at ${PACE} pages a day`
+                      ? `Done by ${weekday(doneBy)} ${shortDay(doneBy)} at ${pace} pages a day`
                       : "Last page turned. Mark it finished."}
                   </p>
                 )}
@@ -431,10 +462,7 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={!reading || pagesLeft <= 0}
-                    onClick={(e) => {
-                      updateBookPage(book.id, book.currentPage + 10);
-                      triggerBurst(e, "+10 pages", 680);
-                    }}
+                    onClick={logTen}
                     className="dl-btn dl-btn-primary"
                   >
                     +10 pages
@@ -442,15 +470,12 @@ export function LibraryView() {
                   <button
                     type="button"
                     disabled={!reading}
-                    onClick={(e) => {
-                      triggerBurst(e, "Finished!", 840);
-                      finishCurrentBook();
-                    }}
+                    onClick={finish}
                     className="dl-btn dl-btn-ghost"
                   >
                     <Check className="h-4 w-4" />I finished it
                   </button>
-                  <BookFile key={book.id} book={book} onRead={() => setReadId(book.id)} />
+                  <BookFile key={book.id} book={book} onRead={() => read(book.id)} />
                 </div>
               </div>
             </div>
@@ -458,85 +483,17 @@ export function LibraryView() {
           </div>
         )}
 
-        <div className={CARD}>
-          <CardHead icon={Target} tone="green" title="Reading goal" sub={`${GOAL} books in ${year}`} />
-          <div className={`flex items-center gap-5 ${demo ? "" : "my-auto"}`}>
-            <GoalRing count={readCount} />
-            <div className="min-w-0">
-              <p className="dl-display text-[22px] leading-tight">
-                {behind ? `${behind} behind. Easy catch-up.` : toGo ? "Right on pace." : "Goal reached. Bravo!"}
-              </p>
-              <p className="mt-1 text-[13px] text-[var(--dl-ink-2)]">
-                {toGo} to go · {daysLeft} {daysLeft === 1 ? "day" : "days"} left this year
-              </p>
-              <div className="mt-2 flex gap-[3px]" aria-hidden="true">
-                {Array.from({ length: GOAL }).map((_, i) => (
-                  <motion.span
-                    key={i}
-                    className="h-4 w-[5px] origin-bottom rounded-[2px]"
-                    style={{
-                      background: i < readCount ? `var(--dl-tone-${TICK_TONES[i % TICK_TONES.length]})` : "var(--dl-line)",
-                    }}
-                    initial={{ scaleY: 0 }}
-                    animate={{ scaleY: 1 }}
-                    transition={{ type: "spring", stiffness: 400, damping: 18, delay: 0.2 + i * 0.025 }}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-          {demo && (
-            <div className="mt-auto pt-6">
-              <div className="mb-2 flex items-center justify-between">
-                <p className="text-[11px] font-semibold tracking-[0.14em] text-[var(--dl-ink-3)] uppercase">
-                  Pages a day · last 14 days
-                </p>
-                <span className="text-[12.5px] font-semibold text-[var(--dl-ink-2)] tabular-nums">
-                  {bar === null ? (
-                    <>
-                      <CountUp value={PAGES_14.reduce((s, n) => s + n, 0)} /> pages
-                    </>
-                  ) : (
-                    `${bar === 13 ? "Today" : `${weekday(dayFrom(bar - 13))} ${shortDay(dayFrom(bar - 13))}`} · ${PAGES_14[bar]}`
-                  )}
-                </span>
-              </div>
-              <div className="relative mt-4 flex h-[110px] items-end gap-[5px]" onMouseLeave={() => setBar(null)}>
-                <div
-                  className="pointer-events-none absolute inset-x-0 border-t border-dashed"
-                  style={{ bottom: `${(PACE / PAGES_MAX) * 100}%`, borderColor: "var(--dl-line-2)" }}
-                >
-                  <span className="absolute -top-[18px] left-0 z-10 rounded bg-white/80 px-1 text-[10.5px] font-semibold text-[var(--dl-ink-3)]">
-                    avg {PACE}
-                  </span>
-                </div>
-                {PAGES_14.map((n, i) => (
-                  <div
-                    key={i}
-                    className="relative flex h-full min-w-0 flex-1 items-end"
-                    onMouseEnter={() => setBar(i)}
-                    title={`${i === 13 ? "Today" : shortDay(dayFrom(i - 13))} · ${n} pages`}
-                  >
-                    <motion.div
-                      className="w-full rounded-[6px] transition-opacity duration-200"
-                      style={{
-                        background: i === 13 ? "var(--dl-ai)" : "linear-gradient(#5ec8ff, #1d8fe1)",
-                        opacity: bar === null || bar === i ? 1 : 0.4,
-                      }}
-                      initial={{ height: "0%" }}
-                      whileInView={{ height: `${Math.max(3, (n / PAGES_MAX) * 100)}%` }}
-                      viewport={{ once: true }}
-                      transition={{ type: "spring", stiffness: 170, damping: 18, delay: i * 0.03 }}
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        <ReadingGoal
+          goals={goals}
+          readCount={readCount}
+          year={year}
+          daysLeft={daysLeft}
+          history={history}
+          bare={bare}
+        />
       </div>
 
-      {demo && <SpanishCard />}
+      <LanguageCard />
 
       {!bare && (
         <>
@@ -625,7 +582,7 @@ export function LibraryView() {
           </div>
 
           {/* Next up + last 12 weeks */}
-          <div className={`grid grid-cols-[minmax(0,1fr)] gap-5 ${demo ? "md:grid-cols-2" : ""}`}>
+          <div className={`grid grid-cols-[minmax(0,1fr)] gap-5 ${demo || history.any ? "md:grid-cols-2" : ""}`}>
             <div className={CARD}>
               <CardHead
                 icon={Layers}
@@ -673,15 +630,15 @@ export function LibraryView() {
                   ))}
                 </ul>
               )}
-              <div className={`mt-auto grid gap-2 pt-5 ${demo ? "grid-cols-2" : ""}`}>
+              <div className={`mt-auto grid gap-2 pt-5 ${pace ? "grid-cols-2" : ""}`}>
                 <StatTile tone="violet" label="Pages in the pile" value={<CountUp value={pilePages} />} />
-                {demo && (
+                {pace !== null && (
                   <StatTile
                     tone="blue"
                     label="At your pace"
                     value={
                       <>
-                        <CountUp value={Math.ceil(pilePages / PACE)} /> days
+                        <CountUp value={Math.ceil(pilePages / pace)} /> days
                       </>
                     }
                   />
@@ -689,66 +646,7 @@ export function LibraryView() {
               </div>
             </div>
 
-            {demo && (
-              <div className={CARD}>
-                <CardHead
-                  icon={CalendarDays}
-                  tone="sky"
-                  title="Last 12 weeks"
-                  sub="One square a day, darker means more pages"
-                  right={
-                    <span className="dl-chip dl-chip-sky">
-                      <Flame className="h-3 w-3" />
-                      3-day run
-                    </span>
-                  }
-                />
-                <div className="grid grid-flow-col grid-rows-7 gap-[4px]" onMouseLeave={() => setSquare(null)}>
-                  {PAGES_84.map((n, i) => (
-                    <motion.span
-                      key={i}
-                      title={`${shortDay(dayFrom(i - 83))} · ${n} pages`}
-                      onMouseEnter={() => setSquare(i)}
-                      className="aspect-square rounded-[4px]"
-                      style={{
-                        background: HEAT[heatLevel(n)],
-                        outline: i === 83 ? "2px solid var(--dl-primary)" : undefined,
-                        outlineOffset: 1,
-                      }}
-                      initial={{ opacity: 0, scale: 0.4 }}
-                      whileInView={{ opacity: 1, scale: 1 }}
-                      viewport={{ once: true }}
-                      whileHover={{ scale: 1.25 }}
-                      transition={{ type: "spring", stiffness: 380, damping: 22, delay: square === null ? Math.floor(i / 7) * 0.03 : 0 }}
-                    />
-                  ))}
-                </div>
-                <div className="mt-3 flex items-center justify-between text-[11.5px] text-[var(--dl-ink-3)]">
-                  <span className="min-h-[16px] font-medium text-[var(--dl-ink-2)]">
-                    {square === null
-                      ? "Hover a day"
-                      : `${weekday(dayFrom(square - 83))} ${shortDay(dayFrom(square - 83))} · ${PAGES_84[square] || "no"} pages`}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    Less
-                    {HEAT.map((c) => (
-                      <span key={c} className="h-[10px] w-[10px] rounded-[3px]" style={{ background: c }} />
-                    ))}
-                    More
-                  </span>
-                </div>
-                <div className="mt-auto grid grid-cols-3 gap-2 pt-5">
-                  <StatTile tone="sky" label="Best day" value={<CountUp value={Math.max(...PAGES_84)} />} sub="pages" />
-                  <StatTile tone="blue" label="Days read" value={<CountUp value={PAGES_84.filter(Boolean).length} />} sub="of 84" />
-                  <StatTile
-                    tone="violet"
-                    label="Average"
-                    value={<CountUp value={Math.round(PAGES_84.reduce((s, n) => s + n, 0) / 84)} />}
-                    sub="pages a day"
-                  />
-                </div>
-              </div>
-            )}
+            {(demo || history.any) && <TwelveWeeks history={history} todayKey={todayKey} />}
           </div>
         </>
       )}
@@ -758,7 +656,7 @@ export function LibraryView() {
         onClose={() => setOpenId(null)}
         onRead={(id) => {
           setOpenId(null);
-          setReadId(id);
+          read(id);
         }}
         onDelete={(id) => {
           setOpenId(null);
@@ -775,186 +673,12 @@ export function LibraryView() {
   );
 }
 
-function GoalRing({ count }: { count: number }) {
-  const r = 46;
-  const length = 2 * Math.PI * r;
-  return (
-    <div className="group relative shrink-0">
-      <svg
-        width="116"
-        height="116"
-        viewBox="0 0 116 116"
-        className="-rotate-90 transition-transform duration-500 group-hover:rotate-[-80deg]"
-        aria-hidden="true"
-      >
-        <defs>
-          <linearGradient id="dl-lib-ring" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#2fd39a" />
-            <stop offset="100%" stopColor="#1d8fe1" />
-          </linearGradient>
-        </defs>
-        <circle cx="58" cy="58" r={r} fill="none" stroke="var(--dl-mint-soft)" strokeWidth="11" />
-        <motion.circle
-          cx="58"
-          cy="58"
-          r={r}
-          fill="none"
-          stroke="url(#dl-lib-ring)"
-          strokeWidth="11"
-          strokeLinecap="round"
-          strokeDasharray={length}
-          initial={{ strokeDashoffset: length }}
-          animate={{ strokeDashoffset: length * (1 - Math.min(1, count / GOAL)) }}
-          transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <p className="dl-display text-[34px] leading-none">
-          <CountUp value={count} />
-        </p>
-        <p className="text-[11px] font-semibold text-[var(--dl-ink-3)]">of {GOAL} books</p>
-      </div>
-    </div>
-  );
-}
-
-function SpanishCard() {
-  const { state, answerFlashcard, todayKey } = usePlanner();
-  const todayIdx = weekdayIndex(todayKey);
-  const [flipped, setFlipped] = useState(false);
-  const [practised, setPractised] = useState(false);
-  const card = SPANISH_CARDS[state.flashcardIndex];
-
-  const answer = (e: React.MouseEvent, gotIt: boolean) => {
-    if (gotIt) {
-      triggerBurst(e, "¡Muy bien!", 780);
-      setPractised(true);
-    }
-    setFlipped(false);
-    answerFlashcard(gotIt);
-  };
-
-  return (
-    <div className={CARD}>
-      <CardHead
-        icon={Languages}
-        tone="coral"
-        title="Spanish"
-        sub={`Card ${state.flashcardIndex + 1} of ${SPANISH_CARDS.length} · ${state.spanishXp} xp`}
-        right={
-          <span className="dl-chip dl-chip-coral">
-            <motion.span
-              className="inline-flex"
-              animate={{ scale: [1, 1.18, 1] }}
-              transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
-            >
-              <Flame className="h-3 w-3" />
-            </motion.span>
-            {state.spanishStreak}d
-          </span>
-        }
-      />
-      <div className="grid gap-5 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] md:items-center">
-        <div className="relative h-[150px]" style={{ perspective: 1000 }}>
-          <AnimatePresence initial={false}>
-            {/* Keyed by card, so a new one slides in with its answer still hidden */}
-            <motion.div
-              key={card.id}
-              className="absolute inset-0"
-              initial={{ opacity: 0, x: 60, rotate: 3 }}
-              animate={{ opacity: 1, x: 0, rotate: 0 }}
-              exit={{ opacity: 0, x: -60, rotate: -3 }}
-              transition={{ type: "spring", stiffness: 260, damping: 26 }}
-            >
-              <motion.button
-                type="button"
-                aria-label={flipped ? `In English: ${card.prompt} Flip back` : `${card.answer} Show the answer`}
-                onClick={() => setFlipped((f) => !f)}
-                className="relative h-full w-full cursor-pointer text-left"
-                style={{ transformStyle: "preserve-3d" }}
-                animate={{ rotateY: flipped ? 180 : 0 }}
-                transition={{ type: "spring", stiffness: 180, damping: 20 }}
-              >
-                <div
-                  className="absolute inset-0 flex flex-col justify-between overflow-hidden rounded-[20px] p-4 text-white"
-                  style={{ background: toneGradient("coral"), backfaceVisibility: "hidden" }}
-                >
-                  <span className="pointer-events-none absolute -top-8 -right-8 h-24 w-24 rounded-full bg-white/15" />
-                  <span className="text-[11px] font-bold tracking-[0.16em] text-white/80 uppercase">Spanish</span>
-                  <p lang="es" className="dl-display text-[22px] leading-[1.1]">
-                    “{card.answer}”
-                  </p>
-                  <span className="text-[11.5px] text-white/80">Tap to flip · hint: {card.hint}</span>
-                </div>
-                <div
-                  className="absolute inset-0 flex flex-col justify-between overflow-hidden rounded-[20px] p-4 text-white"
-                  style={{
-                    background: toneGradient("violet"),
-                    backfaceVisibility: "hidden",
-                    transform: "rotateY(180deg)",
-                  }}
-                >
-                  <span className="pointer-events-none absolute -bottom-8 -left-8 h-24 w-24 rounded-full bg-white/15" />
-                  <span className="text-[11px] font-bold tracking-[0.16em] text-white/80 uppercase">Answer</span>
-                  <p className="dl-display text-[22px] leading-[1.1]">{card.prompt}</p>
-                  <span className="text-[11.5px] text-white/80">Did you get it?</span>
-                </div>
-              </motion.button>
-            </motion.div>
-          </AnimatePresence>
-        </div>
-        <div className="flex flex-col gap-5">
-          <div className="flex gap-2">
-            <button type="button" onClick={(e) => answer(e, false)} className="dl-btn dl-btn-ghost flex-1">
-              <RotateCcw className="h-3.5 w-3.5" />
-              Again
-            </button>
-            <button
-              type="button"
-              onClick={(e) => answer(e, true)}
-              className="dl-btn dl-btn-primary flex-1"
-              style={{ background: "var(--dl-coral)", color: "var(--dl-on-tone)" }}
-            >
-              <Check className="h-3.5 w-3.5" />
-              Got it
-            </button>
-          </div>
-          <div>
-            <p className="mb-2 text-[11px] font-semibold tracking-[0.14em] text-[var(--dl-ink-3)] uppercase">This week</p>
-            <div className="flex items-center justify-between">
-              {WEEK.map((d, i) => {
-                const done = i < Math.min(WEEK_DONE, todayIdx) || (i === todayIdx && practised);
-                return (
-                  <motion.span
-                    key={i}
-                    className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold"
-                    initial={false}
-                    animate={{ scale: done ? 1 : 0.85 }}
-                    transition={{ type: "spring", stiffness: 420, damping: 12 }}
-                    style={{
-                      background: done ? toneGradient("coral") : "var(--dl-surface-2)",
-                      color: done ? "#fff" : "var(--dl-ink-3)",
-                      outline: i === todayIdx ? "2px solid var(--dl-coral)" : undefined,
-                      outlineOffset: 2,
-                    }}
-                  >
-                    {done ? <Flame className="h-3.5 w-3.5" /> : d}
-                  </motion.span>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 const Spine = React.forwardRef<HTMLButtonElement, { book: BookItem; onOpen: () => void }>(function Spine(
   { book, onOpen },
   ref
 ) {
-  const look = bookLook(book.id);
+  const { width, height, tone: own } = bookLook(book.id);
+  const look = { width, height, tone: coverTone(book, own) };
   const reading = book.status === "reading";
   // White lettering on the dark spines, ink on the bright ones
   const dark = look.tone === "blue" || look.tone === "ink" || look.tone === "violet";

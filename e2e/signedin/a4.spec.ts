@@ -34,7 +34,8 @@ for (const [name, theme, viewport] of [
       await expect(main(page).getByText("No night set")).toBeVisible();
       await expect(main(page).getByText("No nights recorded")).toBeVisible();
       await expect(page.locator('[title^="Gym:"]')).toHaveCount(0);
-      await expect(meals(page).getByRole("button", { name: "Lentil soup" })).toBeVisible();
+      await expect(meals(page).getByText("No meal ideas yet")).toBeVisible();
+      await expect(meals(page).getByRole("button", { name: /^(Lentil soup|Poha)/ })).toHaveCount(0);
       await expect(meals(page)).not.toContainText(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/i);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
       // Hidden, not deleted
@@ -42,7 +43,8 @@ for (const [name, theme, viewport] of [
 
       const add = main(page).getByRole("button", { name: "Add exercise" });
       await add.scrollIntoViewIfNeeded();
-      if (viewport.width < 500) expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      // Polled: a card below the fold is still growing into place when first scrolled to
+      if (viewport.width < 500) await expect.poll(async () => (await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     });
   });
 }
@@ -100,6 +102,8 @@ test("saves a first night only once both times are the person's own", async ({ p
 
   await bed.focus();
   await page.keyboard.press("ArrowRight");
+  // A second key in the same few milliseconds can still meet the knob from before the first
+  await expect(bed).toHaveAttribute("aria-valuenow", String(23 * 60 + 30));
   await page.keyboard.press("ArrowRight");
   await expect(bed).toHaveAttribute("aria-valuetext", "23:45");
   await expect(keep).toBeVisible();

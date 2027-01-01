@@ -7,10 +7,10 @@ test("opens as a real, empty account, on every page", async ({ page }) => {
   // The seed can be read back even if the app never loaded it, so look at the screen too:
   // Today is where the demo planner would show these
   for (const view of VIEWS) {
-    await expect(page.locator("main")).not.toContainText(/Lantern Keeper|\bGoa\b/);
+    await expect(page.locator("main")).not.toContainText(/Monsoon Clockmaker|\bGoa\b/);
     await goTo(page, view);
   }
-  await expect(page.locator("main")).not.toContainText(/Lantern Keeper|\bGoa\b/);
+  await expect(page.locator("main")).not.toContainText(/Monsoon Clockmaker|\bGoa\b/);
   const state = await savedAccount(page);
   expect(state?.tasks).toEqual([]);
   expect(state?.journalEntries).toEqual([]);

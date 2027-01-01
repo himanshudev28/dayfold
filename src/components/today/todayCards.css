@@ -1,0 +1,4 @@
+/* A row of Today whose cards are both hidden takes no room */
+.dl section.grid:empty {
+  display: none;
+}

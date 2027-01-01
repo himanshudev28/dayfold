@@ -30,6 +30,6 @@ test("writing only next week's focus writes no blank highlight", async ({ page }
   await openAccount(page, undefined, "/#plans");
   const dialog = await review(page);
   await dialog.getByRole("button", { name: "Next week" }).click();
-  await dialog.getByLabel("Focus for next week").fill("Sleep early");
-  await expect.poll(() => reviews(page)).toEqual([{ nextFocus: "Sleep early" }]);
+  await dialog.getByLabel("Priority 1", { exact: true }).fill("Sleep early");
+  await expect.poll(() => reviews(page)).toEqual([{ priorities: ["Sleep early", "", ""], nextFocus: "Sleep early" }]);
 });

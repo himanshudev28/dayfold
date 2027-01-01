@@ -117,7 +117,7 @@ export interface LeadHost {
   adopt(raw: string): void;
   /** The lead is here and the stored planner is on screen: brings it up to today, before the edits. */
   ready(): void;
-  /** Starts syncing, and saves if what is on screen is not stored yet. */
+  /** The edits are made: credits what ended meanwhile, starts syncing, and saves if what is on screen is not stored yet. */
   start(): void;
   visible(): boolean;
 }
@@ -523,6 +523,8 @@ export function createLead(options: {
 
   function hear(message: Message) {
     if (closed) return;
+    // A planner from a later lead: then this window has lost its own, and learns of it by this
+    if ("record" in message) seen = Math.max(seen, markOf(message.record)?.[2] ?? 0);
     if ("ask" in message) {
       if (Date.now() - message.at > PATIENCE) return; // it has helped itself since, or is gone
       if (holds()) give(message.ask);
@@ -645,7 +647,9 @@ export function createLead(options: {
         return false;
       }
       if (at !== key || raw === null) return false;
-      if (!markOf(raw)) return true;
+      // With this window's own mark: that version does not know what it is, and passed it on
+      const from = markOf(raw)?.[0];
+      if (!from || from === id) return true;
       if (news(raw)) return false;
       // Late news of a planner this one goes on from, or a window that did not know it had lost
       const mark = markOf(stored());

@@ -1,8 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
-import { Bell, Check, CircleAlert, Download, Moon, Palette, Share, Smartphone, Sun, Trash2 } from "lucide-react";
-import { CARD, CardHead, PageHead, ViewRoot } from "@/components/shared/Drawers";
+import { Bell, Check, Download, Share, Smartphone, Trash2 } from "lucide-react";
+import { CARD, CardHead, ViewRoot } from "@/components/shared/Drawers";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { SettingsMotif } from "@/components/scene/motifs/settings";
+import { Days, Pages, TodayParts } from "@/components/settings/Sections";
+import { HEADING, messageOf, NOTE, Problem, Switch, TILE } from "@/components/settings/controls";
+import { Look } from "@/components/settings/Look";
+import { Reminders } from "@/components/settings/Reminders";
+import { You } from "@/components/settings/You";
+import { YourData } from "@/components/settings/YourData";
 import { NUDGE_LOOK } from "@/components/shell/Modals";
 import { KINDS, setChannel, setKind, useNotifyPrefs } from "@/lib/notify";
 import type { NudgeKind } from "@/lib/nudges";
@@ -22,58 +30,6 @@ const KIND_TEXT: Record<NudgeKind, { name: string; about: string }> = {
 };
 
 const APP_SECTION = "settings-app";
-const NOTE = "text-[13px] text-[var(--dl-ink-2)]";
-const HEADING = "text-[13.5px] font-semibold text-[var(--dl-ink)]";
-/** A soft box around one group of controls. */
-const TILE = "rounded-2xl bg-[var(--dl-surface-2)] p-3.5";
-
-const messageOf = (error: unknown) =>
-  error instanceof Error && error.message ? error.message : "That did not work. Please try again.";
-
-function Switch({
-  label,
-  on,
-  onChange,
-  disabled = false,
-  busy = false,
-}: {
-  label: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-  disabled?: boolean;
-  /** Ignores taps but keeps the keyboard focus. */
-  busy?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      aria-busy={busy || undefined}
-      aria-disabled={busy || undefined}
-      disabled={disabled}
-      onClick={() => !busy && onChange(!on)}
-      className={`flex h-11 w-14 items-center justify-center rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-[var(--dl-primary)] ${
-        disabled ? "cursor-not-allowed opacity-55" : busy ? "cursor-progress opacity-60" : "cursor-pointer"
-      }`}
-    >
-      <span
-        className={`flex h-8 w-[52px] items-center rounded-full border-[1.5px] p-[2.5px] transition-colors duration-200 ${
-          on
-            ? "border-[var(--dl-primary)] bg-[var(--dl-primary)]"
-            : "border-[var(--dl-ink-3)] bg-[var(--dl-surface)]"
-        }`}
-      >
-        <span
-          className={`h-6 w-6 rounded-full transition-transform duration-200 ${
-            on ? "translate-x-5 bg-[#fff]" : "bg-[var(--dl-ink-3)]"
-          }`}
-        />
-      </span>
-    </button>
-  );
-}
 
 /** A switch with the name of its channel under it, when there is more than one. */
 function Channel({ caption, children }: { caption: string | false; children: React.ReactNode }) {
@@ -89,64 +45,30 @@ function Channel({ caption, children }: { caption: string | false; children: Rea
   );
 }
 
-function Look() {
-  const { state, toggleTheme } = usePlanner();
-  return (
-    <section aria-label="Look" className={`${CARD} gap-4 sm:flex-row sm:items-center`}>
-      <CardHead className="min-w-0 flex-1" icon={Palette} tone="blue" title="Look" sub="Light or dark." />
-      <div className="grid grid-cols-2 gap-2 sm:w-[264px] sm:shrink-0">
-        {(
-          [
-            ["light", "Light", Sun],
-            ["dark", "Dark", Moon],
-          ] as const
-        ).map(([theme, name, Icon]) => {
-          const on = state.theme === theme;
-          return (
-            <button
-              key={theme}
-              type="button"
-              aria-pressed={on}
-              onClick={(e) => {
-                // The event tells the new theme where to open from
-                if (!on) toggleTheme(e);
-              }}
-              className={`flex h-[52px] cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 text-[14px] font-semibold transition-colors ${
-                on
-                  ? "border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
-                  : "border-[var(--dl-line)] hover:border-[var(--dl-line-2)]"
-              }`}
-            >
-              <Icon aria-hidden="true" className="h-4 w-4" />
-              {name}
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-/** Ink for the words, because coral on white is too faint to read easily. */
-function Problem({ text }: { text: string }) {
-  return (
-    <p role="alert" className="mt-2 flex items-start gap-1.5 text-[13px] font-semibold text-[var(--dl-ink)]">
-      <CircleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dl-coral)]" />
-      {text}
-    </p>
-  );
-}
-
 export function SettingsView() {
+  const { mode } = usePlanner();
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="This device"
-        title="Settings"
-        intro="Choose what Dayfold reminds you about. These choices are kept on this device only."
-      />
-      <Look />
+      <SceneBanner title="Settings" line="Make Dayfold work your way." motif={SettingsMotif} />
+      {/* While an account's planner is on its way, the one behind it is neither shown nor changed */}
+      {mode === "loading" ? (
+        <p role="status" className={`${CARD} ${NOTE}`}>
+          Your own settings show here once your planner has loaded.
+        </p>
+      ) : (
+        <>
+          <div className="grid gap-5 lg:grid-cols-2">
+            <You />
+            <Look />
+          </div>
+          <Pages />
+          <TodayParts />
+          <Days />
+          <Reminders />
+        </>
+      )}
       <Notifications />
+      {mode !== "loading" && <YourData />}
       <div id={APP_SECTION} tabIndex={-1} className="scroll-mt-4 outline-none">
         <AppCard />
       </div>
@@ -184,7 +106,7 @@ function Notifications() {
         icon={Bell}
         tone="violet"
         title="Notifications"
-        sub="Turn each kind on or off."
+        sub="Kept on this device only."
         className="mb-3"
       />
 
@@ -356,8 +278,8 @@ function AppCard() {
               type="button"
               aria-expanded={way === "prompt" ? undefined : showSteps}
               onClick={start}
-              className="dl-btn dl-btn-primary mt-3"
-              style={{ background: "#3451e8" }} // the dark theme's lighter blue is too faint under white
+              className="dl-btn dl-btn-primary mt-3 min-h-11"
+              style={{ background: "var(--dl-fill, #3451e8)" }} // the dark theme's lighter --dl-primary is too faint under white
             >
               <Download className="h-4 w-4" />
               Install as an app
@@ -398,7 +320,7 @@ function AppCard() {
               aria-disabled={cache === "busy" || undefined}
               aria-busy={cache === "busy" || undefined}
               onClick={() => void clear()}
-              className={`dl-btn dl-btn-ghost ${cache === "busy" ? "opacity-60" : ""}`}
+              className={`dl-btn dl-btn-ghost min-h-11 ${cache === "busy" ? "opacity-60" : ""}`}
             >
               <Trash2 className="h-4 w-4" />
               {cache === "busy" ? "Clearing…" : "Clear cache"}
@@ -412,7 +334,7 @@ function AppCard() {
               )}
             </span>
             {cache === "done" && (
-              <button type="button" onClick={() => window.location.reload()} className="dl-btn dl-btn-ghost">
+              <button type="button" onClick={() => window.location.reload()} className="dl-btn dl-btn-ghost min-h-11">
                 Reload Dayfold
               </button>
             )}

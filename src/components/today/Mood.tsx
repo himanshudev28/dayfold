@@ -7,6 +7,8 @@ import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { WEEKDAY_SHORT, addDays, weekdayIndex } from "@/lib/dates";
 import { recordFor } from "@/lib/day";
 import { usePlanner } from "@/lib/store";
+import { cardShown } from "@/lib/today/cards";
+import "./todayCards.css";
 
 const MOOD_TIPS = [
   "Rough days happen. Pick one tiny thing and rest.",
@@ -28,10 +30,11 @@ const MOODS = [
 export function Mood() {
   const { state, setMood, setActiveView, todayKey } = usePlanner();
   const moodColor = state.todayMood !== null ? MOOD_COLORS[state.todayMood] : null;
+  if (!cardShown(state, "mood")) return null;
   return (
     <div
       data-testid="mood-card"
-      className="dl-card relative isolate overflow-hidden p-5 md:p-6 flex flex-col justify-between"
+      className="dl-card relative isolate overflow-hidden p-5 md:p-6 flex flex-col justify-between lg:only:col-span-full"
       style={
         moodColor
           ? { borderColor: `color-mix(in srgb, ${moodColor} 45%, var(--dl-line))` }

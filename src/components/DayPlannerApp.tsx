@@ -1,9 +1,12 @@
 "use client";
 
-import React, { Suspense, useDeferredValue, useEffect, useRef, useState } from "react";
+import React, { Suspense, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { MotionConfig } from "framer-motion";
 import { INITIAL_STATE } from "@/lib/seed";
+import { isUntouchedDemo } from "@/lib/cloud/shape";
+import { accentCss, chosenLook, DARK_QUERY, followLook, pageShown, themeFor, type Seen } from "@/lib/look";
+import { prefsOf, setPref } from "@/lib/planner-docs";
 import { PlannerProvider, usePlanner } from "@/lib/store";
 import { AppRail } from "@/components/shell/AppRail";
 import { DayNotesSidebar } from "@/components/shell/DayNotesSidebar";
@@ -30,11 +33,15 @@ import { VIEW_LOADERS, preloadView } from "@/components/views/loaders";
 const CalendarView = dynamic(() => VIEW_LOADERS.calendar().then((m) => m.CalendarView));
 const PlansView = dynamic(() => VIEW_LOADERS.plans().then((m) => m.PlansView));
 const HealthView = dynamic(() => VIEW_LOADERS.health().then((m) => m.HealthView));
+const PracticeView = dynamic(() => VIEW_LOADERS.practice().then((m) => m.PracticeView));
 const MoneyView = dynamic(() => VIEW_LOADERS.money().then((m) => m.MoneyView));
 const FamilyView = dynamic(() => VIEW_LOADERS.family().then((m) => m.FamilyView));
 const LibraryView = dynamic(() => VIEW_LOADERS.library().then((m) => m.LibraryView));
 const JournalView = dynamic(() => VIEW_LOADERS.journal().then((m) => m.JournalView));
 const SettingsView = dynamic(() => VIEW_LOADERS.settings().then((m) => m.SettingsView));
+
+/** Asked each time, and false where there is nothing to ask. */
+const systemIsDark = () => window.matchMedia?.(DARK_QUERY).matches ?? false;
 
 function WorkspaceShell() {
   const {
@@ -56,10 +63,20 @@ function WorkspaceShell() {
     setEditing,
     resetOpen,
     cancelReset,
+    setActiveView,
+    change,
   } = usePlanner();
   const mainRef = useRef<HTMLElement>(null);
   // A deferred switch keeps the old view on screen until the new one has arrived: no blank frame
   const shownView = useDeferredValue(activeView);
+
+  // "#practice" is not yet among the addresses the store reads for itself
+  useEffect(() => {
+    const read = () => window.location?.hash === "#practice" && setActiveView("practice");
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, [setActiveView]);
 
   useEffect(() => {
     const warm = () => (Object.keys(VIEW_LOADERS) as (keyof typeof VIEW_LOADERS)[]).forEach(preloadView);
@@ -118,11 +135,58 @@ function WorkspaceShell() {
 
   // The first render shows the day the page was built with, always in light
   const loaded = state !== INITIAL_STATE;
+
+  /* The chosen look and the screen's theme stay together (lib/look.ts). The system
+     is asked again here: the hook is a render behind at the start */
+  const look = chosenLook(state);
+  const [systemDark, setSystemDark] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia?.(DARK_QUERY);
+    if (!query) return;
+    const follow = () => setSystemDark(query.matches);
+    follow();
+    query.addEventListener("change", follow);
+    return () => query.removeEventListener("change", follow);
+  }, []);
+  const seen = useRef<Seen | null>(null);
+  useLayoutEffect(() => {
+    // A planner that is held while an account's loads is not changed
+    if (!loaded || mode === "loading") {
+      seen.current = null;
+      return;
+    }
+    const now: Seen = {
+      owner,
+      look,
+      theme: state.theme,
+      systemDark: look === "auto" ? systemIsDark() : systemDark,
+    };
+    const next = followLook(seen.current, now);
+    seen.current = now;
+    if (!next) return;
+    // With no choice made, the theme on screen is the choice. A demo nobody has
+    // edited is not marked as changed for it: signing in would call it their own
+    if ("look" in next)
+      change((s) => (mode === "guest" && look === undefined && isUntouchedDemo(s) ? null : setPref(s, "look", next.look)));
+    else change((s) => (s.theme === next.theme ? null : { ...s, theme: next.theme }));
+  }, [loaded, mode, owner, look, state.theme, systemDark, change]);
+
   useEffect(() => {
     if (!loaded) return;
-    endDarkStart(state.theme);
+    // Not shown until the theme is the one the choice asks for
+    const wanted = look && themeFor(look, look === "auto" && systemIsDark());
+    if (mode !== "loading" && wanted && wanted !== state.theme) return;
+    endDarkStart(state.theme, look === "auto");
     endAccountStart();
-  }, [loaded, state.theme]);
+  }, [loaded, mode, look, state.theme]);
+
+  // A hidden page's address leads to Today; its data stays
+  const gone = !held && !pageShown(state, activeView);
+  useEffect(() => {
+    if (gone) setActiveView("today");
+  }, [gone, setActiveView]);
+  const page = held || pageShown(state, shownView) ? shownView : "today";
+  const accentStyle = held ? "" : accentCss(prefsOf(state).accent);
 
   // Held briefly after the saved planner lands, so nothing glides from the demo day to it
   const [settled, setSettled] = useState(false);
@@ -138,6 +202,7 @@ function WorkspaceShell() {
       data-settling={settled ? undefined : ""}
       className="dl relative flex h-dvh w-full overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] bg-[var(--dl-bg)] text-[var(--dl-ink)]"
     >
+      {accentStyle && <style>{accentStyle}</style>}
       <AppRail held={held} />
 
       <main
@@ -154,26 +219,27 @@ function WorkspaceShell() {
           </p>
         )}
         <Suspense fallback={null}>
-          <div key={shownView} className="dl-stagger">
+          <div key={page} className="dl-stagger">
             {/* Settings holds nothing of the planner's, so it stays */}
-            {held && shownView !== "settings" ? (
+            {held && page !== "settings" ? (
               <LoadingView onUseDevice={() => setUseDevice(true)} />
             ) : (
               <>
-                {shownView === "today" && <TodayView />}
-                {shownView === "calendar" && <CalendarView />}
-                {shownView === "plans" && <PlansView />}
-                {shownView === "health" && <HealthView />}
-                {shownView === "money" && <MoneyView />}
-                {shownView === "family" && <FamilyView />}
-                {shownView === "library" && <LibraryView />}
-                {shownView === "journal" && <JournalView />}
-                {shownView === "settings" && <SettingsView />}
+                {page === "today" && <TodayView />}
+                {page === "calendar" && <CalendarView />}
+                {page === "plans" && <PlansView />}
+                {page === "health" && <HealthView />}
+                {page === "practice" && <PracticeView />}
+                {page === "money" && <MoneyView />}
+                {page === "family" && <FamilyView />}
+                {page === "library" && <LibraryView />}
+                {page === "journal" && <JournalView />}
+                {page === "settings" && <SettingsView />}
               </>
             )}
           </div>
           {/* Inside the boundary: it changes card styles, so the page must have hydrated first */}
-          {!held && <ScrollRevealObserver containerRef={mainRef} activeView={shownView} />}
+          {!held && <ScrollRevealObserver containerRef={mainRef} activeView={page} />}
         </Suspense>
       </main>
 

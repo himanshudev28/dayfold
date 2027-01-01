@@ -58,6 +58,10 @@ html[data-start="dark"] .dl * {
   --dl-primary: #3451e8;
   --dl-primary-2: #2238c2;
   --dl-primary-soft: #e8ecff;
+  /* A filled button in the accent colour, and the words on it (lib/look.ts changes these) */
+  --dl-fill: #3451e8;
+  --dl-fill-hover: #2238c2;
+  --dl-on-fill: #ffffff;
   --dl-ai: linear-gradient(135deg, #3451e8 0%, #7c5cff 60%, #c55cf5 100%);
   --dl-coral: #e5486a;
   --dl-coral-soft: #ffe8ee;
@@ -132,6 +136,9 @@ html[data-start="dark"] .dl * {
   --dl-primary: #5f78ff;
   --dl-primary-2: #8a9dff;
   --dl-primary-soft: #222c58;
+  /* The pair above is made for text: too pale under a white label */
+  --dl-fill: #4560f0;
+  --dl-fill-hover: #3451e8;
   --dl-coral: #ff7390;
   --dl-coral-soft: #3a1f30;
   --dl-mint: #22b883;
@@ -214,7 +221,7 @@ html[data-start="dark"] .dl * {
 
 .dl-card:hover {
   border-color: var(--dl-hover-line);
-  box-shadow: 0 1px 2px #0e15300a, 0 22px 44px -24px #3451e847;
+  box-shadow: 0 1px 2px #0e15300a, 0 22px 44px -24px color-mix(in srgb, var(--dl-primary) 28%, transparent);
 }
 
 .dl-label {
@@ -235,19 +242,12 @@ html[data-start="dark"] .dl * {
 }
 
 .dl-btn-primary {
-  background: var(--dl-primary);
-  color: #fff;
+  background: var(--dl-fill);
+  color: var(--dl-on-fill);
   transition: background-color 0.15s, transform 0.15s;
 }
 .dl-btn-primary:hover:not(:disabled) {
-  background: var(--dl-primary-2);
-}
-/* The dark theme's --dl-primary pair is made for text: too pale under a white label */
-.dl[data-theme="dark"] .dl-btn-primary:not(.dl-light *) {
-  background: var(--dl-solid);
-}
-.dl[data-theme="dark"] .dl-btn-primary:hover:not(:disabled):not(.dl-light *) {
-  background: #3451e8;
+  background: var(--dl-fill-hover);
 }
 
 .dl-btn-ai {
@@ -324,7 +324,7 @@ html[data-start="dark"] .dl * {
   }
   .dl-input:focus {
     border-color: var(--dl-primary);
-    box-shadow: 0 0 0 3px #5b5bf626;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--dl-primary) 15%, transparent);
   }
   textarea.dl-input {
     resize: vertical;
@@ -348,7 +348,7 @@ html[data-start="dark"] .dl * {
 }
 .dl .dl-btn:hover:not(:disabled) {
   transform: translateY(-2px);
-  box-shadow: 0 8px 18px -10px #3451e88c;
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--dl-primary) 55%, transparent);
 }
 .dl .dl-btn:active:not(:disabled) {
   transform: translateY(0) scale(0.96);
@@ -892,7 +892,7 @@ a:hover > .dl-hop-icon {
 .dl-hero[data-offscreen] * { animation-play-state: paused !important; }
 .dl-hero-orb { transform: translate(var(--sun-x), var(--sun-y)); }
 /* Stacked, the dial takes the middle: the sun and moon move up to the top right corner */
-@container (width < 720px) {
+@container (width < 600px) {
   .dl-hero-orb { transform: translate(calc(698px + (50cqw - 36px) * 0.85), calc(208px + (var(--sun-y) - 360px) * 0.2)) scale(0.72); }
 }
 
@@ -937,28 +937,6 @@ a:hover > .dl-hop-icon {
 }
 
 /* ---------- calendar group ---------- */
-.dl-cal-hero {
-  background: linear-gradient(180deg, #3558bb 0%, #4a70c4 55%, #5b7fc6 100%);
-}
-.dl[data-theme="dark"] .dl-cal-hero {
-  background: linear-gradient(180deg, #131a40 0%, #26336a 60%, #35457f 100%);
-}
-.dl-cal-glass {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  background: rgba(11, 16, 48, 0.35);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-}
-button.dl-cal-glass { cursor: pointer; transition: background-color 0.15s; }
-button.dl-cal-glass:hover { background: rgba(11, 16, 48, 0.5); }
-.dl-cal-hero :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.dl-cal-hero [role="menu"] :focus-visible { outline-color: var(--dl-primary); outline-offset: -2px; }
 /* Only "from": what the element has of its own is where it lands */
 @keyframes dl-cal-fade { from { opacity: 0; } }
 @keyframes dl-cal-grid { from { opacity: 0; transform: translateY(6px); } }
@@ -1039,7 +1017,7 @@ button.dl-cal-glass:hover { background: rgba(11, 16, 48, 0.5); }
   .group:hover > .dl-tip { opacity: 1; transform: translate(0, -50%); }
 }
 .group:focus-visible > .dl-tip { opacity: 1; transform: translate(0, -50%); }
-@media (max-height: 606px) {
+@media (max-height: 650px) {
   /* The rail scrolls here and would cut them off */
   .dl-tip { display: none; }
 }
@@ -1051,7 +1029,7 @@ button.dl-cal-glass:hover { background: rgba(11, 16, 48, 0.5); }
 }
 .dl .dl-btn-ghost:hover:not(:disabled), .dl .dl-btn-primary:hover:not(:disabled) {
   transform: translateY(-2px);
-  box-shadow: 0 8px 18px -10px #3451e88c;
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--dl-primary) 55%, transparent);
 }
 .dl .dl-btn-ghost:active:not(:disabled), .dl .dl-btn-primary:active:not(:disabled) {
   transform: translateY(0) scale(0.96);

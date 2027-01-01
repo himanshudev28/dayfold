@@ -82,7 +82,9 @@ describe("the Journal", async () => {
   it("shows the demo's year of moods to the demo only", () => {
     // Last year's pixels are behind the arrows, so look at the 30 days of the chart
     expect(text(JournalView, demo)).toMatch(/Average\|(<!-- -->)?\|?[1-5]\.\d/);
-    expect(text(JournalView, demo, "u1")).toContain("Average|–|");
+    // The demo's own six days have moods, so they are taken out to leave only the built-in year
+    const days = Object.fromEntries(Object.entries(demo.days).map(([date, r]) => [date, { ...r, mood: null }]));
+    expect(text(JournalView, { ...demo, days, todayMood: null }, "u1")).toContain("Average|–|");
   });
 
   it("counts only an account's own days", () => {

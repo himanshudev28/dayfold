@@ -33,6 +33,7 @@ describe("must fix 1: a corrected clock", () => {
       s.bills[0] = { ...s.bills[0], paid: true, paidMonth: "2026-12" };
       s.gratitude = ["sun", "", ""];
       s.gratitudeStreak = 4;
+      delete s.gratitudeRun;
       const back = rollTo(rollTo(s, wrong), TODAY);
       expect(dates(back)).toEqual(dates(s));
       expect(back.birthdays[0].gifts[0].done).toBe(true);

@@ -5,6 +5,8 @@ import { Calendar } from "lucide-react";
 import { WEEKDAY_SHORT, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
 import { weekRecords } from "@/lib/day";
 import { usePlanner } from "@/lib/store";
+import { cardShown } from "@/lib/today/cards";
+import "./todayCards.css";
 
 /** "This week": the focus hours of each day. */
 export function Week() {
@@ -29,8 +31,9 @@ export function Week() {
   const weekScale = Math.max(6, ...weekFocus.map((d) => d.hours));
   const weekAverage = weekFocusTotal / daysSoFar;
   const picked = pickedDay === null ? null : weekFocus[pickedDay];
+  if (!cardShown(state, "week")) return null;
   return (
-    <div className="dl-card p-5 md:p-6 flex flex-col justify-between">
+    <div className="dl-card p-5 md:p-6 flex flex-col justify-between lg:only:col-span-full">
       <div className="flex items-center gap-3">
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-sky)] text-[var(--dl-sky)]">
           <Calendar className="h-[18px] w-[18px]" />

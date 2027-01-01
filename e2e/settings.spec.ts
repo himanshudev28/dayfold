@@ -11,7 +11,8 @@ const mainSwitch = (page: Page) => page.getByRole("switch", { name: "All website
 const row = (page: Page, section: (typeof SECTIONS)[number]) =>
   page.getByRole("switch", { name: `${section}, website`, exact: true });
 const clearCache = (page: Page) => page.getByRole("button", { name: "Clear cache", exact: true });
-const settingsButton = (page: Page) => page.getByRole("button", { name: "Settings", exact: true });
+/* The rail's own: Today's hero has a button of the same name */
+const settingsButton = (page: Page) => page.locator("aside").getByRole("button", { name: "Settings", exact: true });
 
 /* Pop-ups: a noon at which exactly water, one plant and focus have something to say */
 const NOON = new Date(2027, 2, 10, 12, 0).getTime();
@@ -178,7 +179,8 @@ test("switching a section off hides its pop-up on screen", async ({ page }) => {
 
 test("no phone switches when phone alerts are not set up", async ({ page }) => {
   await openSettings(page);
-  await expect(page.getByRole("switch")).toHaveCount(SECTIONS.length + 1);
+  const notifications = page.getByRole("region", { name: "Notifications", exact: true });
+  await expect(notifications.getByRole("switch")).toHaveCount(SECTIONS.length + 1);
   await expect(page.getByRole("switch", { name: /phone/i })).toHaveCount(0);
 });
 
@@ -339,10 +341,21 @@ function faintText(page: Page) {
   });
 }
 
+/** Cards lower down fade in only once they are scrolled to. */
+async function revealAll(page: Page) {
+  await page.getByRole("main").evaluate(async (main) => {
+    for (let y = 0; y < main.scrollHeight; y += 300) {
+      main.scrollTo(0, y);
+      await new Promise((done) => setTimeout(done, 120));
+    }
+  });
+}
+
 test("dark mode has readable text", async ({ page }) => {
   await openSettings(page);
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(page.locator("body")).toHaveAttribute("data-theme", "dark");
+  await revealAll(page);
   await expect.poll(() => faintText(page)).toEqual([]); // polled: the view fades in
 });
 
@@ -352,7 +365,7 @@ test.describe("at 1360 x 768", () => {
   test("the whole rail is on screen, with nothing on top of each other", async ({ page }) => {
     await open(page);
     const rail = page.locator("aside").filter({ has: page.getByRole("navigation", { name: "Primary" }) });
-    const parts = [...(await rail.getByRole("button").all()), rail.getByRole("img", { name: /^Level / })];
+    const parts = await rail.getByRole("button").all(); // the last is their picture, in its level ring
     expect(parts.length).toBeGreaterThanOrEqual(14);
     let bottom = 0;
     for (const part of parts) {

@@ -28,11 +28,11 @@ const stored = (page: Page) => page.evaluate((key) => window.localStorage.getIte
 test("shows nothing of the planner behind it and takes no input", async ({ page }) => {
   await openHeld(page);
   await expect(page.getByRole("heading", { name: "Your planner is not here yet" })).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(/Guest only|Lantern Keeper|Day notes|Coming up/);
+  await expect(page.locator("body")).not.toContainText(/Guest only|Monsoon Clockmaker|Day notes|Coming up/);
   await expect(page.getByRole("button", { name: "Quick add", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Search and commands" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Notes", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("img", { name: /^Level / })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Level / })).toHaveCount(0);
 
   await settle(page);
   const before = await stored(page);
@@ -82,5 +82,5 @@ test("the demo never shows while the page starts", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
   expect(seen.length).toBeGreaterThan(0);
-  expect(seen.join("\n")).not.toMatch(/Lantern Keeper|Coming up|Top three/i);
+  expect(seen.join("\n")).not.toMatch(/Monsoon Clockmaker|Coming up|Top three/i);
 });

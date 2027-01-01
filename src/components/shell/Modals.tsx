@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Check,
   CheckSquare,
+  Clock,
   Coffee,
   CornerDownLeft,
   Droplets,
@@ -31,12 +32,16 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { formatMonth, formatWeekday, fromKey, weekdayIndex } from "@/lib/dates";
+import { find, type FindResult } from "@/lib/find";
 import { formatMoney } from "@/lib/money";
 import { allows, useNotifyPrefs } from "@/lib/notify";
 import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
 import { destination, parseQuickAdd as readQuickAdd, receipt } from "@/lib/quickAdd";
+import { dayBlocks } from "@/lib/plan/link";
 import { usePlanner } from "@/lib/store";
 import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
+import { BlockAlert } from "./BlockAlert";
+import { NightScene } from "./NightScene";
 import { cardMotion, LEAVING, Scrim } from "./dialogMotion";
 import { useDialog } from "./useDialog";
 import "./closeDay.css";
@@ -53,6 +58,8 @@ const QUICK_MODES = [
   { id: "Goal", icon: Target },
   { id: "Mood", icon: Smile },
 ];
+
+const FOUND_ICONS: Record<FindResult["kind"], typeof Clock> = { task: CheckSquare, block: Clock, event: Calendar };
 
 const QUICK_SUGGESTIONS = [
   "Call mum tomorrow at 6",
@@ -294,6 +301,7 @@ function PaletteWindow() {
     syncStatus,
     parseQuickAdd,
     todayKey,
+    mode,
   } = usePlanner();
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(0);
@@ -382,8 +390,24 @@ function PaletteWindow() {
       ]
     : [];
 
-  // Anything typed can be added. Its section comes last, so Enter on "health"
-  // still goes to Health and on "water" still logs a glass
+  // The planner's own items. While an account's planner is expected, nothing of the one behind it
+  const found: Row[] =
+    mode === "loading"
+      ? []
+      : find(state, query).map((item) => ({
+          key: `found:${item.kind}:${item.id}:${item.date}`,
+          label: item.title,
+          icon: FOUND_ICONS[item.kind],
+          to: item.when,
+          run: () => {
+            setActiveView(item.view);
+            setCommandOpen(false);
+          },
+        }));
+
+  // Anything typed can be added. Its section comes after these, so Enter on "health"
+  // still goes to Health and on "water" still logs a glass, and before Found, so
+  // Enter on the words of an old item adds them again instead of opening it
   const add: Row[] = [];
   if (q) {
     const at = new Date();
@@ -407,6 +431,7 @@ function PaletteWindow() {
     { label: "Do", rows: actions },
     { label: "Log", rows: logs },
     { label: "Add", rows: add },
+    { label: "Found", rows: found },
   ].filter((section) => section.rows.length > 0);
 
   // One list for the keyboard, in the order the rows appear
@@ -598,7 +623,7 @@ export function CloseDayModal() {
     stat("Tasks ticked", "--dl-tone-violet", state.tasks.filter((t) => t.done).length, state.tasks.length),
     stat("Habits", "--dl-coral", state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length, state.habits.length),
     stat("Focus sessions", "--dl-mint", state.focusSessionsDone, state.focusSessionsTotal),
-    stat("Blocks done", "--dl-primary", state.blocks.filter((b) => b.done).length, state.blocks.length),
+    stat("Blocks done", "--dl-primary", dayBlocks(state).filter((b) => b.done).length, dayBlocks(state).length),
     stat("Water", "--dl-sky", state.waterGlasses, state.waterGoal, "glasses"),
     stat("Steps", "--dl-mint", state.steps, state.stepsGoal),
     stat("Focus time", "--dl-tone-violet", state.focusMinutesToday, undefined, "min"),
@@ -629,7 +654,7 @@ export function CloseDayModal() {
         className="dl-scroll relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px]"
       >
         {/* Landscape Winding-down header */}
-        <div className="dl-light relative h-[220px] sm:h-[280px] overflow-hidden rounded-[28px]">
+        <div className="dl-light relative h-[220px] sm:h-[clamp(240px,calc(100dvh-540px),400px)] overflow-hidden rounded-[28px]">
           <svg viewBox="0 0 900 320" preserveAspectRatio="xMidYMax slice" className="h-full w-full block">
             <defs>
               <linearGradient id="cdSky" x1="0" y1="0" x2="0" y2="1">
@@ -651,15 +676,18 @@ export function CloseDayModal() {
               <circle r="34" fill="#ffe07a" />
               <circle r="24" fill="#ffbf3a" />
             </g>
-            <g className="anim-balloon" transform="translate(260, 118)">
-              <path d="M0 -18 C 14 -18, 15 -4, 3 6 L -3 6 C -15 -4, -14 -18, 0 -18 Z" fill="#ff5d6c" />
-              <rect x="-3" y="9" width="6" height="5" rx="1" fill="#8a5a3c" />
-            </g>
+            {stage === "winding" && (
+              <g className="anim-balloon" transform="translate(260, 118)">
+                <path d="M0 -18 C 14 -18, 15 -4, 3 6 L -3 6 C -15 -4, -14 -18, 0 -18 Z" fill="#ff5d6c" />
+                <rect x="-3" y="9" width="6" height="5" rx="1" fill="#8a5a3c" />
+              </g>
+            )}
             <path d="M-20 340 V172 Q 200 144 450 166 T 920 156 V340 Z" fill="#f7d66b" filter="url(#cdPaper)" />
             <path d="M-20 340 V218 Q 220 186 480 218 T 920 202 V340 Z" fill="#7cd899" filter="url(#cdPaper)" />
             <path d="M-20 340 V258 Q 260 232 520 264 T 920 246 V340 Z" fill="#37ba92" filter="url(#cdPaper)" />
             <path d="M-20 340 V290 Q 300 274 600 292 T 920 282 V340 Z" fill="#2f53db" filter="url(#cdPaper)" />
           </svg>
+          {stage === "summary" && <NightScene />}
           <div className="absolute inset-0 flex flex-col justify-between p-6">
             <div className="flex items-start justify-between">
               <div>
@@ -822,6 +850,8 @@ export function LiveToast() {
     firstSignIn,
   } = usePlanner();
   const prefs = useNotifyPrefs();
+  /** The planned block whose own card is up, if any. */
+  const carded = useRef<string | null>(null);
   const [nudge, setNudge] = useState<(Nudge & { at: number }) | null>(null);
   const dialogOpen = Boolean(
     quickAddOpen || commandOpen || closeDayOpen || notesDrawerOpen || selectedBlockId || resetOpen || firstSignIn
@@ -842,8 +872,13 @@ export function LiveToast() {
       if (busy || document.hidden || document.querySelector('[aria-modal="true"]')) return;
       const at = new Date(now);
       const skip = notAgain(now, lastAt, lastId);
-      const next = pickNudge(state, todayKey, at.getHours() * 60 + at.getMinutes(), skip, (kind) =>
-        allows(prefs, "site", kind)
+      const next = pickNudge(
+        state,
+        todayKey,
+        at.getHours() * 60 + at.getMinutes(),
+        skip,
+        (kind) => allows(prefs, "site", kind),
+        carded.current,
       );
       if (!next) return;
       lastAt = now;
@@ -914,6 +949,7 @@ export function LiveToast() {
     : null;
 
   return (
+    <>
     <div aria-live="polite">
       <AnimatePresence mode="wait">
         {active && (
@@ -957,6 +993,8 @@ export function LiveToast() {
         )}
       </AnimatePresence>
     </div>
+    <BlockAlert hidden={dialogOpen} showing={carded} />
+    </>
   );
 }
 

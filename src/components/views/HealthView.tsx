@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -9,22 +9,31 @@ import {
   Footprints,
   Moon,
   Pencil,
+  Play,
   Plus,
-  ShoppingBasket,
   Sun,
   TimerReset,
   Undo2,
   Utensils,
   X,
 } from "lucide-react";
+import { HealthMotif } from "@/components/scene/motifs/health";
+import { SceneBanner } from "@/components/scene/SceneBanner";
 import { WEEKDAY_SHORT, addDays, weekdayIndex } from "@/lib/dates";
 import { recordFor, weekRecords } from "@/lib/day";
 import { shownExercises } from "@/lib/exercises";
+import { GOALS, readGoal, setGoal, setNight as saveNightTimes, undoGoal, undoNight, type GoalKey, type Night } from "@/lib/health/goals";
+import { GYM_NAME_MAX, gymName, setGymName, undoGymName } from "@/lib/health/gym";
+import { extrasOf } from "@/lib/planner-docs";
+import { openPractice } from "@/lib/practice/open";
 import { usePlanner } from "@/lib/store";
 import type { ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
-import { CARD, CardHead, CountUp, PageHead, ViewRoot } from "@/components/shared/Drawers";
+import { CARD, CardHead, CountUp, ViewRoot } from "@/components/shared/Drawers";
 import { EmptyLine } from "@/components/shared/EmptyLine";
+import { InlineEdit } from "@/components/health/InlineEdit";
+import { MealsCard } from "@/components/health/MealsCard";
+import { NightTimes } from "@/components/health/NightTimes";
 
 const MUSCLES: { name: string; tone: ToneKey }[] = [
   { name: "Shoulders", tone: "sun" },
@@ -45,16 +54,6 @@ const joinDays = (d: string[]) =>
 const STEPS_ROAD_D = "M24 140 C 110 150, 110 62, 210 70 S 330 158, 420 112 S 530 36, 584 46";
 const BOTTLE_D =
   "M62 34 L106 34 L106 56 Q140 70 140 108 L140 270 Q140 290 120 290 L48 290 Q28 290 28 270 L28 108 Q28 70 62 56 Z";
-
-const WEEK_MEALS = [
-  { id: "mon", d: "Mon", name: "Lentil soup", ingredients: ["Red lentils", "Carrots", "Onions"] },
-  { id: "tue", d: "Tue", name: "Chickpea curry", ingredients: ["Chickpeas", "Coconut milk", "Spinach", "Onions", "Rice"] },
-  { id: "wed", d: "Wed", name: "Pasta primavera", ingredients: ["Pasta", "Courgette", "Parmesan", "Broccoli", "Peas"] },
-  { id: "thu", d: "Thu", name: "Salmon + greens", ingredients: ["Salmon", "Broccoli", "Lemons", "Potatoes"] },
-  { id: "fri", d: "Fri", name: "Veggie tacos", ingredients: ["Tortillas", "Black beans", "Avocados", "Tomatoes"] },
-  { id: "sat", d: "Sat", name: "Shakshuka", ingredients: ["Tomatoes", "Onions", "Spinach"] },
-  { id: "sun", d: "Sun", name: "Roast + veg", ingredients: ["Potatoes", "Carrots", "Courgette", "Peas"] },
-];
 
 const PLATE = [
   { k: "vegetables", label: "Vegetables", max: 3, start: 270, tone: "green", color: "#0e9f6e" },
@@ -115,11 +114,10 @@ export function HealthView() {
     toggleExerciseSet,
     setSleepTimes,
     incrementPlate,
-    toggleGrocery,
     showToast,
     todayKey,
-    setPlannedMeals,
     setEditing,
+    change,
     demo,
   } = usePlanner();
 
@@ -129,7 +127,6 @@ export function HealthView() {
   const [stepDay, setStepDay] = useState<string | null>(null);
   const [night, setNight] = useState<number | null>(null);
   const [plateKey, setPlateKey] = useState<string | null>(null);
-  const meals = state.plannedMeals;
   const [knob, setKnob] = useState<"bed" | "wake" | null>(null);
   const [restLeft, setRestLeft] = useState(0);
   const [slosh, setSlosh] = useState(0);
@@ -254,14 +251,6 @@ export function HealthView() {
 
   const plateTotal = PLATE.reduce((s, p) => s + state.plate[p.k], 0);
 
-  const groceries = useMemo(() => {
-    const needed = new Set(WEEK_MEALS.filter((m) => meals.includes(m.id)).flatMap((m) => m.ingredients));
-    // An ingredient has no saved item until it is first ticked
-    return [...needed]
-      .sort((a, b) => a.localeCompare(b))
-      .map((text) => ({ text, done: state.groceries.some((g) => g.text === text && g.done) }));
-  }, [meals, state.groceries]);
-
   useEffect(() => {
     const p = roadRef.current;
     if (!p) return;
@@ -363,18 +352,77 @@ export function HealthView() {
     if (!full) triggerBurst(e.currentTarget as HTMLElement, p.label, 720);
   };
 
+  const saveGoal = (key: GoalKey, title: string) => (text: string) => {
+    const { min, max } = GOALS[key];
+    const value = readGoal(key, text);
+    if (value === null) return `Enter a number from ${min.toLocaleString("en-US")} to ${max.toLocaleString("en-US")}.`;
+    const before = state[key];
+    if (value === before) return null;
+    change((s) => setGoal(s, key, value));
+    showToast({
+      title,
+      subtitle: `${value.toLocaleString("en-US")} ${key === "waterGoal" ? (value === 1 ? "glass" : "glasses") : "steps"} a day`,
+      tone: key === "waterGoal" ? "sky" : "green",
+      icon: "check",
+      action: { label: "Undo", run: () => change((s) => undoGoal(s, key, before, value)) },
+    });
+    return null;
+  };
+
+  const workout = gymName(state, demo);
+  const renameWorkout = (text: string) => {
+    const before = extrasOf(state).gymName;
+    // The demo's own name, saved unchanged, is not made the person's
+    const next = text.trim() === workout ? state : setGymName(state, text);
+    if (next === state) return null;
+    change((s) => setGymName(s, text));
+    const after = extrasOf(next).gymName;
+    // In the demo a blank name brings the demo's own back
+    const shown = gymName(next, demo);
+    showToast({
+      title: after ? "Workout renamed" : shown ? "Workout name reset" : "Workout name removed",
+      subtitle: shown || "The card has no name now",
+      tone: "coral",
+      icon: "check",
+      action: { label: "Undo", run: () => change((s) => undoGymName(s, before, after)) },
+    });
+    return null;
+  };
+
+  const saveNight = (night: Night) => {
+    const { sleepBedMin, sleepWakeMin, sleepSetOn, currentDate } = state;
+    change((s) => saveNightTimes(s, night));
+    setDraft({});
+    showToast({
+      title: "Sleep times saved",
+      subtitle: `${formatHHMM(night.bedMin)} to ${formatHHMM(night.wakeMin)}`,
+      tone: "violet",
+      icon: "check",
+      action: {
+        label: "Undo",
+        run: () => change((s) => undoNight(s, { sleepBedMin, sleepWakeMin, sleepSetOn }, currentDate, night)),
+      },
+    });
+  };
+
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Health"
+      <SceneBanner
         title="Look after you, today"
-        intro="Water, a workout, a walk, a good night and a full plate. Every ring fills as you go."
-      >
-        <div className="flex items-center gap-3">
+        line="Water, a workout, a walk, a good night and a full plate."
+        motif={HealthMotif}
+        control={
+        <div
+          className="dl-scene-glass flex-wrap"
+          style={{ gap: 12, padding: "8px 14px", borderRadius: 22 }}
+          role="group"
+          aria-label="Today's rings"
+        >
           {rings.map((r) => {
             const Icon = r.icon;
             return (
               <div key={r.name} className="flex flex-col items-center gap-1" title={`${r.name}: ${r.label}`}>
+                <span className="sr-only">{r.name}</span>
                 <div className="relative">
                   <svg width="50" height="50" className="-rotate-90" aria-hidden="true">
                     <circle cx="25" cy="25" r="20" fill="var(--dl-surface)" stroke={`var(--dl-soft-${r.tone})`} strokeWidth="5" />
@@ -394,21 +442,19 @@ export function HealthView() {
                   </svg>
                   <Icon className="absolute inset-0 m-auto h-4 w-4" style={{ color: r.color }} />
                 </div>
-                <span className="text-[11px] font-semibold text-[var(--dl-ink-2)] tabular-nums">{r.label}</span>
+                <span className="text-[11px] font-semibold text-white tabular-nums">{r.label}</span>
               </div>
             );
           })}
-          <div
-            className="ml-1 hidden rounded-2xl border bg-white px-3 py-2 text-center sm:block"
-            style={{ borderColor: "var(--dl-line)" }}
-          >
+          <div className="ml-1 hidden border-l border-white/25 pl-3 text-center text-white sm:block">
             <p className="dl-display text-[30px] leading-none">
               <CountUp value={ringsPct} />%
             </p>
-            <p className="text-[11px] font-semibold text-[var(--dl-ink-3)]">of today&apos;s rings</p>
+            <p className="text-[11px] font-semibold">of today&apos;s rings</p>
           </div>
         </div>
-      </PageHead>
+        }
+      />
 
       {/* Water + Gym */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
@@ -566,6 +612,18 @@ export function HealthView() {
                 ? `Last glass ${state.waterLastTime} · tap the bottle for another`
                 : "Tap the bottle for another"}
           </p>
+          <div className="mt-2 flex justify-center text-[12.5px] font-semibold text-[var(--dl-ink-2)]">
+            <InlineEdit
+              label="Water goal in glasses a day"
+              action="change water goal"
+              value={String(state.waterGoal)}
+              numeric
+              maxLength={2}
+              onSave={saveGoal("waterGoal", "Water goal set")}
+            >
+              Goal: {state.waterGoal} {state.waterGoal === 1 ? "glass" : "glasses"} a day
+            </InlineEdit>
+          </div>
         </div>
 
         <div className={CARD}>
@@ -575,7 +633,7 @@ export function HealthView() {
             title="Gym"
             sub={wrapped(
               exercises.length
-                ? `${demo ? "Upper body + core · " : ""}${doneSets} of ${totalSets} sets`
+                ? `${doneSets} of ${totalSets} sets`
                 : "Your exercises, ticked off set by set",
             )}
             right={
@@ -638,6 +696,30 @@ export function HealthView() {
               </AnimatePresence>
             }
           />
+          <div className="-mt-2 mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="-ml-1.5 min-w-0 text-[14px] font-semibold">
+              <InlineEdit
+                label="Workout name"
+                action={workout ? "rename workout" : "set the workout name"}
+                value={workout}
+                maxLength={GYM_NAME_MAX}
+                placeholder="Push day, legs…"
+                onSave={renameWorkout}
+              >
+                {workout || <span className="text-[var(--dl-ink-3)]">Name this workout</span>}
+              </InlineEdit>
+            </div>
+            {exercises.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openPractice("gym")}
+                className="dl-btn dl-btn-primary dl-btn-sm pointer-coarse:min-h-[44px]"
+              >
+                <Play className="h-3.5 w-3.5" />
+                Start workout
+              </button>
+            )}
+          </div>
           {exercises.length > 0 && (
             <div className="mb-4 h-2 overflow-hidden rounded-full bg-[var(--dl-surface-2)]">
               <div
@@ -867,9 +949,18 @@ export function HealthView() {
             <p className="dl-display text-[44px] leading-none tabular-nums">
               <CountUp value={state.steps} />
             </p>
-            <p className="mb-1.5 text-[13px] text-[var(--dl-ink-3)]">
-              / {state.stepsGoal.toLocaleString("en-US")} steps
-            </p>
+            <div className="mb-0.5 min-w-0 text-[13px] text-[var(--dl-ink-3)]">
+              <InlineEdit
+                label="Step goal a day"
+                action="change step goal"
+                value={String(state.stepsGoal)}
+                numeric
+                maxLength={6}
+                onSave={saveGoal("stepsGoal", "Step goal set")}
+              >
+                / {state.stepsGoal.toLocaleString("en-US")} steps
+              </InlineEdit>
+            </div>
           </div>
           <div
             className="relative mt-2 overflow-hidden rounded-3xl"
@@ -1122,6 +1213,7 @@ export function HealthView() {
                 </button>
               )}
             </div>
+            <NightTimes set={nightSet || drafted} bed={formatHHMM(bedMin)} wake={formatHHMM(wakeMin)} onSave={saveNight} />
           </div>
 
           <div
@@ -1306,96 +1398,7 @@ export function HealthView() {
           </div>
         </div>
 
-        <div className={CARD}>
-          <CardHead
-            icon={ShoppingBasket}
-            tone="green"
-            title={demo ? "This week's meals" : "Meal ideas"}
-            sub={wrapped("Tap a meal to add it to the list")}
-            right={
-              <span className="dl-chip dl-chip-grey tabular-nums">
-                {groceries.filter((g) => g.done).length}/{groceries.length} in basket
-              </span>
-            }
-          />
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {WEEK_MEALS.map((m) => {
-              const on = meals.includes(m.id);
-              return (
-                <motion.button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={on}
-                  title={on ? "In the plan. Tap to drop it." : "Tap to add to the plan"}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setPlannedMeals(on ? meals.filter((x) => x !== m.id) : [...meals, m.id])}
-                  className="w-[104px] shrink-0 cursor-pointer rounded-2xl border p-2.5 text-left transition-colors"
-                  style={{
-                    borderColor: on ? "transparent" : "var(--dl-line)",
-                    background: on ? "var(--dl-mint-soft)" : "var(--dl-surface)",
-                  }}
-                >
-                  {/* A weekday would make it this person's own plan */}
-                  {demo && (
-                    <p
-                      className="text-[11px] font-bold tracking-wider uppercase"
-                      style={{ color: m.id === WEEK_MEALS[todayIdx].id ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
-                    >
-                      {m.d}
-                    </p>
-                  )}
-                  <p
-                    className={`mt-0.5 line-clamp-2 text-[12.5px] leading-snug font-semibold ${
-                      on ? "" : "text-[var(--dl-ink-3)]"
-                    }`}
-                  >
-                    {m.name}
-                  </p>
-                </motion.button>
-              );
-            })}
-          </div>
-          <p className="dl-eyebrow mt-4 mb-2">Grocery list · made from the plan</p>
-          {groceries.length === 0 && (
-            <p className="py-3 text-[13px] text-[var(--dl-ink-3)]">Tap a meal above and its groceries land here.</p>
-          )}
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-            <AnimatePresence initial={false} mode="popLayout">
-              {groceries.map(({ text, done }) => (
-                <motion.div
-                  layout
-                  key={text}
-                  className="min-w-0"
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.15 } }}
-                  transition={{ type: "spring", stiffness: 360, damping: 30 }}
-                >
-                  <button
-                    type="button"
-                    aria-pressed={done}
-                    onClick={(e) => {
-                      toggleGrocery(text);
-                      if (!done) triggerBurst(e, "In the basket", 740);
-                    }}
-                    className="dl-row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--dl-surface-2)]"
-                  >
-                    <span className="dl-check" data-on={done}>
-                      {done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
-                    </span>
-                    <span
-                      className={`truncate text-[13.5px] ${
-                        done ? "text-[var(--dl-ink-3)] line-through" : "font-medium"
-                      }`}
-                    >
-                      {text}
-                    </span>
-                  </button>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </div>
-        </div>
+        <MealsCard />
       </div>
     </ViewRoot>
   );

@@ -5,8 +5,8 @@ import { openAccount, savedAccount } from "../signedin-helpers";
 import { toKey } from "../../src/lib/dates";
 import { createEmptyState } from "../../src/lib/seed";
 
-const DEMO_NAMES = /Arjun|Kiki|Rosa|Vacuum|Laundry|Car wash|goal 6|Skip 3 days|Two days pass|Electricity|Bali|Rainy-day/;
-const DEMO_FIGURES = /₹60\b|₹2,400|\/family\//;
+const DEMO_NAMES = /Arjun|Kiki|Sudha|Ananya|Vacuum|Laundry|Car wash|School run|Bins out|goal 6|Skip 3 days|Two days pass|Electricity|Bali|Rainy-day/;
+const DEMO_FIGURES = /₹1,500\b|₹45,000|\/family\//;
 
 async function sweep(page: Page) {
   // The phone has its own bar in place of the rail

@@ -23,7 +23,30 @@
 @keyframes cd-bar {
   from { transform: scaleX(0); }
 }
+/* The night that falls behind the postcard (NightScene.tsx). Opacity and transform only */
+.cd-night {
+  animation: cd-night 1.2s ease-out both;
+}
+.cd-star {
+  animation: cd-star 3.2s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.7s);
+}
+.cd-blades {
+  animation: cd-blades 24s linear infinite;
+}
+@keyframes cd-night {
+  from { opacity: 0; }
+}
+@keyframes cd-star {
+  50% { opacity: 0.25; }
+}
+@keyframes cd-blades {
+  to { transform: rotate(360deg); }
+}
 @media (prefers-reduced-motion: reduce) {
+  .cd-night,
+  .cd-star,
+  .cd-blades,
   .cd-postcard,
   .cd-stat,
   .cd-bar {

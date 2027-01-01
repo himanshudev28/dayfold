@@ -23,6 +23,8 @@ import {
 import { usePlanner } from "@/lib/store";
 import { Avatar } from "@/components/family/Avatar";
 import { ChoreIcon } from "@/components/family/ChoreIcon";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { FamilyMotif } from "@/components/scene/motifs/family";
 import { GiftIdeas } from "@/components/family/GiftIdeas";
 import { JobForm } from "@/components/family/JobForm";
 import { ListDrawer, type OpenList } from "@/components/family/ListDrawer";
@@ -34,7 +36,7 @@ import { callEvery } from "@/lib/items";
 import { SELF_ID, selfLook } from "@/lib/selfLook";
 import type { ContactBubble, FamilyMember, PlantItem, SharedListItem, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
-import { CARD, CardHead, CountUp, PageHead, toneGradient, ViewRoot } from "@/components/shared/Drawers";
+import { CARD, CardHead, CountUp, toneGradient, ViewRoot } from "@/components/shared/Drawers";
 
 const LIST_TABS = ["chores", "groceries"] as const;
 type ListTab = (typeof LIST_TABS)[number];
@@ -136,28 +138,46 @@ export function FamilyView() {
   const leader = family.reduce((best, m) => (helped(m) > helped(best) ? m : best), family[0]);
   const chartMax = Math.max(8, ...family.map(helped));
 
+  // The banner's line: a job of your own before anyone else's, then the next birthday
+  const turn = state.turnChores.find((c) => c.currentId === SELF_ID) ?? state.turnChores[0];
+  const bannerLine =
+    [
+      turn && `${turnOf(memberById(turn.currentId).name)}: ${turn.name}.`,
+      nextBirthday &&
+        `${nextBirthday.name}'s birthday is ${nextBirthday.daysLeft === 0 ? "today" : nextBirthday.daysLeft === 1 ? "tomorrow" : `in ${nextBirthday.daysLeft} days`}.`,
+    ]
+      .filter(Boolean)
+      .join(" ") || "Add jobs and birthdays, and what is next shows here.";
+
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Family & home"
+      <SceneBanner
         title="Home, together."
-        intro="Whose turn it is, who's got a birthday coming, who you owe a call, and which plant is sulking."
-      >
-        <div className="flex -space-x-3">
-          {family.map((m, i) => (
-            <motion.div
-              key={m.id}
-              className="relative"
-              initial={{ opacity: 0, x: 16, scale: 0.7 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              transition={{ type: "spring", stiffness: 320, damping: 20, delay: 0.15 + i * 0.07 }}
-              whileHover={{ y: -6, zIndex: 2 }}
-            >
-              <Avatar member={m} size={48} ring />
-            </motion.div>
-          ))}
-        </div>
-      </PageHead>
+        line={<span className="line-clamp-3">{bannerLine}</span>}
+        motif={FamilyMotif}
+        control={
+          <>
+            <button type="button" onClick={() => setEditing({ kind: "member" })} className="dl-scene-glass">
+              <Plus className="h-4 w-4" />
+              Add member
+            </button>
+            <div className="flex -space-x-3">
+              {family.map((m, i) => (
+                <motion.div
+                  key={m.id}
+                  className="relative"
+                  initial={{ opacity: 0, x: 16, scale: 0.7 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  transition={{ type: "spring", stiffness: 320, damping: 20, delay: 0.15 + i * 0.07 }}
+                  whileHover={{ y: -6, zIndex: 2 }}
+                >
+                  <Avatar member={m} size={44} ring />
+                </motion.div>
+              ))}
+            </div>
+          </>
+        }
+      />
 
       {/* The family + birthdays */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">

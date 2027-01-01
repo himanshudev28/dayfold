@@ -1,14 +1,19 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Check, ChevronDown, ListChecks, Star } from "lucide-react";
+import { Check, ChevronDown, ListChecks, Star, Timer } from "lucide-react";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { DeleteButton } from "@/components/shared/DeleteButton";
 import { EmptyLine } from "@/components/shared/EmptyLine";
 import { addDays, formatDayMonth } from "@/lib/dates";
 import { formatDuration } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
-import type { ToneKey } from "@/lib/types";
+import { cardShown } from "@/lib/today/cards";
+import { extrasOf } from "@/lib/planner-docs";
+import type { TaskItem, ToneKey } from "@/lib/types";
+import { LookBack } from "./LookBack";
+import { TaskDetails } from "./TaskDetails";
+import "./todayCards.css";
 
 /** Minutes in a length such as "45m", "1h" or "1h 30m"; 0 when it holds none. */
 const lengthMin = (text: string) =>
@@ -50,10 +55,27 @@ const TaskDot = ({ tone }: { tone: ToneKey }) => (
   <span className="h-1.5 w-1.5 rounded-full" style={{ background: `var(--dl-tone-${tone})` }} />
 );
 
-/** The New task field, also where "Add a task" elsewhere on Today sends you. */
+/** The New task field, also where "Add a task" on the focus timer sends you. */
 export const NEW_TASK_ID = "new-task";
 
 const listTitle = () => document.getElementById("today-list");
+
+/** Opens a task's note and steps. */
+const chevron = (task: TaskItem, open: boolean, onToggle: () => void) => (
+  <button
+    type="button"
+    aria-label={`Details of ${task.title}`}
+    aria-expanded={open}
+    aria-controls={open ? `task-details-${task.id}` : undefined}
+    onClick={onToggle}
+    className="flex w-6 shrink-0 cursor-pointer items-center justify-center rounded-md py-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)] pointer-coarse:-mx-2 pointer-coarse:-my-1.5 pointer-coarse:h-11 pointer-coarse:w-11"
+  >
+    <ChevronDown className={`h-4 w-4 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+  </button>
+);
+
+/* Where a row with no details keeps the chevron's room, so the others line up */
+const NoChevron = () => <span aria-hidden="true" className="w-6 shrink-0 pointer-coarse:w-7" />;
 
 /**
  * "Today's list". A hook, not a component: its state and its elements stay part of
@@ -64,7 +86,6 @@ export function useTodayList() {
     state,
     toggleTask,
     toggleStarTask,
-    toggleSubtask,
     addTask,
     deleteTask,
     todayKey,
@@ -79,6 +100,7 @@ export function useTodayList() {
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [showAllLater, setShowAllLater] = useState(false);
   const newTaskRef = useRef<HTMLInputElement>(null);
+  const toggleDetails = (id: string) => setExpandedTask((open) => (open === id ? null : id));
 
   // Tasks added in the Calendar show on their day; a missed one stays until it is ticked
   const calendarTasks = state.calendarEvents.filter(
@@ -103,9 +125,29 @@ export function useTodayList() {
   }
   const laterShown = showAllLater ? laterToday : laterToday.slice(0, LATER_ROWS);
   const calendarShown = showAllLater ? calendarTasks : calendarTasks.slice(0, LATER_ROWS - laterShown.length);
+  if (!cardShown(state, "list")) return null;
+  const focused = extrasOf(state).focusByTask[todayKey] ?? {};
+  /** What a task's row says about its steps, note and focus so far. */
+  const extraMeta = (task: TaskItem) => (
+    <>
+      {task.subtasks && (
+        <span>
+          ≡ {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
+        </span>
+      )}
+      {task.note && <span>· note</span>}
+      {focused[task.id] && (
+        <span className="inline-flex items-center gap-1">
+          <Timer aria-hidden="true" className="h-3 w-3" />
+          <span className="sr-only">Focused </span>
+          {formatDuration(focused[task.id])}
+        </span>
+      )}
+    </>
+  );
   return (
     // An empty list stays its own height beside the taller timer
-    <div data-rows className={`dl-card p-5 md:p-6 flex flex-col ${tasksCount ? "" : "self-start"}`}>
+    <div data-rows className={`dl-card p-5 md:p-6 flex flex-col lg:only:col-span-full ${tasksCount ? "" : "self-start"}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
@@ -164,7 +206,10 @@ export function useTodayList() {
       </form>
 
       {tasksCount === 0 ? (
-        <EmptyLine className="mt-4" action={{ label: "Add a task", onClick: () => newTaskRef.current?.focus() }}>
+        <EmptyLine
+          className="mt-4"
+          action={{ label: "Add a task", onClick: () => (document.getElementById("capture-box") ?? newTaskRef.current)?.focus() }}
+        >
           Nothing on the list.
         </EmptyLine>
       ) : (
@@ -206,12 +251,7 @@ export function useTodayList() {
                     </span>
                     <span>{task.duration}</span>
                     {task.date && task.date < todayKey && <span>from {task.date === addDays(todayKey, -1) ? "yesterday" : formatDayMonth(task.date)}</span>}
-                    {task.subtasks && (
-                      <span>
-                        ≡ {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
-                      </span>
-                    )}
-                    {task.note && <span>· note</span>}
+                    {extraMeta(task)}
                   </div>
                 </div>
                 <button
@@ -225,48 +265,9 @@ export function useTodayList() {
                 <span className={ON_ROW_HOVER}>
                   <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
                 </span>
-                {Boolean(task.subtasks?.length) || task.note ? (
-                  <button
-                    type="button"
-                    aria-label={`Details of ${task.title}`}
-                    aria-expanded={expandedTask === task.id}
-                    onClick={() => setExpandedTask(expandedTask === task.id ? null : task.id)}
-                    className="text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)] p-1 cursor-pointer"
-                  >
-                    <ChevronDown
-                      className={`h-4 w-4 transition-transform ${
-                        expandedTask === task.id ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                ) : (
-                  <span aria-hidden="true" className="w-6 shrink-0" />
-                )}
+                {chevron(task, expandedTask === task.id, () => toggleDetails(task.id))}
               </div>
-              {expandedTask === task.id && (Boolean(task.subtasks?.length) || task.note) && (
-                <div className="mt-2.5 ml-8 space-y-1.5 rounded-xl bg-[var(--dl-surface-2)] p-2.5">
-                  {task.note && <p className="text-[12px] text-[var(--dl-ink-2)]">{task.note}</p>}
-                  {task.subtasks?.map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => toggleSubtask(task.id, st.id)}
-                      className="flex w-full items-center gap-2 text-left text-[12px] text-[var(--dl-ink-2)] cursor-pointer"
-                    >
-                      <span
-                        className={`h-3.5 w-3.5 rounded flex items-center justify-center border ${
-                          st.done
-                            ? "bg-[var(--dl-mint)] border-[var(--dl-mint)] text-white"
-                            : "border-[var(--dl-line-2)]"
-                        }`}
-                      >
-                        {st.done && <Check className="h-2.5 w-2.5" />}
-                      </span>
-                      <span className={st.done ? "line-through opacity-60" : ""}>{st.text}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              {expandedTask === task.id && <TaskDetails task={task} />}
             </div>
           ))}
         </div>
@@ -275,7 +276,8 @@ export function useTodayList() {
         <div className="mt-4 dl-eyebrow">LATER TODAY</div>
         <div className="mt-1 divide-y divide-[var(--dl-line)]">
           {laterShown.map((task) => (
-            <div key={task.id} className="group/row flex items-center gap-3 py-2.5 dl-row">
+            <div key={task.id} className="group/row py-2.5 dl-row">
+              <div className="flex items-center gap-3">
               <button
                 type="button"
                 aria-label={`Toggle ${task.title}`}
@@ -300,6 +302,7 @@ export function useTodayList() {
                   </span>
                   <span>{task.duration}</span>
                   {task.date && task.date < todayKey && <span>from {task.date === addDays(todayKey, -1) ? "yesterday" : formatDayMonth(task.date)}</span>}
+                  {extraMeta(task)}
                 </div>
               </div>
               <span className={ON_ROW_HOVER}>
@@ -315,7 +318,9 @@ export function useTodayList() {
               <span className={ON_ROW_HOVER}>
                 <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
               </span>
-              <span aria-hidden="true" className="w-6 shrink-0" />
+              {chevron(task, expandedTask === task.id, () => toggleDetails(task.id))}
+              </div>
+              {expandedTask === task.id && <TaskDetails task={task} />}
             </div>
           ))}
           {calendarShown.map((task) => (
@@ -352,7 +357,7 @@ export function useTodayList() {
               <span className={ON_ROW_HOVER}>
                 <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteCalendarEvent(task.id)} />
               </span>
-              <span aria-hidden="true" className="w-6 shrink-0" />
+              <NoChevron />
             </div>
           ))}
         </div>
@@ -368,6 +373,7 @@ export function useTodayList() {
         )}
         </>
       )}
+      <LookBack />
     </div>
   );
 }

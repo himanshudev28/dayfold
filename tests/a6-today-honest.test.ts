@@ -36,9 +36,9 @@ describe("Today", async () => {
   it("shows the demo as full as before", () => {
     const page = text(TodayView, demo);
     for (const t of emptyLines) expect(page).not.toContain(t);
-    for (const t of ["|of ₹60|", "The Lantern Keeper", "lantern-keeper", "TOP THREE", "LATER TODAY"]) {
+    for (const t of ["|of ₹1,500|", "The Monsoon Clockmaker", "monsoon-clockmaker", "TOP THREE", "LATER TODAY"]) {
       planner.value = fakePlanner(demo);
-      expect(t === "lantern-keeper" ? renderToStaticMarkup(createElement(TodayView)) : page).toContain(t);
+      expect(t === "monsoon-clockmaker" ? renderToStaticMarkup(createElement(TodayView)) : page).toContain(t);
     }
     expect(page).not.toContain("Set a budget");
   });
@@ -49,8 +49,8 @@ describe("Today", async () => {
     for (const t of ["Set a budget", "|₹0 spent today|", "|No book yet|", "|add a book|", "No steps logged yet", "no trip planned", "No birthdays added"])
       expect(page).toContain(t);
     // The demo's budget, a fraction of no book, and headings over nothing
-    for (const t of ["₹60", "p. 0/", "|0|%|", "TOP THREE", "LATER TODAY", "All clear."]) expect(page).not.toContain(t);
-    expect(page).toContain("|0 of 6 done today");
+    for (const t of ["₹1,500", "p. 0/", "|0|%|", "TOP THREE", "LATER TODAY", "All clear."]) expect(page).not.toContain(t);
+    expect(page).toContain("Add your first habit");
   });
 
   it("asks for a budget until one is set, and counts the day's spending", () => {
@@ -62,7 +62,10 @@ describe("Today", async () => {
   });
 
   it("keeps the demo's figures out of a signed-in planner that brought the demo over, until a budget is set", () => {
-    expect(text(TodayView, demo, "u1")).toContain("Set a budget");
+    // A demo from before it had a month's budget. Today's carries its ₹45,000 along with everything else
+    const { monthBudget, ...older } = demo;
+    expect(monthBudget).toBe(45000);
+    expect(text(TodayView, older, "u1")).toContain("Set a budget");
   });
 
   it("gives a person's own book with no picture none of the demo's", () => {

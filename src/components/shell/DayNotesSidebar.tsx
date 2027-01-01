@@ -2,11 +2,12 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
+import { ArrowUp, Check, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
 import { addDays, formatTimeOfDay, weekdayIndex } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { saveWording } from "@/lib/saveStatus";
+import { dayBlocks } from "@/lib/plan/link";
 import { INITIAL_STATE, TONE_HEX } from "@/lib/seed";
 import { formatClock, formatDuration, getDayStatus, isBlockActive, todaysEvents } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
@@ -84,7 +85,7 @@ export function DayNotesSidebar() {
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const events = todaysEvents(state.calendarEvents, todayKey);
-  const upcoming = getDayStatus([...state.blocks, ...events], nowMin).upcoming.slice(0, 3);
+  const upcoming = getDayStatus([...dayBlocks(state), ...events], nowMin).upcoming.slice(0, 3);
 
   const todayIdx = weekdayIndex(todayKey);
   const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
@@ -161,7 +162,7 @@ export function DayNotesSidebar() {
             )}
             {upcoming.map((b) => {
               const isNow = isBlockActive(b, nowMin);
-              const rel = isNow ? "Now" : formatDuration(b.startMin - nowMin);
+              const rel = b.done ? "Done" : isNow ? "Now" : formatDuration(b.startMin - nowMin);
               return (
                 <button
                   key={b.id}
@@ -186,8 +187,8 @@ export function DayNotesSidebar() {
                         {b.title}
                       </div>
                       <div className="truncate text-[11px] text-[var(--dl-ink-2)]">
-                        {formatClock(b.startMin)}–{formatClock(b.startMin + b.durationMin)} ·{" "}
-                        {b.subtitle}
+                        {formatClock(b.startMin)}–{formatClock(b.startMin + b.durationMin)}
+                        {b.subtitle && ` · ${b.subtitle}`}
                       </div>
                     </div>
                   </div>
@@ -198,7 +199,7 @@ export function DayNotesSidebar() {
                         : "bg-[var(--dl-raised)]/85 text-[var(--dl-ink-2)]"
                     }`}
                   >
-                    <Clock className="h-3 w-3" />
+                    {b.done ? <Check className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
                     {rel}
                   </span>
                 </button>
@@ -289,7 +290,7 @@ export function DayNotesSidebar() {
                 key={item.label}
                 className="flex flex-col items-center rounded-2xl bg-[var(--dl-surface-2)] py-2.5 px-1"
               >
-                <MiniRing value={item.pct} size={42} stroke={4} color={item.color} />
+                <MiniRing value={item.pct || 0} size={42} stroke={4} color={item.color} />
                 <div className="mt-1.5 text-[11px] font-bold text-[var(--dl-ink)] tabular-nums">
                   {item.value}
                 </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { scrollBehavior } from "@/components/shared/announce";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChartLine,
@@ -25,7 +25,9 @@ import { useFollowToday } from "./useFollowToday";
 import type { JournalEntry } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { DeleteButton } from "@/components/shared/DeleteButton";
-import { CARD, CardHead, CountUp, PageHead, StatTile, ViewRoot } from "@/components/shared/Drawers";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { JournalMotif } from "@/components/scene/motifs/journal";
+import { CARD, CardHead, CountUp, StatTile, ViewRoot } from "@/components/shared/Drawers";
 
 type Mood = JournalEntry["mood"];
 
@@ -159,6 +161,8 @@ export function JournalView() {
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
+  /** Opens the entry form, from the banner. */
+  const startEntry = useRef<() => void>(null);
   const year = todayKey.slice(0, 4);
   const firstOffset = firstDayOffset(todayKey, state.days);
   const offset = Math.min(0, diffDays(todayKey, shownKey));
@@ -190,20 +194,36 @@ export function JournalView() {
     goodThingsRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   };
 
+  const todaysEntry = state.journalEntries.find((e) => e.dateKey === todayKey);
+  const bannerLine = todaysEntry
+    ? `Today's entry: ${todaysEntry.title}`
+    : state.gratitude.some((s) => s.trim())
+      ? "Today's good things are kept. A few lines can join them."
+      : state.gratitudeStreak > 0
+        ? "Three good things today keep the streak going."
+        : "Nothing written yet today.";
+
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Journal"
+      <SceneBanner
         title="Notes to future you"
-        intro="How you feel, three good things, a few lines for future you. The year of moods and the focus garden fill themselves in."
-      >
-        <div className="flex items-center gap-2 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] px-4 py-2.5 shadow-[var(--dl-shadow)]">
-          <Flame className="h-4 w-4 text-[var(--dl-coral)]" />
-          <span className="text-[13.5px] font-semibold">
-            <CountUp value={state.gratitudeStreak} /> day gratitude streak
-          </span>
-        </div>
-      </PageHead>
+        line={<span className="line-clamp-3">{bannerLine}</span>}
+        motif={JournalMotif}
+        control={
+          <>
+            <button type="button" onClick={() => startEntry.current?.()} className="dl-scene-glass">
+              <PenLine className="h-4 w-4" />
+              New entry
+            </button>
+            <span className="dl-scene-glass">
+              <Flame className="h-4 w-4" />
+              <span>
+                <CountUp value={state.gratitudeStreak} /> day gratitude streak
+              </span>
+            </span>
+          </>
+        }
+      />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <div ref={goodThingsRef} className="min-w-0 scroll-mt-4">
@@ -222,7 +242,7 @@ export function JournalView() {
         <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
-      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} onEdit={(id) => openForm({ kind: "entry", id })} />
+      <Entries key={owner} startRef={startEntry} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} onEdit={(id) => openForm({ kind: "entry", id })} />
       <YearInPixels
         key={year}
         todayKey={todayKey}
@@ -647,6 +667,7 @@ function MoodChart({
 
 /* ---------- Entries ---------- */
 function Entries({
+  startRef,
   owner,
   entries,
   onAdd,
@@ -658,6 +679,7 @@ function Entries({
   onAdd: (title: string, body: string, mood: Mood, tags: string[]) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
+  startRef: React.Ref<() => void>;
 }) {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useDraft(owner, ENTRY);
@@ -676,6 +698,13 @@ function Entries({
     // Not when the page opens with it: that would bring up a phone's keyboard
     if (open && pressed.current) titleRef.current?.focus({ preventScroll: true });
   }, [open]);
+
+  useImperativeHandle(startRef, () => () => {
+    pressed.current = true;
+    if (open) titleRef.current?.focus({ preventScroll: true });
+    else setOpen(true);
+    toggleRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+  });
 
   const tags = [...new Set(entries.flatMap((e) => e.tags))];
   const q = query.trim().toLowerCase();
@@ -727,7 +756,7 @@ function Entries({
               pressed.current = true;
               setOpen((o) => !o);
             }}
-            className="dl-btn dl-btn-primary dl-btn-sm"
+            className="dl-btn dl-btn-primary dl-btn-sm scroll-mt-24"
           >
             <PenLine className="h-3.5 w-3.5" />
             {open ? "Close" : "Write"}

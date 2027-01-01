@@ -8,6 +8,8 @@ import { CountUp } from "@/components/shared/Drawers";
 import { billDue } from "@/components/views/billDue";
 import { budgetOf, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
+import { shownTiles } from "@/lib/today/cards";
+import "./todayCards.css";
 import type { ToneKey } from "@/lib/types";
 
 /** Fill, border and entrance delay of one of the five tiles under the hero. */
@@ -65,7 +67,17 @@ const KPI_NUMBER = "dl-font-display text-[30px] leading-none";
 const KPI_UNIT = "truncate text-[12px] leading-none text-[var(--dl-ink-2)]";
 const KPI_LINE = "relative mt-1 mb-2 truncate text-[12px] leading-[18px] text-[var(--dl-ink-2)]";
 
-/** The five tiles under the hero. */
+/* Columns for each number of tiles; an odd last one takes the row's spare room */
+const KPI_GRID = [
+  "",
+  "grid-cols-1",
+  "grid-cols-2",
+  "grid-cols-2 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1",
+  "grid-cols-2 lg:grid-cols-4",
+  "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1",
+];
+
+/** The tiles under the hero: the ones the person has chosen. */
 export function StatTiles() {
   const { state, addWater, setActiveView, updateBookPage, todayKey, demo, setEditing } = usePlanner();
 
@@ -90,9 +102,12 @@ export function StatTiles() {
   const nextBirthday = [...state.birthdays].sort((a, b) => a.daysLeft - b.daysLeft)[0];
 
   const stepsGoal = state.stepsGoal.toLocaleString("en-US");
+  const shown = shownTiles(state);
+  if (!shown.length) return null;
   return (
-    <section className="dl-kpi-row dl-no-reveal grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-5">
+    <section className={`dl-kpi-row dl-no-reveal grid gap-3 sm:gap-5 ${KPI_GRID[shown.length]}`}>
       {/* Water */}
+      {shown.includes("water") && (
       <div onClick={() => setActiveView("health")} className={KPI_TILE} style={kpiStyle("sky", 0)}>
         <KpiCircles tone="sky" />
         {/* Covers the tile for the keyboard; its click reaches the tile */}
@@ -121,8 +136,10 @@ export function StatTiles() {
         </div>
         <KpiBar tone="sky" pct={(state.waterGlasses / state.waterGoal) * 100} />
       </div>
+      )}
 
       {/* Steps */}
+      {shown.includes("steps") && (
       <button type="button" onClick={() => setActiveView("health")} className={KPI_TILE} style={kpiStyle("green", 1)}>
         <KpiCircles tone="green" />
         <span className="relative flex h-8 items-center">
@@ -148,8 +165,10 @@ export function StatTiles() {
         </div>
         <KpiBar tone="green" pct={(state.steps / state.stepsGoal) * 100} />
       </button>
+      )}
 
       {/* Reading */}
+      {shown.includes("reading") && (
       <div onClick={() => setActiveView("library")} className={KPI_TILE} style={kpiStyle("violet", 2)}>
         <KpiCircles tone="violet" />
         <button type="button" aria-label="Reading, open Library" className="absolute inset-0 cursor-pointer rounded-[22px] -outline-offset-2" />
@@ -192,8 +211,10 @@ export function StatTiles() {
         <div className={KPI_LINE}>{currentBook?.title ?? "No book yet"}</div>
         <KpiBar tone="violet" pct={bookPct} />
       </div>
+      )}
 
       {/* Left today: with no budget set, it asks for one */}
+      {shown.includes("money") && (
       <button
         type="button"
         onClick={() => (budget ? setActiveView("money") : setEditing({ kind: "budget" }))}
@@ -227,12 +248,14 @@ export function StatTiles() {
         </div>
         <KpiBar tone="sun" pct={budget?.day ? (totalSpentToday / budget.day) * 100 : 0} />
       </button>
+      )}
 
-      {/* Coming up: takes the row's spare cell until all five sit in one row */}
+      {/* Coming up */}
+      {shown.includes("coming") && (
       <button
         type="button"
         onClick={() => setActiveView("plans")}
-        className={`${KPI_TILE} col-span-2 lg:col-span-1`}
+        className={KPI_TILE}
         style={kpiStyle("coral", 4)}
       >
         <KpiCircles tone="coral" />
@@ -260,6 +283,7 @@ export function StatTiles() {
         {/* fills over the four weeks before the trip */}
         <KpiBar tone="coral" pct={nextTrip ? ((28 - nextTrip.daysAway) / 28) * 100 : 0} />
       </button>
+      )}
     </section>
   );
 }

@@ -5,6 +5,7 @@ export type ViewId =
   | "calendar"
   | "plans"
   | "health"
+  | "practice"
   | "money"
   | "family"
   | "library"
@@ -150,6 +151,8 @@ export interface WorkoutExercise {
   muscles: string[];
   sets: boolean[];
   tone: ToneKey;
+  /** Rest after each set, chosen on the Practice page. */
+  restSec?: number;
 }
 
 export interface ExpenseItem {
@@ -270,6 +273,10 @@ export interface BookItem {
   /** SHA-256 and size of an added PDF. The file itself stays on the device. */
   fileHash?: string;
   fileSize?: number;
+  /** The cover and spine colour the person chose. */
+  coverTone?: ToneKey;
+  /** The furthest page already counted as read, kept when the book is turned back. */
+  readTo?: number;
 }
 
 export interface FlashcardItem {
@@ -342,6 +349,10 @@ export interface WeeklyReview {
   nextFocus: string;
   priorities?: string[];
   word?: string;
+  /** The answer to "What will you change?"; `highlight` holds "What went well?". */
+  willChange?: string;
+  /** By slot, the title the review last gave that slot's Monday task. */
+  tasked?: string[];
 }
 
 /** While running, `endsAt` is the truth; while paused, `secondsLeft` is. */

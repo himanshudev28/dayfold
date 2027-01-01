@@ -303,6 +303,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const canSave = useRef(true);
   /** State that came from another window, which must not be written back. */
   const fromOtherTab = useRef<PlannerState | null>(null);
+  /** What the planner on screen was before the edits that still wait for the lead. */
+  const adopted = useRef<PlannerState | null>(null);
   const todayKey = state.currentDate;
 
   const showToast = useCallback((t: Omit<ToastItem, "id">) => {
@@ -352,8 +354,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   };
   const [writer] = useState(() => createWriter(() => persist.current()));
 
-  /** Puts a planner another window stored, or handed over, on screen. */
-  const takeStored = useCallback((raw: string) => {
+  /** Puts a planner another window stored, or handed over, on screen. `older`: by a Dayfold that knows no lead. */
+  const takeStored = useCallback((raw: string, older = !markOf(raw)) => {
     const key = keyRef.current;
     const owner = ownerOf(key);
     let theirs: PlannerState | null;
@@ -370,8 +372,11 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     }
     if (!theirs) return;
     // A window still on an older Dayfold dropped the Sticky list or the budget: then it is written back
-    const next = markOf(raw) ? theirs : keepBudget(keepSticky(theirs, stateRef.current), stateRef.current);
+    // From before the edits that wait, or they would be made twice. The leading window has none
+    const here = leadRef.current?.holds() ? stateRef.current : (adopted.current ?? stateRef.current);
+    const next = older ? keepBudget(keepSticky(theirs, here), here) : theirs;
     if (next === theirs) fromOtherTab.current = theirs;
+    adopted.current = next;
     replace(next);
   }, [replace]);
 
@@ -407,6 +412,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     },
     sit() {
       const key = keyRef.current;
+      adopted.current = stateRef.current;
       const parse = (raw: string) => (ownerOf(key) ? readUserPlanner(raw, toKey(new Date())) : readGuest(raw).state);
       let lead: Lead;
       try {
@@ -435,6 +441,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
             ready: settleNow,
             visible: () => document.visibilityState === "visible",
             start() {
+              settleNow(); // a focus timer among the edits that waited may have run out since
               // Not stored yet, or by a Dayfold that did not say which window it was
               if (stateRef.current !== fromOtherTab.current || !markOf(window.localStorage.getItem(key))) writer.schedule();
               seat.onLead();
@@ -551,7 +558,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       if (e.key !== keyRef.current || e.newValue === null) return;
       // From a window that knows nothing of a lead. An edit made here a moment ago is the newer one: save it instead
       if (writer.pending()) return writer.flush();
-      takeStored(e.newValue);
+      takeStored(e.newValue, true);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);

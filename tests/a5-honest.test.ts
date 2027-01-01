@@ -82,8 +82,8 @@ describe("the budget on screen", () => {
 
   it("is the demo's own in the demo", () => {
     const text = words(MoneyView, createInitialState(TODAY));
-    expect(text).toContain("of ₹60 a day");
-    expect(text).toContain("of ₹2,400 budget");
+    expect(text).toContain("of ₹1,500 a day");
+    expect(text).toContain("of ₹45,000 budget");
     expect(text).not.toContain("Set a budget");
   });
 
@@ -102,7 +102,7 @@ describe("the budget on screen", () => {
     expect(text).toContain("Set a budget");
     expect(text).toContain("₹20 spent today");
     expect(text).toContain("no budget set");
-    expect(text).not.toMatch(/of ₹|₹60|₹2,400|\bunder\b|\bover\b|Left to spend|% used/);
+    expect(text).not.toMatch(/of ₹|₹1,500\b|₹45,000|\bunder\b|\bover\b|Left to spend|% used/);
     expect(account(createEmptyState(TODAY), MoneyView)).toContain("Nothing recorded yet");
   });
 

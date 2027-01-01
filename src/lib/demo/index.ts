@@ -5,5 +5,6 @@
  */
 import type { PlannerState } from "../types";
 import { createDemo as v1 } from "./v1";
+import { createDemo as v2 } from "./v2";
 
-export const FROZEN_DEMOS: ((todayKey: string) => PlannerState)[] = [v1];
+export const FROZEN_DEMOS: ((todayKey: string) => PlannerState)[] = [v1, v2];

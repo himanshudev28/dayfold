@@ -11,15 +11,15 @@ test("what is over fades, and keeps fading as the minutes pass", async ({ page }
   const text = (title: string) => block(page, title).locator(".dl-block-text p").first();
 
   await expect(fill("Morning run")).toHaveCSS("opacity", "0.55");
-  await expect(fill("Lunch with Ana")).toHaveCSS("opacity", "1"); // starts 13:00
+  await expect(fill("Lunch with Ananya")).toHaveCSS("opacity", "1"); // starts 13:00
   // Light mode: dark text on the faded block, white on the others
   await expect(text("Morning run")).toHaveCSS("color", "rgb(14, 21, 48)");
-  await expect(text("Lunch with Ana")).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(text("Lunch with Ananya")).toHaveCSS("color", "rgb(255, 255, 255)");
   await expect(band(page, 6)).not.toHaveAttribute("data-over");
   await expect(band(page, 18)).toContainText("free");
 
   await page.clock.fastForward("02:02:00"); // 14:01, lunch has just ended and so has the morning
-  await expect(fill("Lunch with Ana")).toHaveCSS("opacity", "0.55");
+  await expect(fill("Lunch with Ananya")).toHaveCSS("opacity", "0.55");
   await expect(fill("Yoga")).toHaveCSS("opacity", "1");
   await expect(band(page, 6)).toHaveAttribute("data-over", "true");
   await expect(band(page, 6)).toContainText("done");
