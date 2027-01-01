@@ -199,7 +199,7 @@ describe("a finished PDF read again", async () => {
 describe("the reading goal", async () => {
   const { addBook, finishBook, finishCurrent, newlyRead, readIn } = await import("../src/lib/books/model");
   const { LibraryView } = await import("../src/components/views/LibraryView");
-  const goal = (state: PlannerState) => Number(/(\d+) books this year/.exec(show(LibraryView, state))![1]);
+  const goal = (state: PlannerState) => Number(/(\d+) books? this year/.exec(show(LibraryView, state))![1]);
 
   it("starts at 0 on New Year's Day", () => {
     const demo = createInitialState("2026-12-31");

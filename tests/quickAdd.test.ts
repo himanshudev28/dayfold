@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseNumber, parseQuickAdd } from "../src/lib/quickAdd";
+import { destination, parseNumber, parseQuickAdd, receipt } from "../src/lib/quickAdd";
 
 // Saturday 26 December 2026, 10:00
 const TODAY = "2026-12-26";
@@ -214,5 +214,33 @@ describe("expense labels", () => {
       expect(run(text, "Expense").kind, text).toBe("needs-input");
     }
     expect(run("Netflix ₹649 on 28 dec").kind).toBe("needs-input");
+  });
+});
+
+describe("what is said about an entry", () => {
+  const day = "2027-01-01";
+  const read = (line: string) => {
+    const r = parseQuickAdd(line, "Auto", day, 12 * 60);
+    if (r.kind === "needs-input") throw new Error(r.message);
+    return r;
+  };
+
+  it("names where it goes", () => {
+    expect(destination(read("gym"), day)).toBe("Today · Today's list");
+    expect(destination(read("Dinner tomorrow at 8pm"), day)).toBe("Sat 2 Jan 20:00 · Calendar");
+    expect(destination(read("Coffee ₹4.50"), day)).toBe("Money · ₹4.50");
+  });
+
+  it("confirms with the page to open", () => {
+    expect(receipt(read("Dinner tomorrow at 8pm"), day)).toEqual({
+      text: "Dinner is on Sat 2 Jan at 20:00.",
+      open: "calendar",
+    });
+    expect(receipt(read("Note: ask Leo"), day).open).toBe("notes");
+  });
+
+  it("does not claim a log that could not happen", () => {
+    expect(receipt(read("2 glasses of water"), day, { water: true }).text).toBe("Already at 12 glasses today.");
+    expect(receipt(read("Read 20 pages"), day, { reading: true }).text).toMatch(/^Nothing logged/);
   });
 });

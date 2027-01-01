@@ -205,9 +205,8 @@ test("my own budget, family member, contact, plant, goal and entry", async ({ pa
 
   await goTo(page, "Plans");
   await page.getByRole("button", { name: "New goal" }).click();
-  await page.getByLabel("Goal title").fill("Run");
-  await page.getByLabel("Goal title").press("Enter");
-  await page.getByRole("button", { name: /^0% Run/ }).click();
+  // The new goal's drawer opens, with its name ready to be typed over
+  await page.getByLabel("Goal name").fill("Run");
   await page.getByRole("button", { name: "Edit goal" }).click();
   await expect(page.getByRole("dialog", { name: "Edit goal" })).toBeVisible();
   const goal = page.getByRole("dialog", { name: "Edit goal" });

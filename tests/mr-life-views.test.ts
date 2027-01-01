@@ -105,7 +105,7 @@ describe("a fresh planner", () => {
     for (const none of ["No shared chores yet.", "No birthdays added yet.", "No one to call yet.", "No plants yet.", "No jobs passed on yet", "Nothing on the chores list yet"]) {
       expect(text).toContain(none);
     }
-    for (const claim of ["Tap Pass", "All done", "Hover a cake", "All caught up", "Everyone's had a drink", "leading", "Skip 3 days ahead", "Two days pass"]) {
+    for (const claim of ["Tap Pass", "All done", "Tap a cake", "All caught up", "Everyone's had a drink", "leading", "Skip 3 days ahead", "Two days pass"]) {
       expect(text).not.toContain(claim);
     }
     // No bare "Whose turn" heading between the family and the birthdays
@@ -116,7 +116,7 @@ describe("a fresh planner", () => {
     const money = words(MoneyView, createInitialState(TODAY));
     for (const said of ["of all goals saved", "Next bill: Electricity", "a month · subscriptions"]) expect(money).toContain(said);
     const family = words(FamilyView, createInitialState(TODAY));
-    for (const said of ["Whose turn is it? Tap Pass", "Hover a cake", "Skip 3 days ahead", "Two days pass", "You are leading so far"]) {
+    for (const said of ["Tap Pass when a job is done", "Tap a cake to light it", "Skip 3 days ahead", "Two days pass", "You are leading so far"]) {
       expect(family).toContain(said);
     }
   });
@@ -157,13 +157,13 @@ describe("the 30-day bill strip", () => {
 
 describe("a savings jar's time to go", () => {
   const bali = (state: PlannerState, change: object) =>
-    words(MoneyView, { ...state, savingsJars: [{ ...state.savingsJars[0], ...change }] }).match(/Bali trip (.*?) · Goal in Plans/)?.[1];
+    words(MoneyView, { ...state, savingsJars: [{ ...state.savingsJars[0], ...change }] }).match(/Bali trip \d+ % (.*?) Goal in Plans/)?.[1];
 
   it("reads as before on first open", () => {
     const text = words(MoneyView, createInitialState(TODAY));
-    expect(text).toContain("Bali trip 3 mo to go · Mar 2027 ");
-    expect(text).toContain("New laptop 6 mo to go · Jun 2027 ");
-    expect(text).toContain("Rainy-day fund 3 mo to go · Mar 2027 ");
+    expect(text).toMatch(/Bali trip \d+ % 3 mo to go · Mar 2027 /);
+    expect(text).toMatch(/New laptop \d+ % 6 mo to go · Jun 2027 /);
+    expect(text).toMatch(/Rainy-day fund \d+ % 3 mo to go · Mar 2027 /);
   });
 
   it("counts down as money goes in, and as time passes", () => {

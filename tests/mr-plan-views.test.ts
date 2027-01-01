@@ -240,7 +240,7 @@ describe("Needs attention", () => {
   const demo = createInitialState(TODAY);
   const more = click((el) => el.props["aria-expanded"] === false);
   /** The titles, in the order they are shown. */
-  const titles = (html: string) => [...html.matchAll(/<span class="block truncate text-\[13px\][^>]*>([^<]*)/g)].map((m) => plain(m[1]));
+  const titles = (html: string) => [...html.matchAll(/<span class="block truncate text-\[14px\][^>]*>([^<]*)/g)].map((m) => plain(m[1]));
 
   it("starts with the same five rows as before", () => {
     expect(titles(markup(NeedsAttention, demo))).toEqual([
@@ -298,9 +298,9 @@ describe("The week in the Calendar", () => {
   const hours = (html: string) => [...html.matchAll(/style="top:\d+(?:px)?">(\d\d):00<\/span>/g)].map((m) => Number(m[1]));
   const drawn = (html: string, id: string) => new RegExp(`data-item="event-${id}"[^>]*style="[^"]*top:(\\d+)px;height:(\\d+)px`).exec(html);
 
-  it("covers 06 to 22", () => {
+  it("covers 07 to 23", () => {
     const html = week(entry("noon", "Lunch", { time: "12:00" }));
-    expect(hours(html)).toEqual(Array.from({ length: 16 }, (_, i) => i + 6));
+    expect(hours(html)).toEqual(Array.from({ length: 16 }, (_, i) => i + 7));
     expect(drawn(html, "noon")).not.toBeNull();
   });
 

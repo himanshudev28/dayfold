@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUp, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
 import { addDays, formatTimeOfDay, weekdayIndex } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
-import { TONE_HEX } from "@/lib/seed";
+import { INITIAL_STATE, TONE_HEX } from "@/lib/seed";
 import { formatClock, formatDuration, getDayStatus, isBlockActive, todaysEvents } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
 import { StickySection, type StickyDraft } from "./StickySection";
@@ -16,6 +16,7 @@ export function DayNotesSidebar() {
   const {
     state,
     addNote,
+    removeNote,
     notesDrawerOpen,
     setNotesDrawerOpen,
     setSelectedBlockId,
@@ -31,6 +32,33 @@ export function DayNotesSidebar() {
   const [draft, setDraft] = useState("");
   const [stickyDraft, setStickyDraft] = useState<StickyDraft>({ text: "", kind: "note" });
   const [collapsed, setCollapsed] = useState(false);
+  const dock = useRef<HTMLButtonElement>(null);
+  const collapseButton = useRef<HTMLButtonElement>(null);
+  /** Where the page's content was before the panel came or went. */
+  const slideFrom = useRef<number | null>(null);
+  const pageContent = () => document.querySelector<HTMLElement>("main > div > *");
+
+  const collapse = (next: boolean) => {
+    slideFrom.current = pageContent()?.getBoundingClientRect().left ?? null;
+    setCollapsed(next);
+  };
+
+  // The column's width changes at once; the page then glides from where it was (transform only)
+  useLayoutEffect(() => {
+    const from = slideFrom.current;
+    if (from === null) return;
+    slideFrom.current = null;
+    // The button that was pressed has gone: the keyboard moves to its counterpart
+    (collapsed ? dock : collapseButton).current?.focus({ preventScroll: true });
+    const page = pageContent();
+    if (!page?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const by = from - page.getBoundingClientRect().left;
+    const glide = page.animate([{ transform: `translateX(${by}px)` }, { transform: "translateX(0)" }], {
+      duration: 500,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+    return () => glide.cancel();
+  }, [collapsed]);
   // The first sign-in question takes over the keyboard while it is up
   const drawer = useDialog<HTMLDivElement>(notesDrawerOpen && !firstSignIn, () => setNotesDrawerOpen(false));
 
@@ -43,11 +71,15 @@ export function DayNotesSidebar() {
       const at = document.activeElement as HTMLElement | null;
       if (drawer.current?.contains(at)) at?.blur(); // which saves an item being edited
       setNotesDrawerOpen(false);
+      // Asking for the notes here brings back a panel that was put away
+      if (collapsed) collapse(false);
     };
     check();
     wide.addEventListener("change", check);
     return () => wide.removeEventListener("change", check);
-  }, [notesDrawerOpen, setNotesDrawerOpen, drawer]);
+    // collapse is new on every render; what it reads does not change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesDrawerOpen, setNotesDrawerOpen, drawer, collapsed]);
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const events = todaysEvents(state.calendarEvents, todayKey);
@@ -86,9 +118,9 @@ export function DayNotesSidebar() {
   };
 
   const content = (isDrawer: boolean) => (
-    <div className="flex h-full flex-col bg-[var(--dl-surface)] border-l border-[var(--dl-line)]">
+    <div data-day-notes className="flex h-full flex-col bg-[var(--dl-surface)]">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-[var(--dl-line)] px-4 py-5">
+      <div className="flex items-center justify-between px-4 pt-5 pb-1">
         <div className="flex items-center gap-3 min-w-0">
           <div
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-sm"
@@ -116,8 +148,9 @@ export function DayNotesSidebar() {
           </button>
         ) : (
           <button
+            ref={collapseButton}
             type="button"
-            onClick={() => setCollapsed(true)}
+            onClick={() => collapse(true)}
             aria-label="Collapse Day notes"
             title="Collapse"
             className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)] cursor-pointer"
@@ -136,9 +169,7 @@ export function DayNotesSidebar() {
           </h3>
           <div className="space-y-2.5">
             {upcoming.length === 0 && (
-              <p className="rounded-2xl bg-[var(--dl-surface-2)] px-3.5 py-3 text-[12.5px] text-[var(--dl-ink-2)]">
-                Nothing else on today&apos;s plan. The rest is yours.
-              </p>
+              <p className="text-[13px] text-[var(--dl-ink-3)]">Nothing else on today&apos;s plan. The rest is yours.</p>
             )}
             {upcoming.map((b) => {
               const isNow = isBlockActive(b, nowMin);
@@ -188,7 +219,7 @@ export function DayNotesSidebar() {
           </div>
         </section>
 
-        <StickySection draft={stickyDraft} onDraft={setStickyDraft} />
+        <StickySection key={String(state !== INITIAL_STATE)} draft={stickyDraft} onDraft={setStickyDraft} />
 
         {/* Notes */}
         <section>
@@ -197,14 +228,42 @@ export function DayNotesSidebar() {
             {state.notes.length === 0 && (
               <p className="px-3.5 py-3 text-[12.5px] text-[var(--dl-ink-2)]">No notes yet today.</p>
             )}
-            {state.notes.map((n) => (
-              <div key={n.id} className="flex gap-2.5 px-3.5 py-3 text-[12.5px] leading-snug">
-                <span className="shrink-0 font-mono text-[10.5px] text-[var(--dl-ink-3)] pt-0.5">
-                  {n.time}
-                </span>
-                <p className="min-w-0 flex-1 text-[var(--dl-ink)] [overflow-wrap:anywhere]">{n.text}</p>
-              </div>
-            ))}
+            {/* Keyed by what is loaded: the saved notes replacing the demo's are not "new" */}
+            <AnimatePresence key={String(state !== INITIAL_STATE)} initial={false}>
+              {state.notes.map((n) => (
+                <motion.div
+                  key={n.id}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, transition: { duration: 0.15 } }}
+                  transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                  className="flex gap-2.5 py-3 pl-3.5 pr-1.5 text-[12.5px] leading-snug"
+                >
+                  <span className="shrink-0 pt-px text-[11px] font-bold tabular-nums text-[var(--dl-ink-3)]">
+                    {n.time}
+                  </span>
+                  <p className="min-w-0 flex-1 text-[var(--dl-ink)] [overflow-wrap:anywhere]">{n.text}</p>
+                  <button
+                    type="button"
+                    data-delete-note
+                    aria-label={`Delete note: ${n.text}`}
+                    onClick={(e) => {
+                      // The button goes with its row: the keyboard moves to a neighbour or the field
+                      if (e.detail === 0) {
+                        const panel = e.currentTarget.closest("[data-day-notes]");
+                        const all = [...(panel?.querySelectorAll<HTMLElement>("[data-delete-note]") ?? [])];
+                        const at = all.indexOf(e.currentTarget);
+                        (all[at + 1] ?? all[at - 1] ?? panel?.querySelector<HTMLElement>("[data-new-note]"))?.focus();
+                      }
+                      removeNote(n.id);
+                    }}
+                    className="-my-1.5 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)] pointer-coarse:-my-3 pointer-coarse:h-11 pointer-coarse:w-11"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </motion.div>
+              ))}
+            </AnimatePresence>
           </div>
         </section>
 
@@ -261,7 +320,7 @@ export function DayNotesSidebar() {
             )}
             {tomorrow.map((item) => (
               <div key={item.id} className="flex items-center gap-2.5 text-[var(--dl-ink-2)]">
-                <span className="w-10 font-mono text-[10.5px] text-[var(--dl-ink-3)]">
+                <span className="w-10 text-[11px] font-bold tabular-nums text-[var(--dl-ink-3)]">
                   {item.time ?? "—"}
                 </span>
                 <span
@@ -279,12 +338,10 @@ export function DayNotesSidebar() {
       </div>
 
       {/* Bottom Sticky Input */}
-      <form
-        onSubmit={submitNote}
-        className="border-t border-[var(--dl-line)] bg-[var(--dl-surface)] p-3.5"
-      >
+      <form onSubmit={submitNote} className="bg-[var(--dl-surface)] p-3">
         <div className="flex items-center gap-2 rounded-full border border-[var(--dl-line)] bg-[var(--dl-surface-2)] pl-4 pr-1.5 py-1.5 focus-within:border-[var(--dl-primary)] focus-within:ring-2 focus-within:ring-[var(--dl-primary)]/15">
           <input
+            data-new-note
             type="text"
             aria-label="New note"
             placeholder="Jot a note…"
@@ -308,21 +365,36 @@ export function DayNotesSidebar() {
 
   return (
     <>
-      {/* Desktop persistent right sidebar (xl+) */}
-      {!collapsed ? (
-        <aside className="hidden xl:block w-[370px] shrink-0 h-full overflow-hidden">
-          {content(false)}
-        </aside>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          className="hidden xl:flex fixed right-4 bottom-6 z-30 items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg cursor-pointer"
-          style={{ background: "var(--dl-ai)" }}
-        >
-          <NotebookPen className="h-4 w-4" />
-          Day notes
-        </button>
+      {/* From xl: a card floating beside the page. popLayout lets the page take the room at once */}
+      <AnimatePresence initial={false} mode="popLayout">
+        {!collapsed && (
+          <motion.aside
+            key="day-notes"
+            initial={{ opacity: 0, x: "100%" }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: "100%", transition: { duration: 0.35, ease: [0.4, 0, 0.2, 1] } }}
+            transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+            className="hidden xl:block w-[370px] shrink-0 h-full py-4 pr-4"
+          >
+            <div className="h-full overflow-hidden rounded-[26px] bg-[var(--dl-surface)] shadow-[var(--dl-shadow)]">
+              {content(false)}
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+      {collapsed && (
+        <div className="hidden xl:flex fixed right-4 bottom-5 z-30 rounded-full bg-[var(--dl-surface)] p-1.5 shadow-[0_14px_34px_-14px_rgba(14,21,48,0.45)] anim-in">
+          <button
+            ref={dock}
+            type="button"
+            onClick={() => collapse(false)}
+            className="flex h-10 cursor-pointer items-center gap-2 rounded-full px-4 text-[13px] font-semibold text-white transition-transform hover:scale-105 active:scale-95"
+            style={{ background: "var(--dl-ai)" }}
+          >
+            <NotebookPen className="h-4 w-4" />
+            Day notes
+          </button>
+        </div>
       )}
 
       {/* Tablet / Mobile Drawer with spring slide-in */}
@@ -338,7 +410,7 @@ export function DayNotesSidebar() {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
               onClick={() => setNotesDrawerOpen(false)}
-              className="absolute inset-0 bg-[#0e1530]/40 backdrop-blur-xs"
+              className="absolute inset-0 bg-[#0e1530]/40"
             />
             <motion.div
               ref={drawer}
@@ -349,7 +421,7 @@ export function DayNotesSidebar() {
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="relative z-10 h-full w-full max-w-[360px] bg-[var(--dl-surface)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
+              className="relative z-10 h-full w-full max-w-[420px] bg-[var(--dl-surface)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
             >
               {content(true)}
             </motion.div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { AnimatePresence, Reorder, motion, useDragControls } from "framer-motion";
 import {
@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { SPANISH_CARDS } from "@/lib/seed";
 import { usePlanner } from "@/lib/store";
-import { newlyRead, readIn, readOn } from "@/lib/books/model";
+import { hasReadDay, newlyRead, readIn, readOn } from "@/lib/books/model";
+import { demoDay } from "@/lib/day";
 import { addDays, diffDays, fromKey, weekdayIndex } from "@/lib/dates";
 import type { BookItem, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -82,7 +83,7 @@ function PileBook({ book: b, onStart, onDelete }: { book: BookItem; onStart: () 
         <BookCover book={b} />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[13.5px] font-semibold">{b.title}</p>
+        <p className="line-clamp-2 text-[13.5px] leading-tight font-semibold sm:line-clamp-1">{b.title}</p>
         <p className="truncate text-[12px] text-[var(--dl-ink-3)]">
           {b.author} · {b.pages}p
         </p>
@@ -105,7 +106,7 @@ function PileBook({ book: b, onStart, onDelete }: { book: BookItem; onStart: () 
         aria-label={`Delete ${b.title}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onDelete}
-        className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-[var(--dl-coral)] pointer-coarse:opacity-100"
+        className="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg sm:w-8 text-[var(--dl-ink-3)] opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-[var(--dl-coral)] pointer-coarse:opacity-100"
       >
         <Trash2 className="h-4 w-4" />
       </button>
@@ -145,7 +146,7 @@ function QueuedBook({
         onStep(e.key === "ArrowUp" ? -1 : 1);
       }}
       whileDrag={{ scale: 1.02, boxShadow: "0 16px 32px -18px rgba(14,21,48,0.5)" }}
-      className="group flex h-[64px] cursor-grab items-center gap-3 rounded-xl bg-[var(--dl-surface)] px-2 transition-colors select-none hover:bg-[var(--dl-surface-2)] active:cursor-grabbing"
+      className="group flex min-h-[64px] cursor-grab items-center gap-2 py-2 sm:gap-3 rounded-xl bg-[var(--dl-surface)] px-2 transition-colors select-none hover:bg-[var(--dl-surface-2)] active:cursor-grabbing"
     >
       <span className="w-4 shrink-0 text-center text-[12px] font-semibold text-[var(--dl-ink-3)] tabular-nums group-hover:hidden">
         {place}
@@ -196,9 +197,11 @@ export function LibraryView() {
   const chapter = Math.max(1, Math.round((book.currentPage / book.pages) * 24));
   const doneBy = dayFrom(Math.ceil(pagesLeft / PACE));
 
-  // Only a planner that began as the demo has spending known by the month
-  const demo = Object.keys(state.monthBaseline).length > 0;
-  const readCount = readIn(state, year) + (demo && year === "2026" ? READ_BEFORE : 0);
+  // The demo's shelf belongs to the year it was made in, whichever that is
+  const demoYear = demoDay(state)?.slice(0, 4);
+  // Its finished books carry no day, which counts as 2026 unless the demo is newer
+  const undated = year === "2026" ? 0 : state.books.filter((b) => b.status === "read" && !hasReadDay(b)).length;
+  const readCount = readIn(state, year) + (demoYear === year ? READ_BEFORE + undated : 0);
   const toGo = Math.max(0, GOAL - readCount);
   /** Short of an even pace through the year. */
   const behind = Math.max(0, Math.round(GOAL * (1 - (daysLeft - 1) / 365)) - readCount);
@@ -231,7 +234,7 @@ export function LibraryView() {
       <PageHead
         eyebrow="Library"
         title="Reading & learning"
-        intro={`${readCount} books this year, one chapter at a time. Pull a book off the shelf, log your pages, and keep the streak warm.`}
+        intro={`${readCount} ${readCount === 1 ? "book" : "books"} this year, one chapter at a time. Pull a book off the shelf, log your pages, and keep the streak warm.`}
       >
         <div className="flex items-stretch divide-x divide-[var(--dl-line)] rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-[var(--dl-shadow)]">
           <div className="px-4 py-2.5">
@@ -259,6 +262,19 @@ export function LibraryView() {
             tone="blue"
             title="Reading now"
             sub={reading ? `Chapter ${chapter} · ${pagesLeft} pages left` : "Nothing on the go. Start one from the pile."}
+            right={
+              book.id && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${book.title}`}
+                  title="Delete"
+                  onClick={() => setDeleteId(book.id)}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:text-[var(--dl-coral)]"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )
+            }
           />
           {!book.id ? (
             <div className="my-auto flex flex-col items-center gap-3 py-8 text-center">
@@ -371,14 +387,6 @@ export function LibraryView() {
                   <Check className="h-4 w-4" />I finished it
                 </button>
                 <BookFile key={book.id} book={book} onRead={() => setReadId(book.id)} />
-                <button
-                  type="button"
-                  aria-label={`Delete ${book.title}`}
-                  onClick={() => setDeleteId(book.id)}
-                  className="dl-btn dl-btn-ghost"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
               </div>
             </div>
           </div>
@@ -432,7 +440,7 @@ export function LibraryView() {
                 className="pointer-events-none absolute inset-x-0 border-t border-dashed"
                 style={{ bottom: `${(PACE / PAGES_MAX) * 100}%`, borderColor: "var(--dl-line-2)" }}
               >
-                <span className="absolute -top-[18px] left-0 rounded bg-white/80 px-1 text-[10.5px] font-semibold text-[var(--dl-ink-3)]">
+                <span className="absolute -top-[18px] left-0 z-10 rounded bg-white/80 px-1 text-[10.5px] font-semibold text-[var(--dl-ink-3)]">
                   avg {PACE}
                 </span>
               </div>
@@ -484,17 +492,25 @@ export function LibraryView() {
         }}
       >
         <div className="flex flex-col gap-3 p-5 pb-0 sm:p-6 sm:pb-0 md:flex-row md:items-start">
-          <CardHead
-            className="mb-5 min-w-0 flex-1"
-            icon={BookMarked}
-            tone="violet"
-            title="Your shelf"
-            sub={`${state.books.length} ${state.books.length === 1 ? "book" : "books"} · hover to pull one out, tap to open it`}
-          />
-          <button type="button" onClick={() => setAdding({})} className="dl-btn dl-btn-primary dl-btn-sm shrink-0 self-start">
-            <Plus className="h-3.5 w-3.5" />
-            Add book
-          </button>
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <CardHead
+              className="min-w-0 flex-1 md:mb-5"
+              icon={BookMarked}
+              tone="violet"
+              title="Your shelf"
+              sub={
+                <>
+                  {state.books.length} {state.books.length === 1 ? "book" : "books"} ·{" "}
+                  <span className="pointer-coarse:hidden">hover to pull one out, tap to open it</span>
+                  <span className="hidden pointer-coarse:inline">tap to open</span>
+                </>
+              }
+            />
+            <button type="button" onClick={() => setAdding({})} className="dl-btn dl-btn-primary dl-btn-sm shrink-0">
+              <Plus className="h-3.5 w-3.5" />
+              Add book
+            </button>
+          </div>
           <div className="flex shrink-0 flex-wrap gap-1 self-start rounded-full bg-[var(--dl-surface-2)] p-1">
             {SHELF_FILTERS.map((f) => {
               const on = filter === f;
@@ -592,7 +608,7 @@ export function LibraryView() {
               {setAside.map((b, i) => (
                 <li
                   key={b.id}
-                  className="group flex h-[64px] items-center gap-3 rounded-xl px-2 transition-colors hover:bg-[var(--dl-surface-2)]"
+                  className="group flex min-h-[64px] items-center gap-2 py-2 sm:gap-3 rounded-xl px-2 transition-colors hover:bg-[var(--dl-surface-2)]"
                 >
                   <span className="w-4 shrink-0 text-center text-[12px] font-semibold text-[var(--dl-ink-3)] tabular-nums">
                     {queue.length + i + 1}
@@ -688,9 +704,12 @@ export function LibraryView() {
           setDeleteId(id);
         }}
       />
-      {adding && <AddBookDialog dropped={adding.file} onClose={() => setAdding(null)} />}
+      {/* Their own boundaries: loading one must not blank the page behind it */}
+      <Suspense fallback={null}>
+        {adding && <AddBookDialog dropped={adding.file} onClose={() => setAdding(null)} />}
+      </Suspense>
       {doomed && <DeleteBookDialog book={doomed} onClose={() => setDeleteId(null)} />}
-      {readId && <Reader bookId={readId} onClose={() => setReadId(null)} />}
+      <Suspense fallback={null}>{readId && <Reader bookId={readId} onClose={() => setReadId(null)} />}</Suspense>
     </ViewRoot>
   );
 }
@@ -760,7 +779,7 @@ function SpanishCard() {
         icon={Languages}
         tone="coral"
         title="Spanish"
-        sub={`Lesson 34 · card ${state.flashcardIndex + 1} of ${SPANISH_CARDS.length} · ${state.spanishXp} xp`}
+        sub={`Card ${state.flashcardIndex + 1} of ${SPANISH_CARDS.length} · ${state.spanishXp} xp`}
         right={
           <span className="dl-chip dl-chip-coral">
             <motion.span
@@ -788,7 +807,7 @@ function SpanishCard() {
             >
               <motion.button
                 type="button"
-                aria-label={flipped ? `Answer: ${card.answer} Flip back` : `${card.prompt} Show the answer`}
+                aria-label={flipped ? `In English: ${card.prompt} Flip back` : `${card.answer} Show the answer`}
                 onClick={() => setFlipped((f) => !f)}
                 className="relative h-full w-full cursor-pointer text-left"
                 style={{ transformStyle: "preserve-3d" }}
@@ -800,8 +819,10 @@ function SpanishCard() {
                   style={{ background: toneGradient("coral"), backfaceVisibility: "hidden" }}
                 >
                   <span className="pointer-events-none absolute -top-8 -right-8 h-24 w-24 rounded-full bg-white/15" />
-                  <span className="text-[11px] font-bold tracking-[0.16em] text-white/80 uppercase">Say it in Spanish</span>
-                  <p className="dl-display text-[22px] leading-[1.1]">{card.prompt}</p>
+                  <span className="text-[11px] font-bold tracking-[0.16em] text-white/80 uppercase">Spanish</span>
+                  <p lang="es" className="dl-display text-[22px] leading-[1.1]">
+                    “{card.answer}”
+                  </p>
                   <span className="text-[11.5px] text-white/80">Tap to flip · hint: {card.hint}</span>
                 </div>
                 <div
@@ -814,7 +835,7 @@ function SpanishCard() {
                 >
                   <span className="pointer-events-none absolute -bottom-8 -left-8 h-24 w-24 rounded-full bg-white/15" />
                   <span className="text-[11px] font-bold tracking-[0.16em] text-white/80 uppercase">Answer</span>
-                  <p className="dl-display text-[22px] leading-[1.1]">{card.answer}</p>
+                  <p className="dl-display text-[22px] leading-[1.1]">{card.prompt}</p>
                   <span className="text-[11.5px] text-white/80">Did you get it?</span>
                 </div>
               </motion.button>

@@ -64,7 +64,7 @@ describe("bills", () => {
     expect(next.calendarEvents.some((e) => e.billId === "bl2")).toBe(false);
     const items = buildItems(next, "2026-12-26", ["2026-12", "2027-01"]);
     const rent = (date: string) => items.get(date)!.filter((i) => /rent/i.test(i.title)).map((i) => i.title);
-    expect(rent("2026-12-01")).toEqual(["Rent · ₹1250"]); // the past stays as it was
+    expect(rent("2026-12-01")).toEqual(["Rent · ₹1,250"]); // the past stays as it was
     expect(rent("2027-01-01")).toEqual(["Flat rent · ₹12,000"]);
     expect(next.bills.find((b) => b.id === "bl2")).toMatchObject({ name: "Flat rent", tone: "ink", edited: true });
   });

@@ -451,6 +451,8 @@ for (const [name, viewport] of Object.entries({ phone: { width: 390, height: 844
     await page.getByRole("button", { name: /^Quick add/ }).filter({ visible: true }).first().click();
     await page.getByLabel("What to add").fill("Buy stamps");
     await page.getByLabel("What to add").press("Enter");
+    // Quick add stays up for the next entry
+    await page.keyboard.press("Escape");
     await page.waitForTimeout(700);
     const card = (await refresh(page).locator("..").boundingBox())!;
     const popup = (await page.locator('[aria-live="polite"] > div').first().boundingBox())!;

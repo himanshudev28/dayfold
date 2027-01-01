@@ -352,7 +352,7 @@ test.describe("at 1360 x 768", () => {
   test("the whole rail is on screen, with nothing on top of each other", async ({ page }) => {
     await open(page);
     const rail = page.locator("aside").filter({ has: page.getByRole("navigation", { name: "Primary" }) });
-    const parts = [...(await rail.getByRole("button").all()), rail.getByTitle(/^Level /)];
+    const parts = [...(await rail.getByRole("button").all()), rail.getByRole("img", { name: /^Level / })];
     expect(parts.length).toBeGreaterThanOrEqual(14);
     let bottom = 0;
     for (const part of parts) {

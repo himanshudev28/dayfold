@@ -442,3 +442,12 @@ function moveUnreal(state: PlannerState): PlannerState {
   }
   return { ...state, days };
 }
+
+/**
+ * The day the demo was made, or null for a planner that did not begin as it. Only
+ * the demo has spending known by the month, and its history starts six days before.
+ */
+export function demoDay(state: Pick<PlannerState, "days" | "monthBaseline">): string | null {
+  const first = Object.keys(state.days).sort()[0];
+  return first && Object.keys(state.monthBaseline).length ? addDays(first, 6) : null;
+}

@@ -48,3 +48,6 @@ next-env.d.ts
 /scratch/
 /screenshots/
 /.impeccable/
+
+# knowledge graph, rebuilt by "graphify update ."
+/graphify-out/

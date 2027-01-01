@@ -159,7 +159,7 @@ describe("rupees in saved planners", () => {
         expect(state.goals[2].milestones[0].text).toBe("First ₹1,000");
         expect(state.goals[0].milestones[0].text).toBe("Save $1,000 for shoes");
         expect(state.tasks[0].title).toBe("Pay $50 to Sam");
-        expect(state.calendarEvents.find((e) => e.id === "ce1")?.title).toBe("Rent · ₹1250");
+        expect(state.calendarEvents.find((e) => e.id === "ce1")?.title).toMatch(/^Rent · ₹1,?250$/);
         expect(state.calendarEvents.find((e) => e.id === "u1")?.title).toBe("Pay $50 to Sam");
         expect(state.calendarEvents.find((e) => e.id === "u2")?.title).toBe("Loan · $50");
       }

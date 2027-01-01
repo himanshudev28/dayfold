@@ -15,6 +15,7 @@ import { subscribeClock } from "./clock";
 import { createStore, useTracked } from "./tracked";
 import { createWriter } from "./writer";
 import { parseQuickAdd as readQuickAdd } from "./quickAdd";
+import { themeWipe, type WipeOrigin } from "@/components/shared/themeWipe";
 import type { CloudUser } from "./cloud/auth";
 import {
   exportPlanner,
@@ -27,7 +28,7 @@ import {
 import { cachedUserPlanner, useCloudSync } from "./cloud/useCloudSync";
 import { PENDING_KEY, STALE_MS } from "./books/db";
 import { addBook as shelve, finishBook as closeBook, finishCurrent, removeBook, restoreBook, type NewBook } from "./books/model";
-import { addDays, formatDayMonth, formatMonth, toKey, weekdayIndex } from "./dates";
+import { addDays, formatDayMonth, formatMonth, formatWeekday, toKey, weekdayIndex } from "./dates";
 import {
   addGlasses,
   creditFocus,
@@ -96,7 +97,8 @@ interface PlannerContextValue {
   saveItem: (edit: ItemEdit) => void;
   /** Deletes something of one's own, with Undo. */
   deleteOwn: (kind: OwnKind, id: string) => void;
-  toggleTheme: () => void;
+  /** Pass the click, so the new theme opens from there. */
+  toggleTheme: (origin?: WipeOrigin) => void;
   cycleWeather: () => void;
   resetDemo: () => void;
   requestReset: () => void;
@@ -105,6 +107,8 @@ interface PlannerContextValue {
   notice: string | null;
   dismissNotice: () => void;
   todayKey: string;
+  /** The saved planner has been read in, so `state` is no longer the demo placeholder */
+  hydrated: boolean;
   setWeekPlan: (date: string, chips: WeekPlanChip[]) => void;
   moveWeekPlanChip: (chipId: string, toDate: string) => void;
   togglePacked: (id: string) => void;
@@ -126,6 +130,8 @@ interface PlannerContextValue {
   updateBlock: (id: string, patch: Partial<PlannerState["blocks"][number]>) => void;
   deleteBlock: (id: string) => void;
   addMilestone: (goalId: string, text: string) => void;
+  renameGoal: (goalId: string, patch: { title?: string; tagline?: string }) => void;
+  renameMilestone: (goalId: string, milestoneId: string, text: string) => void;
   deleteMilestone: (goalId: string, milestoneId: string) => void;
   updateBook: (bookId: string, patch: Partial<PlannerState["books"][number]>) => void;
   toggleHabitDay: (habitId: string, dayIdx: number) => void;
@@ -149,11 +155,14 @@ interface PlannerContextValue {
     category: PlannerState["expenses"][number]["category"]
   ) => void;
   removeExpense: (id: string) => void;
+  removeNote: (id: string) => void;
   removeSharedListItem: (id: string) => void;
   payBill: (billId: string) => void;
   depositJar: (jarId: string, amount: number) => void;
   passTurnChore: (choreId: string) => void;
   toggleBirthdayGift: (bdId: string, giftId: string) => void;
+  addBirthdayGift: (bdId: string, text: string) => void;
+  removeBirthdayGift: (bdId: string, giftId: string) => void;
   toggleSharedListItem: (id: string) => void;
   addSharedListItem: (list: "chores" | "groceries", text: string, assigneeId: string) => void;
   waterPlant: (plantId: string) => void;
@@ -194,7 +203,8 @@ interface PlannerContextValue {
   moveCalendarEvent: (eventId: string, newDate: string) => void;
   toggleCalendarEvent: (eventId: string) => void;
   scheduleUnscheduled: (title: string, date: string) => void;
-  parseQuickAdd: (text: string, mode?: string) => void;
+  /** `keepOpen` leaves Quick add up, for the next entry. */
+  parseQuickAdd: (text: string, mode?: string, keepOpen?: boolean) => void;
   account: CloudUser | null;
   /** First name to greet with; "" for a guest or when it is not known. */
   greetName: string;
@@ -480,8 +490,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     setState((s) => gainXp(s, amount));
   }, [setState]);
 
-  const toggleTheme = useCallback(() => {
-    setState((s) => ({ ...s, theme: s.theme === "light" ? "dark" : "light" }));
+  const toggleTheme = useCallback((origin?: WipeOrigin) => {
+    themeWipe(() => setState((s) => ({ ...s, theme: s.theme === "light" ? "dark" : "light" })), origin);
   }, [setState]);
 
   const cycleWeather = useCallback(() => {
@@ -601,8 +611,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     (delta: number) => {
       setState((s) => ({ ...s, steps: Math.max(0, s.steps + delta) }));
       showToast({
-        title: "Steps synced",
-        subtitle: `+${delta.toLocaleString("en-US")} steps from your walk`,
+        title: "Walk logged",
+        subtitle: `+${delta.toLocaleString("en-US")} steps`,
         tone: "green",
         icon: "steps",
       });
@@ -756,6 +766,33 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
                 { id, text, done: false },
               ],
             }
+          : g
+      ),
+    }));
+  }, [setState]);
+
+  /** Typed into the goal's drawer. The short name on the mountain follows the title. */
+  const renameGoal = useCallback((goalId: string, patch: { title?: string; tagline?: string }) => {
+    setState((s) => ({
+      ...s,
+      goals: s.goals.map((g) =>
+        g.id === goalId
+          ? {
+              ...g,
+              ...patch,
+              ...(patch.title !== undefined && patch.title !== g.title && { shortTitle: patch.title.slice(0, 14) }),
+            }
+          : g
+      ),
+    }));
+  }, [setState]);
+
+  const renameMilestone = useCallback((goalId: string, milestoneId: string, text: string) => {
+    setState((s) => ({
+      ...s,
+      goals: s.goals.map((g) =>
+        g.id === goalId
+          ? { ...g, milestones: g.milestones.map((m) => (m.id === milestoneId ? { ...m, text } : m)) }
           : g
       ),
     }));
@@ -1010,7 +1047,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
 
   /** Takes one item off a list, with Undo putting it back where it was. */
   const removeFrom = useCallback(
-    (list: "expenses" | "sharedLists", id: string, title: string, about: (item: { label?: string; text?: string }) => string) => {
+    (list: "expenses" | "notes" | "sharedLists", id: string, title: string, about: (item: { label?: string; text?: string }) => string) => {
       const items = stateRef.current[list] as { id: string; label?: string; text?: string }[];
       const at = items.findIndex((x) => x.id === id);
       if (at < 0) return;
@@ -1027,8 +1064,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           run: () => {
             setState((s) => {
               const now = s[list] as { id: string }[];
-              // After midnight today's receipts are another day's
-              if (now.some((x) => x.id === id) || (list === "expenses" && s.currentDate !== day)) return s;
+              // After midnight today's receipts and notes are another day's
+              if (now.some((x) => x.id === id) || (list !== "sharedLists" && s.currentDate !== day)) return s;
               return { ...s, [list]: [...now.slice(0, at), gone, ...now.slice(at)] };
             });
             setToast(null);
@@ -1040,6 +1077,10 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   );
   const removeExpense = useCallback(
     (id: string) => removeFrom("expenses", id, "Receipt deleted", (x) => x.label ?? ""),
+    [removeFrom]
+  );
+  const removeNote = useCallback(
+    (id: string) => removeFrom("notes", id, "Note deleted", (x) => x.text ?? ""),
     [removeFrom]
   );
   const removeSharedListItem = useCallback(
@@ -1139,6 +1180,45 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       ),
     }));
   }, [setState]);
+
+  const addBirthdayGift = useCallback((bdId: string, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const id = newId("gf");
+    setState((s) => ({
+      ...s,
+      birthdays: s.birthdays.map((b) => (b.id === bdId ? { ...b, gifts: [...b.gifts, { id, text: clean, done: false }] } : b)),
+    }));
+  }, [setState]);
+
+  const removeBirthdayGift = useCallback(
+    (bdId: string, giftId: string) => {
+      const gifts = stateRef.current.birthdays.find((b) => b.id === bdId)?.gifts ?? [];
+      const at = gifts.findIndex((g) => g.id === giftId);
+      if (at < 0) return;
+      const gone = gifts[at];
+      const change = (edit: (list: typeof gifts) => typeof gifts) =>
+        setState((s) => ({
+          ...s,
+          birthdays: s.birthdays.map((b) => (b.id === bdId ? { ...b, gifts: edit(b.gifts) } : b)),
+        }));
+      change((list) => list.filter((g) => g.id !== giftId));
+      showToast({
+        title: "Gift idea deleted",
+        subtitle: gone.text,
+        tone: "coral",
+        icon: "heart",
+        action: {
+          label: "Undo",
+          run: () => {
+            change((list) => (list.some((g) => g.id === giftId) ? list : [...list.slice(0, at), gone, ...list.slice(at)]));
+            setToast(null);
+          },
+        },
+      });
+    },
+    [setState, showToast]
+  );
 
   const toggleSharedListItem = useCallback((id: string) => {
     setState((s) => ({
@@ -1389,7 +1469,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       }));
       showToast({
         title: kind === "event" ? "Event added" : "Task scheduled",
-        subtitle: `${title} · ${date}${time ? ` · ${time}` : ""}`,
+        subtitle: `${title} · ${formatWeekday(date).slice(0, 3)} ${formatDayMonth(date)}${time ? ` · ${time}` : ""}`,
         tone: CATEGORY_TONE[category],
         icon: "check",
       });
@@ -1435,7 +1515,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       }));
       showToast({
         title: "Scheduled",
-        subtitle: `${title} → ${date}`,
+        subtitle: `${title} → ${formatWeekday(date).slice(0, 3)} ${formatDayMonth(date)}`,
         tone: "blue",
         icon: "check",
       });
@@ -1444,7 +1524,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const parseQuickAdd = useCallback(
-    (raw: string, mode = "Auto") => {
+    (raw: string, mode = "Auto", keepOpen = false) => {
       const at = new Date();
       const r = readQuickAdd(raw, mode, todayKey, at.getHours() * 60 + at.getMinutes());
       switch (r.kind) {
@@ -1486,7 +1566,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           showToast({ title: "Note saved", subtitle: "Added to Day notes.", tone: "violet", icon: "check" });
           break;
       }
-      setQuickAddOpen(false);
+      if (!keepOpen) setQuickAddOpen(false);
     },
     [addCalendarEvent, addExpense, addGoal, addNote, addTask, addWater, setMood, showToast, todayKey, updateBookPage]
   );
@@ -1520,6 +1600,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     notice: noticeDismissed ? null : saveError,
     dismissNotice,
     todayKey,
+    hydrated,
     setWeekPlan,
     moveWeekPlanChip,
     togglePacked,
@@ -1545,6 +1626,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     updateBlock,
     deleteBlock,
     addMilestone,
+    renameGoal,
+    renameMilestone,
     deleteMilestone,
     updateBook,
     toggleHabitDay,
@@ -1564,11 +1647,14 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     addGoal,
     addExpense,
     removeExpense,
+    removeNote,
     removeSharedListItem,
     payBill,
     depositJar,
     passTurnChore,
     toggleBirthdayGift,
+    addBirthdayGift,
+    removeBirthdayGift,
     toggleSharedListItem,
     addSharedListItem,
     waterPlant,

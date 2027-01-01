@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { addBook, finishBook, finishCurrent, fingerprint, looksLikePdf, pagesRead, removeBook, restoreBook, resumeAt } from "../src/lib/books/model";
+import { addBook, finishBook, finishCurrent, finishedDay, fingerprint, looksLikePdf, pagesRead, removeBook, restoreBook, resumeAt } from "../src/lib/books/model";
 import { fromDocs, toDocs } from "../src/lib/cloud/shape";
 import { validateState } from "../src/lib/persist";
 import { createInitialState } from "../src/lib/seed";
@@ -120,6 +120,20 @@ describe("progress", () => {
     const done = finishBook(state, id);
     expect(done.books.find((b) => b.id === id)).toMatchObject({ status: "read" });
     expect(done.bookQueueIds).not.toContain(id);
+  });
+});
+
+describe("the day named on a seeded finished book", () => {
+  const named = (today: string) => {
+    const state = createInitialState(today);
+    return state.books.filter((b) => b.status === "read").map((b) => finishedDay(state, b));
+  };
+  it("is never in a year before the demo's, where it would not count", () => {
+    expect(named("2027-01-01").filter(Boolean)).toEqual([]);
+    const spring = named("2027-03-15").filter(Boolean);
+    expect(spring.length).toBeGreaterThan(0);
+    expect(spring.every((day) => day!.startsWith("2027-"))).toBe(true);
+    expect(named("2027-12-20").every((day) => day?.startsWith("2027-"))).toBe(true);
   });
 });
 

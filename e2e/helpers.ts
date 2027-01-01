@@ -64,6 +64,12 @@ export async function quickAdd(page: Page, text: string) {
   const field = page.getByLabel("What to add");
   await field.fill(text);
   await field.press("Enter");
+  // Quick add stays up for the next entry; it is closed here unless it refused the line
+  const dialog = page.getByRole("dialog", { name: "Quick add" });
+  if (!(await dialog.getByRole("alert").count())) {
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
   return field;
 }
 

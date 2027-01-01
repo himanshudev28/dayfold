@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useDeferredValue, useEffect, useRef } from "react";
+import React, { Suspense, useDeferredValue, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { MotionConfig } from "framer-motion";
 import { INITIAL_STATE } from "@/lib/seed";
@@ -67,15 +67,18 @@ function WorkspaceShell() {
     if (loaded) endDarkStart(state.theme);
   }, [loaded, state.theme]);
 
+  // Held briefly after the saved planner lands, so nothing glides from the demo day to it
+  const [settled, setSettled] = useState(false);
   useEffect(() => {
-    if (mainRef.current) {
-      mainRef.current.scrollTo({ top: 0, behavior: "auto" });
-    }
-  }, [shownView]);
+    if (!loaded) return;
+    const later = setTimeout(() => setSettled(true), 100);
+    return () => clearTimeout(later);
+  }, [loaded]);
 
   return (
     <div
       data-theme={state.theme}
+      data-settling={settled ? undefined : ""}
       className="dl relative flex h-dvh w-full overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] bg-[var(--dl-bg)] text-[var(--dl-ink)]"
     >
       <AppRail />
@@ -96,6 +99,8 @@ function WorkspaceShell() {
             {shownView === "journal" && <JournalView />}
             {shownView === "settings" && <SettingsView />}
           </div>
+          {/* Inside the boundary: it changes card styles, so the page must have hydrated first */}
+          <ScrollRevealObserver containerRef={mainRef} activeView={shownView} />
         </Suspense>
       </main>
 
@@ -116,7 +121,6 @@ function WorkspaceShell() {
         onClose={() => setSelectedBlockId(null)}
       />
       <ItemEditor />
-      <ScrollRevealObserver containerRef={mainRef} activeView={shownView} />
     </div>
   );
 }

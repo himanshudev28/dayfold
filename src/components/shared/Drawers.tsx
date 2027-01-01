@@ -28,7 +28,8 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { addDays, diffDays, fromKey, isDateKey, weekdayIndex } from "@/lib/dates";
+import { finishedDay } from "@/lib/books/model";
+import { addDays, diffDays, formatDayMonth, fromKey, isDateKey, weekdayIndex } from "@/lib/dates";
 import { newId, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { BookItem, GoalItem, ScheduleBlock, ToneKey } from "@/lib/types";
@@ -630,10 +631,12 @@ export function GoalDetailDrawer({
   goal: GoalItem | null;
   onClose: () => void;
 }) {
-  const { setEditing } = usePlanner();
+  const { state, setEditing, deleteOwn } = usePlanner();
+  // It may have been renamed since it was opened
+  const title = state.goals.find((g) => g.id === goal?.id)?.title ?? goal?.title;
   return (
-    <DrawerShell open={!!goal} label={goal?.title ?? "Goal"} width={480} onClose={onClose}>
-      {goal && <GoalDrawerBody key={goal.id} goal={goal} onEdit={() => { onClose(); setEditing({ kind: "goal", id: goal.id }); }} />}
+    <DrawerShell open={!!goal} label={title ?? "Goal"} width={480} onClose={onClose}>
+      {goal && <GoalDrawerBody key={goal.id} goal={goal} onEdit={() => { onClose(); setEditing({ kind: "goal", id: goal.id }); }} onDelete={() => { onClose(); deleteOwn("goal", goal.id); }} />}
       {goal && (
         <button
           type="button"
@@ -648,19 +651,45 @@ export function GoalDetailDrawer({
   );
 }
 
+/** Saved when the field is left, not letter by letter, so a half-typed or emptied name is never stored. */
+function useNameDraft(stored: string, commit: (text: string) => void) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const typed = useRef<string | null>(null);
+  const latest = useRef({ stored, commit });
+  latest.current = { stored, commit };
+  const [actions] = useState(() => ({
+    type: (text: string) => {
+      typed.current = text;
+      setDraft(text);
+    },
+    save: () => {
+      const text = typed.current?.trim();
+      typed.current = null;
+      setDraft(null);
+      if (text && text !== latest.current.stored) latest.current.commit(text);
+    },
+  }));
+  // A drawer that goes away with the field still focused saves it too
+  useEffect(() => actions.save, [actions]);
+  return { value: draft ?? stored, ...actions };
+}
+
 /** One milestone: tick, drag by its grip (mouse or touch), arrow keys on the grip, remove. */
 function MilestoneRow({
   milestone: m,
   onToggle,
   onRemove,
   onStep,
+  onRename,
 }: {
   milestone: GoalItem["milestones"][number];
+  onRename: (text: string) => void;
   onToggle: (e: React.MouseEvent) => void;
   onRemove: () => void;
   onStep: (step: -1 | 1) => void;
 }) {
   const controls = useDragControls();
+  const name = useNameDraft(m.text, onRename);
   return (
     <Reorder.Item
       as="div"
@@ -681,13 +710,20 @@ function MilestoneRow({
       >
         {m.done && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
       </button>
-      <span
-        className={`min-w-0 flex-1 px-1 py-0.5 text-[14px] font-medium ${
+      <input
+        aria-label={`Milestone: ${m.text}`}
+        value={name.value}
+        maxLength={160}
+        autoComplete="off"
+        onChange={(e) => name.type(e.target.value)}
+        onBlur={name.save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        className={`min-w-0 flex-1 rounded-md bg-transparent px-1 py-0.5 text-[14px] font-medium outline-none transition-colors focus:bg-[var(--dl-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--dl-primary)] ${
           m.done ? "text-[var(--dl-ink-3)] line-through" : ""
         }`}
-      >
-        {m.text}
-      </span>
+      />
       <span
         role="button"
         tabIndex={0}
@@ -717,10 +753,52 @@ function MilestoneRow({
   );
 }
 
-function GoalDrawerBody({ goal, onEdit }: { goal: GoalItem; onEdit: () => void }) {
-  const { state, todayKey, saveGoalExtras, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday } =
+/** A one-line name that wraps when it is long: a hidden copy of the text gives the field its height. */
+function GrowingName({
+  value,
+  fresh,
+  onChange,
+  onBlur,
+}: {
+  value: string;
+  fresh: boolean;
+  onChange: (text: string) => void;
+  onBlur: () => void;
+}) {
+  return (
+    <span className="grid">
+      <span aria-hidden="true" className="invisible [grid-area:1/1] [overflow-wrap:anywhere] whitespace-pre-wrap">
+        {value}{" "}
+      </span>
+      <textarea
+        rows={1}
+        aria-label="Goal name"
+        data-autofocus={fresh ? true : undefined}
+        onFocus={(e) => {
+          if (fresh) e.currentTarget.select();
+        }}
+        value={value}
+        maxLength={80}
+        autoComplete="off"
+        onChange={(e) => onChange(e.target.value.replace(/\n/g, " "))}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          e.currentTarget.blur();
+        }}
+        onBlur={onBlur}
+        className="dl-display resize-none overflow-hidden rounded-lg bg-transparent text-white outline-none [grid-area:1/1] [overflow-wrap:anywhere] focus:bg-white/15"
+      />
+    </span>
+  );
+}
+
+function GoalDrawerBody({ goal, onEdit, onDelete }: { goal: GoalItem; onEdit: () => void; onDelete: () => void }) {
+  const { state, todayKey, saveGoalExtras, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday, renameGoal, renameMilestone } =
     usePlanner();
   const [draft, setDraft] = useState("");
+  // The reason while it is being typed
+  const [whyDraft, setWhyDraft] = useState<string | null>(null);
   const extras: GoalExtras = {
     target: addDays(todayKey, 180),
     notes: "",
@@ -736,6 +814,7 @@ function GoalDrawerBody({ goal, onEdit }: { goal: GoalItem; onEdit: () => void }
   const thisMonth = fromKey(todayKey).getMonth();
 
   const live = state.goals.find((g) => g.id === goal.id) || goal;
+  const name = useNameDraft(live.title, (title) => renameGoal(live.id, { title }));
   const rank = (id: string) => {
     const i = extras.order.indexOf(id);
     return i === -1 ? Number.MAX_SAFE_INTEGER : i;
@@ -791,8 +870,28 @@ function GoalDrawerBody({ goal, onEdit }: { goal: GoalItem; onEdit: () => void }
         </p>
         <div className="relative mt-2 flex items-center gap-4">
           <div className="min-w-0 flex-1">
-            <h2 className="dl-display text-[30px] leading-tight text-white">{live.title}</h2>
-            <p className="mt-0.5 text-[14px] text-white/85">{live.tagline}</p>
+            <h2 className="dl-display text-[30px] leading-tight text-white">
+              <GrowingName
+                value={name.value}
+                // A goal just made is named straight away
+                fresh={live.title === "New goal"}
+                onChange={name.type}
+                onBlur={name.save}
+              />
+            </h2>
+            <input
+              aria-label="Why it matters"
+              placeholder="Why it matters"
+              value={whyDraft ?? live.tagline}
+              maxLength={160}
+              autoComplete="off"
+              onChange={(e) => {
+                setWhyDraft(e.target.value);
+                renameGoal(live.id, { tagline: e.target.value.trim() });
+              }}
+              onBlur={() => setWhyDraft(null)}
+              className="mt-0.5 w-full rounded-md bg-transparent text-[14px] text-white/85 outline-none placeholder:text-white/60 focus:bg-white/15"
+            />
             {live.id && (
               <button
                 type="button"
@@ -889,6 +988,7 @@ function GoalDrawerBody({ goal, onEdit }: { goal: GoalItem; onEdit: () => void }
                     if (!m.done) triggerBurst(e, "Milestone!", 740);
                   }}
                   onRemove={() => deleteMilestone(live.id, m.id)}
+                  onRename={(text) => renameMilestone(live.id, m.id, text)}
                   onStep={(step) => {
                     const over = milestones[i + step];
                     if (over) moveBefore(m.id, over.id);
@@ -1045,6 +1145,17 @@ function GoalDrawerBody({ goal, onEdit }: { goal: GoalItem; onEdit: () => void }
             onChange={(e) => patch({ notes: e.target.value })}
           />
         </label>
+
+        {live.id && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="dl-btn dl-btn-ghost self-start text-[var(--dl-coral)]"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete goal
+          </button>
+        )}
       </div>
     </>
   );
@@ -1091,6 +1202,8 @@ export function BookCover({ book, className = "" }: { book: BookItem; className?
         src={cover}
         alt={`${book.title} cover`}
         draggable={false}
+        // The book's own colour until the picture is there
+        style={{ background: toneGradient(bookLook(book.id).tone) }}
         className={`aspect-[2/3] w-full rounded-[10px] object-cover ${className}`}
       />
     );
@@ -1142,6 +1255,7 @@ function BookDrawerBody({ book, onClose, onRead, onDelete }: { book: BookItem } 
   const tone = bookLook(live.id).tone;
   const pct = Math.round((live.currentPage / Math.max(1, live.pages)) * 100);
   const rating = live.rating ?? 0;
+  const finished = finishedDay(state, live);
 
   const setStatus = (status: BookItem["status"]) => {
     const current = state.books.find((b) => b.status === "reading" && b.id !== live.id);
@@ -1208,7 +1322,7 @@ function BookDrawerBody({ book, onClose, onRead, onDelete }: { book: BookItem } 
               <Star
                 className="h-7 w-7 transition-colors"
                 strokeWidth={1.8}
-                style={{ color: on ? "#ffc53d" : "var(--dl-line-2)", fill: on ? "#ffc53d" : "none" }}
+                style={{ color: on ? "#d98a00" : "var(--dl-line-2)", fill: on ? "#ffc53d" : "none" }}
               />
             </motion.button>
           );
@@ -1251,7 +1365,13 @@ function BookDrawerBody({ book, onClose, onRead, onDelete }: { book: BookItem } 
       {live.status !== "want" && (
         <div className="mt-5">
           <p className="flex items-center justify-between text-[13px] text-[var(--dl-ink-2)]">
-            <span>{live.status === "read" ? "Finished" : `Page ${live.currentPage} of ${live.pages}`}</span>
+            <span>
+              {live.status !== "read"
+                ? `Page ${live.currentPage} of ${live.pages}`
+                : finished
+                  ? `Finished ${formatDayMonth(finished)}`
+                  : "Finished"}
+            </span>
             <span className="font-semibold text-[var(--dl-ink)] tabular-nums">{pct}%</span>
           </p>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--dl-surface-2)]">

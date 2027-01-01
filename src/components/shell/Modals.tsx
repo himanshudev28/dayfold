@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
+  ArrowUpRight,
   Check,
   CheckSquare,
   Coffee,
@@ -13,6 +14,7 @@ import {
   Footprints,
   Heart,
   HeartHandshake,
+  HeartPulse,
   Leaf,
   Moon,
   MoonStar,
@@ -31,9 +33,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import { weekdayIndex } from "@/lib/dates";
 import { allows, useNotifyPrefs } from "@/lib/notify";
 import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
-import { parseQuickAdd as readQuickAdd } from "@/lib/quickAdd";
+import { destination, parseQuickAdd as readQuickAdd, receipt } from "@/lib/quickAdd";
 import { usePlanner } from "@/lib/store";
 import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
+import { cardMotion, LEAVING, Scrim } from "./dialogMotion";
 import { useDialog } from "./useDialog";
 
 const QUICK_MODES = [
@@ -43,7 +46,7 @@ const QUICK_MODES = [
   { id: "Habit", icon: Repeat },
   { id: "Expense", icon: Wallet },
   { id: "Note", icon: NotebookPen },
-  { id: "Health", icon: Droplets },
+  { id: "Health", icon: HeartPulse },
   { id: "Reading", icon: BookOpen },
   { id: "Goal", icon: Target },
   { id: "Mood", icon: Smile },
@@ -61,20 +64,20 @@ const QUICK_SUGGESTIONS = [
 ];
 
 export function QuickAddModal() {
-  const { quickAddOpen, setQuickAddOpen, parseQuickAdd, todayKey } = usePlanner();
+  const { quickAddOpen } = usePlanner();
+  // The window holds its own text, so it starts empty each time and leaves as it was
+  return <AnimatePresence>{quickAddOpen && <QuickAddWindow key="quick-add" />}</AnimatePresence>;
+}
+
+function QuickAddWindow() {
+  const { quickAddOpen, setQuickAddOpen, parseQuickAdd, todayKey, state, setActiveView, setNotesDrawerOpen } =
+    usePlanner();
   const [problem, setProblem] = useState("");
   const [mode, setMode] = useState("Auto");
   const [input, setInput] = useState("");
+  const [done, setDone] = useState<ReturnType<typeof receipt> | null>(null);
+  const field = useRef<HTMLInputElement>(null);
   const ref = useDialog<HTMLDivElement>(quickAddOpen, () => setQuickAddOpen(false), "", true);
-
-  useEffect(() => {
-    if (quickAddOpen) return;
-    setInput("");
-    setMode("Auto");
-    setProblem("");
-  }, [quickAddOpen]);
-
-  if (!quickAddOpen) return null;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,146 +86,196 @@ export function QuickAddModal() {
     const read = readQuickAdd(input, mode, todayKey, at.getHours() * 60 + at.getMinutes());
     if (read.kind === "needs-input") {
       setProblem(read.message);
+      setDone(null);
       return;
     }
-    parseQuickAdd(input, mode);
+    setDone(
+      receipt(read, todayKey, {
+        water: state.waterGlasses >= 12,
+        reading: !state.books.some((b) => b.status === "reading"),
+      })
+    );
+    parseQuickAdd(input, mode, true);
+    // Ready for the next one
+    setInput("");
+    field.current?.focus();
+  };
+
+  const openPage = () => {
+    setQuickAddOpen(false);
+    if (done?.open === "notes") setNotesDrawerOpen(true);
+    else if (done) setActiveView(done.open);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4">
-      <button
-        type="button"
-        aria-label="Close modal"
-        onClick={() => setQuickAddOpen(false)}
-        className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
-      />
-      <div
+    <motion.div className="fixed inset-0 z-50 flex items-start justify-center pt-[9vh] px-3 sm:px-4" exit={LEAVING}>
+      <Scrim label="Close modal" onClose={() => setQuickAddOpen(false)} className="bg-[#0e1530]/40 backdrop-blur-[2px]" />
+      <motion.div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Quick add"
-        className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-6 shadow-2xl anim-in">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3.5">
-            <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
-              style={{ background: "var(--dl-ai)" }}
+        {...cardMotion()}
+        className="dl-scroll relative z-10 max-h-[88dvh] w-full max-w-[620px] overflow-y-auto rounded-[26px] bg-[var(--dl-surface)] shadow-2xl"
+      >
+        <div className="px-6 pt-6 pb-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] text-white shadow-md"
+                style={{ background: "var(--dl-ai)" }}
+              >
+                <Sparkles className="h-[18px] w-[18px]" />
+              </div>
+              <div>
+                <h2 className="dl-font-display text-[24px] leading-tight text-[var(--dl-ink)]">Quick add</h2>
+                <p className="text-[13px] text-[var(--dl-ink-2)]">
+                  Capture anything from anywhere. It lands on the right page.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(false)}
+              aria-label="Close quick add"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)] cursor-pointer"
             >
-              <Sparkles className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="dl-font-display text-[25px] leading-tight text-[var(--dl-ink)]">
-                Quick add
-              </h2>
-              <p className="text-[13px] text-[var(--dl-ink-2)]">
-                Capture anything from anywhere. It lands on the right page.
-              </p>
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Mode chips: one sideways row on a phone, wrapped from there up */}
+          <div className="dl-scroll mt-4 -mx-6 flex gap-[7px] overflow-x-auto px-6 py-1 sm:mx-0 sm:flex-wrap sm:px-0">
+            {QUICK_MODES.map((m) => {
+              const Icon = m.icon;
+              const active = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setMode(m.id);
+                    setProblem("");
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? "border-transparent bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
+                      : "border-[var(--dl-line)] bg-[var(--dl-surface)] text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {m.id}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Input */}
+          <form
+            onSubmit={submit}
+            className="mt-3 flex items-center gap-2 rounded-2xl border-2 border-[var(--dl-line)] bg-[var(--dl-surface)] p-1.5 pl-3 focus-within:border-[var(--dl-primary)]/35"
+          >
+            <input
+              ref={field}
+              data-autofocus
+              type="text"
+              placeholder='Try "Call mum tomorrow at 6" or "Coffee ₹4.50"'
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setProblem("");
+              }}
+              aria-label="What to add"
+              aria-describedby={problem ? "quick-add-problem" : undefined}
+              className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--dl-ink)] placeholder:text-[var(--dl-ink-3)] outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="dl-btn-primary inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-[18px] text-[13px] font-semibold disabled:opacity-55 cursor-pointer"
+            >
+              Add
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+          {problem && (
+            <p id="quick-add-problem" role="alert" className="mt-2 text-[12.5px] font-semibold text-[var(--dl-coral)]">
+              {problem}
+            </p>
+          )}
+
+          {/* Suggestions */}
+          <div className="mt-4">
+            <div className="dl-eyebrow mb-2">TRY ONE</div>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_SUGGESTIONS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    setInput(s);
+                    setProblem("");
+                  }}
+                  className="rounded-full bg-[var(--dl-soft-ink)] px-2 py-1 text-[11.5px] font-semibold text-[var(--dl-ink-2)] hover:bg-[var(--dl-primary-soft)] hover:text-[var(--dl-ink)] cursor-pointer transition-colors"
+                >
+                  {s}
+                </button>
+              ))}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setQuickAddOpen(false)}
-            aria-label="Close quick add"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--dl-ink-3)] hover:bg-[var(--dl-surface-2)] cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
-        {/* Mode chips */}
-        <div className="mt-5 flex flex-wrap gap-2">
-          {QUICK_MODES.map((m) => {
-            const Icon = m.icon;
-            const active = mode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setMode(m.id);
-                  setProblem("");
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors cursor-pointer ${
-                  active
-                    ? "border-[var(--dl-primary)]/40 bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
-                    : "border-[var(--dl-line)] bg-[var(--dl-surface)] text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)]"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {m.id}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Input */}
-        <form
-          onSubmit={submit}
-          className="mt-5 flex items-center gap-2 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1.5 pl-4 focus-within:border-[var(--dl-primary)] focus-within:ring-4 focus-within:ring-[var(--dl-primary-soft)]"
+        {/* The band says how to use the window, then what was just added */}
+        <div
+          role="status"
+          className="flex min-h-[43px] items-center gap-2 border-t border-[var(--dl-line)] bg-[var(--dl-surface-2)] px-6 py-2.5 text-[12px] text-[var(--dl-ink-3)]"
         >
-          <input
-            data-autofocus
-            type="text"
-            placeholder='Try "Call mum tomorrow at 6" or "Coffee ₹4.50"'
-            value={input}
-            onChange={(e) => {
-              setInput(e.target.value);
-              setProblem("");
-            }}
-            aria-label="What to add"
-            aria-describedby={problem ? "quick-add-problem" : undefined}
-            className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--dl-ink)] placeholder:text-[var(--dl-ink-3)] outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!input.trim()}
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-4 text-[13px] font-semibold text-white transition-all disabled:opacity-45 cursor-pointer"
-            style={{ background: "var(--dl-primary)" }}
-          >
-            Add
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </form>
-        {problem && (
-          <p id="quick-add-problem" role="alert" className="mt-2 text-[12.5px] font-semibold text-[var(--dl-coral)]">
-            {problem}
-          </p>
-        )}
-
-        {/* Suggestions */}
-        <div className="mt-5">
-          <div className="dl-eyebrow mb-2.5">TRY ONE</div>
-          <div className="flex flex-wrap gap-2">
-            {QUICK_SUGGESTIONS.map((s) => (
+          {done ? (
+            <>
+              <Check className="h-3.5 w-3.5 shrink-0 text-[var(--dl-mint)]" strokeWidth={2.6} />
+              <span className="min-w-0 flex-1 text-[12.5px] text-[var(--dl-ink)] [overflow-wrap:anywhere]">
+                {done.text}
+              </span>
               <button
-                key={s}
                 type="button"
-                onClick={() => setInput(s)}
-                className="rounded-full bg-[var(--dl-primary-soft)]/70 px-3 py-1.5 text-[12px] font-medium text-[var(--dl-ink)] hover:bg-[var(--dl-primary-soft)] cursor-pointer transition-colors"
+                onClick={openPage}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-[12.5px] font-semibold text-[var(--dl-primary)]"
               >
-                {s}
+                Open
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
-            ))}
-          </div>
+            </>
+          ) : (
+            <>
+              <span className="hidden sm:inline pointer-coarse:hidden">
+                Press{" "}
+                <kbd className="rounded bg-[var(--dl-surface)] border border-[var(--dl-line)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--dl-ink)]">
+                  N
+                </kbd>{" "}
+                on any page to open this ·{" "}
+                <kbd className="rounded bg-[var(--dl-surface)] border border-[var(--dl-line)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--dl-ink)]">
+                  Esc
+                </kbd>{" "}
+                to close
+              </span>
+              <span className="sm:hidden pointer-coarse:inline">
+                Pick a type, or just type and the planner picks the page.
+              </span>
+            </>
+          )}
         </div>
-
-        <div className="mt-5 flex items-center gap-2 border-t border-[var(--dl-line)] pt-3.5 text-[11.5px] text-[var(--dl-ink-3)]">
-          <span>Press</span>
-          <kbd className="rounded bg-[var(--dl-surface-2)] border border-[var(--dl-line)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--dl-ink)]">
-            N
-          </kbd>
-          <span>on any page to open this ·</span>
-          <kbd className="rounded bg-[var(--dl-surface-2)] border border-[var(--dl-line)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--dl-ink)]">
-            Esc
-          </kbd>
-          <span>to close</span>
-        </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
 export function CommandPalette() {
+  const { commandOpen } = usePlanner();
+  return <AnimatePresence>{commandOpen && <PaletteWindow key="palette" />}</AnimatePresence>;
+}
+
+function PaletteWindow() {
   const {
     commandOpen,
     setCommandOpen,
@@ -242,17 +295,35 @@ export function CommandPalette() {
   const [picked, setPicked] = useState(0);
   const ref = useDialog<HTMLDivElement>(commandOpen, () => setCommandOpen(false), "", true);
 
-  useEffect(() => {
-    if (commandOpen) return;
-    setQuery("");
-    setPicked(0);
-  }, [commandOpen]);
-
-  if (!commandOpen) return null;
-
   const q = query.trim().toLowerCase();
-  const navMatches = [...NAV_ITEMS, SETTINGS_ITEM].filter((i) => !q || i.label.toLowerCase().includes(q));
-  const actions = [
+
+  interface Row {
+    key: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    run: () => void;
+    /** A page: its icon sits on the surface, in the primary colour. */
+    page?: boolean;
+    /** Where it goes, beside the label. */
+    to?: string;
+    /** Why it cannot be added as typed. */
+    problem?: string;
+  }
+  const matches = (words: string) => !q || words.toLowerCase().includes(q);
+
+  const pages: Row[] = [...NAV_ITEMS, SETTINGS_ITEM]
+    .filter((i) => matches(i.label))
+    .map((item) => ({
+      key: item.id,
+      label: item.label,
+      icon: item.icon,
+      page: true,
+      run: () => {
+        setActiveView(item.id);
+        setCommandOpen(false);
+      },
+    }));
+  const actions: Row[] = [
     {
       label: "Quick add anything",
       icon: Sparkles,
@@ -262,19 +333,11 @@ export function CommandPalette() {
       },
     },
     {
-      label: "Log a glass of water (+1)",
-      icon: Droplets,
-      run: () => {
-        addWater(1);
-        setCommandOpen(false);
-      },
-    },
-    {
       label: state.theme === "light" ? "Switch to dark mode" : "Switch to light mode",
       icon: state.theme === "light" ? Moon : Sun,
       run: () => {
-        toggleTheme();
         setCommandOpen(false);
+        toggleTheme();
       },
     },
     {
@@ -297,33 +360,53 @@ export function CommandPalette() {
           },
         ]
       : []),
-  ].filter((a) => !q || a.label.toLowerCase().includes(q));
-
-  // Nothing matches: offer to add what was typed
-  let add: { problem: string | null } | null = null;
-  if (q && navMatches.length + actions.length === 0) {
-    const at = new Date();
-    const read = readQuickAdd(query, "Auto", todayKey, at.getHours() * 60 + at.getMinutes());
-    add = { problem: read.kind === "needs-input" ? read.message : null };
-  }
-
-  // One list for the keyboard, in the order the rows appear
-  const runs = [
-    ...navMatches.map((item) => () => {
-      setActiveView(item.id);
-      setCommandOpen(false);
-    }),
-    ...actions.map((a) => a.run),
-    ...(add
-      ? [
-          () => {
-            if (add.problem) return;
-            parseQuickAdd(query, "Auto");
+  ]
+    .filter((a) => matches(a.label))
+    .map((a) => ({ ...a, key: a.label }));
+  const water = "Log a glass of water (+1)";
+  const logs: Row[] = matches(`${water} drink a glass of water`)
+    ? [
+        {
+          key: "water",
+          label: water,
+          icon: Droplets,
+          run: () => {
+            addWater(1);
             setCommandOpen(false);
           },
-        ]
-      : []),
-  ];
+        },
+      ]
+    : [];
+
+  // Anything typed can be added. Its section comes last, so Enter on "health"
+  // still goes to Health and on "water" still logs a glass
+  const add: Row[] = [];
+  if (q) {
+    const at = new Date();
+    const read = readQuickAdd(query, "Auto", todayKey, at.getHours() * 60 + at.getMinutes());
+    add.push({
+      key: "add",
+      label: `Add “${query.trim()}”`,
+      icon: Sparkles,
+      to: read.kind === "needs-input" ? undefined : destination(read, todayKey),
+      problem: read.kind === "needs-input" ? read.message : undefined,
+      run: () => {
+        if (read.kind === "needs-input") return;
+        parseQuickAdd(query, "Auto");
+        setCommandOpen(false);
+      },
+    });
+  }
+
+  const sections = [
+    { label: "Go to", rows: pages },
+    { label: "Do", rows: actions },
+    { label: "Log", rows: logs },
+    { label: "Add", rows: add },
+  ].filter((section) => section.rows.length > 0);
+
+  // One list for the keyboard, in the order the rows appear
+  const runs = sections.flatMap((section) => section.rows.map((row) => row.run));
   const selected = Math.min(picked, runs.length - 1);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -360,20 +443,17 @@ export function CommandPalette() {
   });
   const rowTone = (index: number) => (index === selected ? "bg-[var(--dl-primary-soft)]" : "");
 
+  let index = 0;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4">
-      <button
-        type="button"
-        aria-label="Close palette"
-        onClick={() => setCommandOpen(false)}
-        className="absolute inset-0 bg-[#0e1530]/25 backdrop-blur-md"
-      />
-      <div
+    <motion.div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-3 sm:px-4" exit={LEAVING}>
+      <Scrim label="Close palette" onClose={() => setCommandOpen(false)} className="bg-[#0e1530]/30 backdrop-blur-[3px]" />
+      <motion.div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Search and commands"
-        className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in"
+        {...cardMotion({ y: -14, duration: 0.45, leaveY: -10 })}
+        className="relative z-10 w-full max-w-[600px] overflow-hidden rounded-[24px] bg-[var(--dl-surface)] shadow-[0_30px_80px_-30px_rgba(14,21,48,0.55)]"
       >
         <div className="flex items-center gap-3 border-b border-[var(--dl-line)] px-4 py-3.5">
           <Search className="h-[18px] w-[18px] text-[var(--dl-ink-3)] shrink-0" />
@@ -392,7 +472,7 @@ export function CommandPalette() {
               setPicked(0);
             }}
             onKeyDown={onKeyDown}
-            placeholder='Type "gym 6pm", "log 20 pages", "health"...'
+            placeholder="Search, or type “gym 6pm”"
             className="min-w-0 flex-1 bg-transparent text-[15px] text-[var(--dl-ink)] placeholder:text-[var(--dl-ink-3)] outline-none"
           />
           <button
@@ -405,78 +485,50 @@ export function CommandPalette() {
         </div>
 
         <div id="cmd-list" role="listbox" aria-label="Results" className="dl-scroll max-h-[60vh] overflow-y-auto p-2.5">
-          {navMatches.length > 0 && (
-            <div role="group" aria-label="Go to">
-              <div className="dl-eyebrow px-3 pt-1 pb-2">GO TO</div>
-              {navMatches.map((item, idx) => {
-                const Icon = item.icon;
+          {sections.map((section, s) => (
+            <div
+              key={section.label}
+              role="group"
+              aria-label={section.label}
+              className={s > 0 ? "mt-2 border-t border-[var(--dl-line)] pt-2" : ""}
+            >
+              <div className="dl-eyebrow px-3 pt-1 pb-2">{section.label}</div>
+              {section.rows.map((row) => {
+                const Icon = row.icon;
+                const idx = index++;
                 return (
                   <button
-                    key={item.id}
+                    key={row.key}
                     type="button"
                     {...option(idx)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[var(--dl-ink)] transition-colors cursor-pointer ${rowTone(idx)}`}
-                  >
-                    <span className="flex items-center gap-3 text-[14px] font-medium">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--dl-surface)] text-[var(--dl-primary)] shadow-xs border border-[var(--dl-line)]/50">
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      {item.label}
-                    </span>
-                    {idx === selected && <CornerDownLeft className="h-3.5 w-3.5 text-[var(--dl-primary)]" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {actions.length > 0 && (
-            <div role="group" aria-label="Do" className="mt-2 border-t border-[var(--dl-line)] pt-2">
-              <div className="dl-eyebrow px-3 pt-1 pb-2">DO</div>
-              {actions.map((a, i) => {
-                const Icon = a.icon;
-                const idx = navMatches.length + i;
-                return (
-                  <button
-                    key={a.label}
-                    type="button"
-                    {...option(idx)}
+                    aria-disabled={row.problem ? true : undefined}
                     className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] font-medium text-[var(--dl-ink)] transition-colors cursor-pointer ${rowTone(idx)}`}
                   >
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)]">
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                        row.page
+                          ? "bg-[var(--dl-surface)] text-[var(--dl-primary)] shadow-xs border border-[var(--dl-line)]/50"
+                          : "bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)]"
+                      }`}
+                    >
                       <Icon className="h-4 w-4" />
                     </span>
-                    {a.label}
-                    {idx === selected && <CornerDownLeft className="ml-auto h-3.5 w-3.5 text-[var(--dl-primary)]" />}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{row.label}</span>
+                      {row.problem && <span className="block text-[12px] text-[var(--dl-ink-3)]">{row.problem}</span>}
+                    </span>
+                    {row.to && <span className="shrink-0 text-[12px] font-normal text-[var(--dl-ink-2)]">{row.to}</span>}
+                    {idx === selected && !row.problem && (
+                      <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[var(--dl-primary)]" />
+                    )}
                   </button>
                 );
               })}
             </div>
-          )}
-
-          {add && (
-            <div role="group" aria-label="Add">
-              <div className="dl-eyebrow px-3 pt-1 pb-2">DO</div>
-              <button
-                type="button"
-                {...option(0)}
-                aria-disabled={Boolean(add.problem)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[14px] font-medium text-[var(--dl-ink)] cursor-pointer ${rowTone(0)}`}
-              >
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)]">
-                  <Sparkles className="h-4 w-4" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate">Add “{query.trim()}”</span>
-                  {add.problem && <span className="block text-[12px] text-[var(--dl-ink-3)]">{add.problem}</span>}
-                </span>
-                {!add.problem && <CornerDownLeft className="ml-auto h-3.5 w-3.5 shrink-0 text-[var(--dl-primary)]" />}
-              </button>
-            </div>
-          )}
+          ))}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -496,8 +548,6 @@ export function CloseDayModal() {
     return () => clearTimeout(timer);
   }, [closeDayOpen]);
 
-  if (!closeDayOpen) return null;
-
   const doneTasks = state.tasks.filter((t) => t.done).length;
   const todayIdx = weekdayIndex(todayKey);
   const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
@@ -511,20 +561,16 @@ export function CloseDayModal() {
     setActiveView("journal");
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
-      <button
-        type="button"
-        aria-label="Close modal"
-        onClick={() => setCloseDayOpen(false)}
-        className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
-      />
-      <div
+  const card = (
+    <motion.div key="close-day" className="fixed inset-0 z-50 flex items-center justify-center px-4" exit={LEAVING}>
+      <Scrim label="Close modal" onClose={() => setCloseDayOpen(false)} className="bg-[#0e1530]/45 backdrop-blur-md" />
+      <motion.div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-label="Close the day"
-        className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl anim-in"
+        {...cardMotion({ y: 20, scale: 0.94, leaveScale: 0.96, leave: 0.34 })}
+        className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl"
       >
         {/* Landscape Winding-down header */}
         <div className="dl-light relative h-[220px] sm:h-[260px] overflow-hidden">
@@ -642,9 +688,12 @@ export function CloseDayModal() {
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
+
+  // Once closed, the last card drawn is the one that fades away
+  return <AnimatePresence>{closeDayOpen && card}</AnimatePresence>;
 }
 
 export const NUDGE_LOOK: Record<NudgeKind, { Icon: typeof Droplets; tone: string }> = {
@@ -846,23 +895,16 @@ export function ResetDialog() {
     };
   }, [resetOpen, cancelReset]);
 
-  if (!resetOpen) return null;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
-      <button
-        type="button"
-        aria-label="Close modal"
-        tabIndex={-1}
-        onClick={cancelReset}
-        className="absolute inset-0 bg-[#0e1530]/45 backdrop-blur-md"
-      />
-      <div
+  const card = (
+    <motion.div key="reset" className="fixed inset-0 z-50 flex items-center justify-center px-4" exit={LEAVING}>
+      <Scrim label="Close modal" tabIndex={-1} onClose={cancelReset} className="bg-[#0e1530]/45 backdrop-blur-md" />
+      <motion.div
         role="dialog"
         aria-modal="true"
         aria-labelledby="reset-title"
         aria-describedby="reset-body"
-        className="relative z-10 w-full max-w-[420px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-6 shadow-2xl anim-in"
+        {...cardMotion()}
+        className="relative z-10 w-full max-w-[420px] overflow-hidden rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-6 shadow-2xl"
       >
         <h2 id="reset-title" className="dl-font-display text-[25px] leading-tight text-[var(--dl-ink)]">
           Reset the demo day?
@@ -888,9 +930,11 @@ export function ResetDialog() {
             Reset
           </button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
+
+  return <AnimatePresence>{resetOpen && card}</AnimatePresence>;
 }
 
 /** Stays until dismissed or until a save succeeds again. */

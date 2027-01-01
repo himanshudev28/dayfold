@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowUpRight,
-  Bell,
+  BellRing,
   BookOpen,
   Cake,
   Calendar,
@@ -44,7 +44,6 @@ import {
   todaysEvents,
 } from "@/lib/schedule";
 import { useLocalFile } from "@/components/books/useLocalFile";
-import { TONE_HEX } from "@/lib/seed";
 import { WEEKDAY_SHORT, addDays, formatDayMonth, formatWeekday, fromKey, weekKeys, weekdayIndex } from "@/lib/dates";
 import { recordFor, turnsLabel, weekRecords } from "@/lib/day";
 import { billDue } from "./billDue";
@@ -66,6 +65,7 @@ import { HeroScene } from "./HeroScene";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { announce } from "@/components/shared/announce";
 import { DeleteButton } from "@/components/shared/DeleteButton";
+import { CountUp } from "@/components/shared/Drawers";
 
 const MOOD_TIPS = [
   "Rough days happen. Pick one tiny thing and rest.",
@@ -88,7 +88,7 @@ const HOLD_TOLERANCE_PX = 8;
 // Timeline geometry, in pixels
 const HOUR_PX = 110;
 const LANE_TOP = 30;
-const BLOCK_H = 66;
+const BLOCK_H = 56;
 const LANE_GAP = 8;
 // Narrow blocks still need to be readable and tappable
 const MIN_BLOCK_PX = 74;
@@ -154,6 +154,13 @@ export function DayTimeline({
   const [dragPreview, setDragPreview] = useState<DragPreview | null>(null);
   // A finger that is down but has not yet picked anything up
   const holdRef = useRef<{ id: string; x: number; y: number; timer: number } | null>(null);
+  // Blocks pop in once: a later reorder of the DOM must not play it again
+  const [entering, setEntering] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setEntering(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const popDelay = (i: number) => (entering ? { animationDelay: `${180 + Math.min(i, 8) * 45}ms` } : undefined);
 
   const cancelHold = () => {
     if (!holdRef.current) return;
@@ -346,20 +353,24 @@ export function DayTimeline({
           </div>
         ))}
 
-        {blocks.map((b) => {
+        {blocks.map((b, index) => {
           const drag = dragPreview?.id === b.id ? dragPreview : null;
           const isNow = b.id === currentId;
           const lane = laneById[b.id] ?? 0;
           const topPx = LANE_TOP + lane * LANE_STRIDE;
           const width = `max(${MIN_BLOCK_PX}px, calc(${pct(b.durationMin)} - 4px))`;
           const wide = b.durationMin >= 75;
+          // How much of the block happening now is behind us
+          const elapsed = isNow ? Math.min(1, Math.max(0, (nowMin - b.startMin) / b.durationMin)) : 0;
+          // A narrow block has no room for the count beside a two-line title
+          const countBelow = isNow && !wide && b.subtasksDone !== undefined;
           return (
             <React.Fragment key={b.id}>
               {drag && (
                 <div
                   aria-hidden="true"
                   data-testid="drop-slot"
-                  className="pointer-events-none absolute h-[72px] rounded-[21px] border-2 border-dashed border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
+                  className="pointer-events-none absolute h-[62px] rounded-[17px] border-2 border-dashed border-[var(--dl-primary)] bg-[var(--dl-primary-soft)]"
                   style={{
                     top: `${topPx - 3}px`,
                     left: `calc(${pct(drag.previewStart - DAY_START_MIN)} - 3px)`,
@@ -369,7 +380,7 @@ export function DayTimeline({
                 />
               )}
               <div
-                className={`absolute h-[66px] ${drag ? "z-30" : ""}`}
+                className={`absolute h-[56px] ${drag ? "z-30" : ""}`}
                 style={{
                   top: `${topPx}px`,
                   left: pct(b.startMin - DAY_START_MIN),
@@ -388,7 +399,7 @@ export function DayTimeline({
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label={`${b.title}, ${formatClock(b.startMin)} to ${formatClock(b.startMin + b.durationMin)}. Left and right arrow keys move it`}
+                  aria-label={`${b.title}, ${formatClock(b.startMin)} to ${formatClock(b.startMin + b.durationMin)}${isNow ? ", happening now" : ""}. Left and right arrow keys move it`}
                   title={`${b.title} (${formatClock(b.startMin)}–${formatClock(b.startMin + b.durationMin)}) · Drag to move or tap to open`}
                   onPointerDown={(e) => onPointerDown(e, b)}
                   onPointerMove={(e) => onPointerMove(e, b)}
@@ -411,55 +422,66 @@ export function DayTimeline({
                   }}
                   // Finished or already over: fades back (see .dl-block in globals.css)
                   data-past={b.done || b.startMin + b.durationMin <= nowMin || undefined}
-                  className={`dl-block group relative h-full w-full overflow-hidden rounded-[18px] text-left text-white select-none touch-manipulation [-webkit-touch-callout:none] ${
+                  className={`dl-block group relative h-full w-full overflow-hidden rounded-[14px] text-left text-white select-none touch-manipulation [-webkit-touch-callout:none] transition-[scale,opacity,box-shadow] duration-150 ${
+                    entering ? "dl-block-pop" : ""
+                  } ${
                     drag
-                      ? `transition-none cursor-grabbing opacity-95 shadow-[0_14px_28px_-18px_rgba(14,21,48,0.55)] ${
-                          drag.lifted ? "scale-105" : ""
-                        }`
-                      : "cursor-grab transition-[translate,box-shadow] duration-200 hover:-translate-y-0.5"
+                      ? "cursor-grabbing scale-[1.03] opacity-75 shadow-[0_18px_30px_-14px_rgba(14,21,48,0.55)]"
+                      : "cursor-grab"
                   }`}
                   style={{
+                    ...popDelay(index),
                     // The block happening now is ringed in its own colour
                     ...(isNow && !drag
-                      ? { boxShadow: `0 0 0 3px var(--dl-surface), 0 0 0 5px var(--dl-tone-${b.tone})` }
+                      ? { boxShadow: `0 0 0 2px var(--dl-surface), 0 0 0 4px var(--dl-tone-${b.tone})` }
                       : {}),
                   }}
                 >
                   <span
                     aria-hidden="true"
-                    className="dl-block-fill pointer-events-none absolute inset-0 overflow-hidden rounded-[18px]"
+                    className="dl-block-fill pointer-events-none absolute inset-0 overflow-hidden rounded-[14px]"
                     style={{ background: DAY_GRADIENT[b.tone] }}
                   >
-                    <span className="absolute -top-6 -right-6 h-16 w-16 rounded-full bg-white/15" />
+                    {isNow && (
+                      <span
+                        data-testid="block-elapsed"
+                        className="absolute inset-0 origin-left bg-white/25"
+                        style={{ transform: `scaleX(${elapsed})` }}
+                      />
+                    )}
                   </span>
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-white/25 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                    className="pointer-events-none absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-white/25 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
                   >
                     <Maximize2 className="h-3 w-3" />
                   </span>
-                  <div className="dl-block-text relative px-3 py-2.5">
-                    <p className={`pr-5 font-semibold leading-tight ${wide ? "truncate text-[13px]" : "line-clamp-2 text-[12px]"}`}>
+                  <div className="dl-block-text relative px-3 py-[9px]">
+                    <p
+                      className={`font-semibold leading-4 ${isNow && wide ? "pr-11" : "pr-5"} ${
+                        wide ? "truncate text-[13px]" : countBelow ? "truncate text-[12px]" : "line-clamp-2 text-[12px]"
+                      }`}
+                    >
                       {b.title}
                     </p>
                     {wide && (
-                      <p className="mt-1 truncate text-[11.5px] text-white/80">
-                        {formatClock(b.startMin)}–{formatClock(b.startMin + b.durationMin)} · {b.subtitle}
+                      <p className="mt-0.5 truncate text-[11.5px] leading-4 text-white/80">
+                        {formatClock(b.startMin)}–{formatClock(b.startMin + b.durationMin)}
+                        {isNow && b.subtasksDone !== undefined && ` · ${b.subtasksDone}/${b.subtasksTotal}`} · {b.subtitle}
                       </p>
                     )}
                   </div>
-                  {isNow && (
-                    <>
-                      {b.subtasksDone !== undefined && (
-                        <span className="absolute bottom-2 left-3 flex items-center gap-1 text-[10.5px] font-semibold text-white/85 tabular-nums">
-                          <ListChecks aria-hidden="true" className="h-3 w-3" />
-                          {b.subtasksDone}/{b.subtasksTotal}
-                        </span>
-                      )}
-                      <span className="absolute right-2.5 bottom-2 rounded-full bg-white/25 px-1.5 py-0.5 text-[9.5px] font-bold tracking-wider uppercase">
-                        Now
-                      </span>
-                    </>
+                  {countBelow && (
+                    <span className="absolute bottom-1.5 left-3 flex items-center gap-1 text-[10.5px] font-semibold text-white/85 tabular-nums">
+                      <ListChecks aria-hidden="true" className="h-3 w-3" />
+                      {b.subtasksDone}/{b.subtasksTotal}
+                    </span>
+                  )}
+                  {/* Top right, clear of the detail line; a narrow block is marked by its ring and fill */}
+                  {isNow && wide && (
+                    <span className="absolute top-[9px] right-2 rounded-full bg-white/30 px-1.5 text-[9.5px] leading-4 font-bold tracking-wider uppercase transition-opacity group-hover:opacity-0 group-focus-visible:opacity-0">
+                      Now
+                    </span>
                   )}
                 </div>
               </div>
@@ -467,14 +489,16 @@ export function DayTimeline({
           );
         })}
 
-        {events.map((e) => (
+        {events.map((e, index) => (
           <button
             key={e.id}
             type="button"
             onClick={onOpenEvent}
             aria-label={`${e.title}, ${formatClock(e.startMin)}, from the Calendar`}
             title={`${e.title} (${formatClock(e.startMin)}) · Tap to open the Calendar`}
-            className={`absolute h-[66px] cursor-pointer overflow-hidden rounded-[18px] border px-3 py-2.5 text-left ${
+            className={`absolute h-[56px] cursor-pointer overflow-hidden rounded-[14px] border px-3 py-1.5 text-left ${
+              entering ? "dl-block-pop" : ""
+            } ${
               e.done || e.startMin + e.durationMin <= nowMin ? "opacity-60" : ""
             }`}
             style={{
@@ -486,6 +510,7 @@ export function DayTimeline({
               borderColor: `color-mix(in srgb, var(--dl-tone-${e.tone}) 30%, transparent)`,
               color: `var(--dl-tone-${e.tone})`,
               transition: "top 0.35s cubic-bezier(0.22, 1, 0.36, 1)",
+              ...popDelay(blocks.length + index),
             }}
           >
             <span className="line-clamp-2 text-[12px] leading-tight font-semibold">{e.title}</span>
@@ -536,7 +561,12 @@ function BusyHours({ blocks, nowMin }: { blocks: ScheduleBlock[]; nowMin: number
         <span className="text-[var(--dl-ink-2)] tabular-nums">
           {hoveredHour
             ? `${formatClock(hoveredHour.hour * 60)} · ${hoveredHour.busy}m busy`
-            : "Hover a bar"}
+            : (
+              <>
+                <span className="pointer-coarse:hidden">Hover a bar</span>
+                <span className="hidden pointer-coarse:inline">Tap a bar</span>
+              </>
+            )}
         </span>
       </div>
       <div className="flex h-[76px] items-end gap-[3px]" onMouseLeave={() => setHovered(null)}>
@@ -548,6 +578,7 @@ function BusyHours({ blocks, nowMin }: { blocks: ScheduleBlock[]; nowMin: number
               key={hour}
               data-hour={hour}
               onMouseEnter={() => setHovered(hour)}
+              onClick={() => setHovered(hour)}
               className="flex h-full min-w-0 flex-1 cursor-pointer flex-col items-center justify-end gap-1"
             >
               <div className="relative w-full flex-1 overflow-hidden rounded-md bg-[var(--dl-track)]">
@@ -769,15 +800,15 @@ export function NeedsAttention() {
   const total = open(main) + open(more);
 
   return (
-    <div className="dl-card p-5 md:p-6 lg:col-span-5">
+    <div className="dl-card p-5 md:p-6">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--dl-soft-coral)] text-[var(--dl-coral)]">
-            <Bell className="h-[18px] w-[18px]" />
+            <BellRing className="h-[18px] w-[18px]" />
           </span>
           <div>
             <h2 className="dl-label">Needs attention</h2>
-            <p className="text-[12px] text-[var(--dl-ink-2)]">
+            <p className="text-[13px] text-[var(--dl-ink-2)]">
               {total === 0
                 ? "All clear. Nothing is waiting on you."
                 : `${total} ${total === 1 ? "thing" : "things"} from Money, Family and Plans`}
@@ -820,13 +851,13 @@ export function NeedsAttention() {
                 </span>
                 <span className="min-w-0">
                   <span
-                    className={`block truncate text-[13px] font-semibold text-[var(--dl-ink)] ${
+                    className={`block truncate text-[14px] font-medium text-[var(--dl-ink)] ${
                       row.done ? "line-through" : ""
                     }`}
                   >
                     {row.title}
                   </span>
-                  <span className="block truncate text-[11px] text-[var(--dl-ink-3)]">{row.sub}</span>
+                  <span className="block truncate text-[12px] text-[var(--dl-ink-3)]">{row.sub}</span>
                 </span>
               </button>
               {row.action && (
@@ -838,7 +869,7 @@ export function NeedsAttention() {
                     setTicked((t) => ({ [row.id]: row.inDays, ...t }));
                     row.action?.run(e);
                   }}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer active:scale-95 ${
+                  className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer active:scale-95 ${
                     row.done
                       ? "border-transparent bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]"
                       : "border-[var(--dl-line)] bg-[var(--dl-surface)] text-[var(--dl-ink)] hover:border-[var(--dl-line-2)] hover:bg-[var(--dl-surface-2)]"
@@ -857,6 +888,9 @@ export function NeedsAttention() {
 }
 
 
+const DIAL_R = 84;
+const DIAL_LENGTH = 2 * Math.PI * DIAL_R;
+
 /** The countdown. Only this ticks each second, and only while the timer runs. */
 function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: number | null; pausedSeconds: number }) {
   const running = endsAt !== null;
@@ -865,41 +899,58 @@ function FocusDial({ mode, endsAt, pausedSeconds }: { mode: number; endsAt: numb
     endsAt === null
       ? pausedSeconds
       : Math.min(mode * 60, Math.max(0, Math.ceil((endsAt - now.getTime()) / 1000)));
-  const timerProgress = 1 - secondsLeft / (mode * 60);
-  const totalTicks = 60;
+  const progress = 1 - secondsLeft / (mode * 60);
+  const started = running || progress > 0;
   return (
-    <div className="my-7 flex justify-center">
-      <div className="relative h-[228px] w-[228px] flex items-center justify-center">
-        <svg viewBox="0 0 240 240" className="h-full w-full">
+    <div className="flex flex-1 items-center justify-center py-6">
+      <div className="relative flex aspect-square w-full max-w-[240px] items-center justify-center">
+        <svg viewBox="-4 -4 208 208" aria-hidden="true" className="h-full w-full">
+          {Array.from({ length: 60 }, (_, i) => (
+            <line
+              key={i}
+              x1="100"
+              y1={i % 5 === 0 ? -2 : 0}
+              x2="100"
+              y2={i % 5 === 0 ? 4 : 3}
+              stroke="var(--dl-line-2)"
+              strokeWidth={i % 5 === 0 ? 1.6 : 1}
+              strokeLinecap="round"
+              transform={`rotate(${i * 6} 100 100)`}
+            />
+          ))}
+          <circle cx="100" cy="100" r={DIAL_R} fill="none" stroke="var(--dl-track)" strokeWidth="10" />
           <circle
-            cx="120"
-            cy="120"
-            r="94"
+            cx="100"
+            cy="100"
+            r={DIAL_R}
             fill="none"
-            stroke="var(--dl-track)"
-            strokeWidth="4"
+            stroke="var(--dl-tone-green)"
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={DIAL_LENGTH}
+            strokeDashoffset={DIAL_LENGTH * (1 - progress)}
+            transform="rotate(-90 100 100)"
+            opacity={started ? 1 : 0}
+            style={{ transition: running ? "stroke-dashoffset 1s linear" : undefined }}
           />
-          {Array.from({ length: totalTicks }).map((_, i) => {
-            const angle = (i / totalTicks) * 360 - 90;
-            const active = i / totalTicks <= timerProgress;
-            return (
-              <line
-                key={i}
-                x1="120"
-                y1="14"
-                x2="120"
-                y2={i % 5 === 0 ? "24" : "20"}
-                stroke={active ? "var(--dl-mint)" : "var(--dl-line-2)"}
-                strokeWidth={i % 5 === 0 ? "2" : "1.2"}
-                strokeLinecap="round"
-                transform={`rotate(${angle + 90} 120 120)`}
-              />
-            );
-          })}
-          <circle cx="120" cy="120" r="82" fill="var(--dl-surface-2)" />
+          {started && (
+            <g
+              style={{
+                transform: `rotate(${progress * 360}deg)`,
+                transformOrigin: "100px 100px",
+                transition: running ? "transform 1s linear" : undefined,
+              }}
+            >
+              <circle cx="100" cy={100 - DIAL_R} r="6" fill="var(--dl-tone-green)" />
+            </g>
+          )}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="dl-eyebrow text-[10px]">
+          <span
+            className="dl-eyebrow flex items-center gap-1.5 text-[11px]"
+            style={running ? { color: "var(--dl-tone-green)" } : undefined}
+          >
+            {running && <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--dl-tone-green)]" />}
             {running ? "FOCUSING" : "READY"}
           </span>
           <div className="dl-font-display text-[48px] leading-none text-[var(--dl-ink)] tabular-nums mt-1">
@@ -920,17 +971,103 @@ const lengthMin = (text: string) =>
   Number(/([\d.]+)\s*h/.exec(text)?.[1] ?? 0) * 60 + Number(/(\d+)\s*m/.exec(text)?.[1] ?? 0);
 
 /** Tapping a task's title opens its form. */
-const EditTitle = ({ title, onEdit }: { title: string; onEdit: () => void }) => (
+const EditTitle = ({ title, done, onEdit }: { title: string; done?: boolean; onEdit: () => void }) => (
   <button
     type="button"
     aria-label={`Edit: ${title}`}
     title="Edit"
     onClick={onEdit}
-    className="cursor-pointer text-left hover:text-[var(--dl-primary)] hover:underline"
+    // The line is set here: one on the wrapper does not reach into a button
+    className={`min-w-0 cursor-pointer text-left hover:text-[var(--dl-primary)] hover:underline ${done ? "line-through" : ""}`}
   >
     {title}
   </button>
 );
+
+/** A row's quieter buttons: out of the way until the row is pointed at or focused; always there for touch. */
+const ON_ROW_HOVER =
+  "flex shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100";
+
+/** How many rows of "Later today" show before "See all". */
+const LATER_ROWS = 3;
+
+const TASK_TONE: Record<string, ToneKey> = {
+  Work: "blue",
+  Me: "violet",
+  Life: "violet",
+  Family: "pink",
+  Home: "sky",
+  Health: "green",
+  Money: "sun",
+  Trips: "coral",
+};
+
+const TaskDot = ({ tone }: { tone: ToneKey }) => (
+  <span className="h-1.5 w-1.5 rounded-full" style={{ background: `var(--dl-tone-${tone})` }} />
+);
+
+/** Fill, border and entrance delay of one of the five tiles under the hero. */
+const kpiStyle = (tone: ToneKey, index: number): React.CSSProperties => ({
+  background: `linear-gradient(150deg, var(--dl-soft-${tone}) 0%, var(--dl-soft-${tone}) 55%, var(--dl-surface) 130%)`,
+  borderColor: `color-mix(in srgb, var(--dl-tone-${tone}) 18%, transparent)`,
+  animationDelay: `${180 + index * 50}ms`,
+});
+
+const KPI_TILE =
+  "dl-card dl-kpi group relative flex min-h-[150px] cursor-pointer flex-col overflow-hidden rounded-[22px] p-4 text-left hover:-translate-y-0.5";
+
+function KpiCircles({ tone }: { tone: ToneKey }) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className="dl-kpi-circle pointer-events-none absolute -top-10 -right-10 h-28 w-28 rounded-full opacity-25 transition-transform duration-500 group-hover:scale-125"
+        style={{ background: `var(--dl-tone-${tone})` }}
+      />
+      <span aria-hidden="true" className="pointer-events-none absolute -bottom-12 -left-6 h-24 w-24 rounded-full bg-[var(--dl-veil)]" />
+    </>
+  );
+}
+
+function KpiHead({ tone, label, icon }: { tone: ToneKey; label: string; icon: React.ReactNode }) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+      <span
+        className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[10px] text-[var(--dl-on-tone)] shadow-sm"
+        style={{ background: `var(--dl-tone-${tone})` }}
+      >
+        {icon}
+      </span>
+      <span className="truncate text-[13px] font-semibold" style={{ color: `var(--dl-tone-${tone})` }}>
+        {label}
+      </span>
+    </span>
+  );
+}
+
+function KpiBar({ tone, pct }: { tone: ToneKey; pct: number }) {
+  return (
+    <div className="relative mt-auto h-1.5 w-full overflow-hidden rounded-full bg-[var(--dl-tile-track)]">
+      <div
+        className="dl-kpi-fill h-full rounded-full transition-[width] duration-500"
+        style={{ width: `${Math.min(100, Math.max(0, pct))}%`, background: `var(--dl-tone-${tone})` }}
+      />
+    </div>
+  );
+}
+
+const KPI_VALUE = "relative mt-3 flex h-[30px] items-baseline gap-1.5 text-[var(--dl-ink)]";
+const KPI_NUMBER = "dl-font-display text-[30px] leading-none";
+const KPI_UNIT = "truncate text-[12px] leading-none text-[var(--dl-ink-2)]";
+const KPI_LINE = "relative mt-1 mb-2 truncate text-[12px] leading-[18px] text-[var(--dl-ink-2)]";
+
+const MOODS = [
+  { label: "Rough", color: "#e5486a", bars: 1 },
+  { label: "Low", color: "#f08c4a", bars: 2 },
+  { label: "Okay", color: "#ffc53d", bars: 3 },
+  { label: "Good", color: "#3451e8", bars: 4 },
+  { label: "Great", color: "#0e9f6e", bars: 5 },
+];
 
 const listTitle = () => document.getElementById("today-list");
 
@@ -959,11 +1096,14 @@ export function TodayView() {
     deleteCalendarEvent,
     setQuickAddOpen,
     setEditing,
+    hydrated,
   } = usePlanner();
 
   const [newTask, setNewTask] = useState("");
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
-  const [lastHabitId, setLastHabitId] = useState<string | null>(null);
+  const [showAllLater, setShowAllLater] = useState(false);
+  // The day of the week picked in "This week", if any
+  const [pickedDay, setPickedDay] = useState<number | null>(null);
 
   const now = useNow(60 * 1000);
   const liveNowMin = now.getHours() * 60 + now.getMinutes();
@@ -1025,31 +1165,38 @@ export function TodayView() {
 
   const topThree = state.tasks.filter((t) => t.starred);
   const laterToday = state.tasks.filter((t) => !t.starred);
+  const laterCount = laterToday.length + calendarTasks.length;
+  // A task added while Today is open, here or from Quick Add, must not land out of sight.
+  // Counted from the loaded data, so that a reload still starts folded.
+  const taskIds = [...state.tasks, ...calendarTasks].map((t) => t.id).join(" ");
+  const [seenTaskIds, setSeenTaskIds] = useState<string | null>(null);
+  if (hydrated && taskIds !== seenTaskIds) {
+    setSeenTaskIds(taskIds);
+    const seen = new Set(seenTaskIds?.split(" "));
+    if (seenTaskIds !== null && taskIds.split(" ").some((id) => id && !seen.has(id))) setShowAllLater(true);
+  }
+  const laterShown = showAllLater ? laterToday : laterToday.slice(0, LATER_ROWS);
+  const calendarShown = showAllLater ? calendarTasks : calendarTasks.slice(0, LATER_ROWS - laterShown.length);
+
+  const stepsGoal = state.stepsGoal.toLocaleString("en-US");
+  const weekScale = Math.max(6, ...weekFocus.map((d) => d.hours));
+  const weekAverage = weekFocusTotal / daysSoFar;
+  const picked = pickedDay === null ? null : weekFocus[pickedDay];
 
   return (
-    <div className="space-y-5 max-w-[1040px] mx-auto anim-in">
+    <div className="space-y-5 max-w-[1132px] mx-auto anim-in">
       {/* Hero Illustrated Landscape + 24h Dial */}
       <HeroScene />
 
       {/* 5 Pastel KPI Action Cards */}
-      <section className="dl-no-reveal grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-5">
+      <section className="dl-kpi-row dl-no-reveal grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-5">
         {/* Water */}
-        <div
-          onClick={() => setActiveView("health")}
-          className="dl-card group relative overflow-hidden rounded-[22px] p-4 flex flex-col justify-between min-h-[150px] transition-all hover:-translate-y-1 cursor-pointer"
-          style={{
-            background: "linear-gradient(150deg, var(--dl-soft-sky) 0%, var(--dl-soft-sky) 55%, var(--dl-surface) 130%)",
-            borderColor: "color-mix(in srgb, var(--dl-tone-sky) 18%, transparent)",
-          }}
-        >
-          <div className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full bg-[#1d8fe1]/15 transition-transform duration-300 group-hover:scale-125" />
-          <div className="flex items-center justify-between gap-2 relative">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1d8fe1] text-white shadow-sm">
-                <Droplets className="h-4 w-4" />
-              </span>
-              <span className="text-[12.5px] font-semibold text-[#1d8fe1]">Water</span>
-            </div>
+        <div onClick={() => setActiveView("health")} className={KPI_TILE} style={kpiStyle("sky", 0)}>
+          <KpiCircles tone="sky" />
+          {/* Covers the tile for the keyboard; its click reaches the tile */}
+          <button type="button" aria-label="Water, open Health" className="absolute inset-0 cursor-pointer rounded-[22px] -outline-offset-2" />
+          <div className="relative flex items-center justify-between gap-2">
+            <KpiHead tone="sky" label="Water" icon={<Droplets className="h-4 w-4" />} />
             <button
               type="button"
               aria-label="Add glass of water"
@@ -1058,86 +1205,67 @@ export function TodayView() {
                 addWater(1);
                 triggerBurst(e, "Hydrated! 💧", 740);
               }}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--dl-raised)] text-[#1d8fe1] shadow-sm transition-transform hover:scale-110 active:scale-95 cursor-pointer"
+              className="relative flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--dl-surface)] text-[var(--dl-tone-sky)] shadow-sm transition-transform hover:scale-110 active:scale-95"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
             </button>
           </div>
-          <div className="mt-3 relative">
-            <div className="flex items-baseline gap-1 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">{state.waterGlasses}</span>
-              <span className="text-[12px] text-[var(--dl-ink-2)]">/ {state.waterGoal} glasses</span>
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--dl-ink-2)]">
-              {Math.max(0, state.waterGoal - state.waterGlasses)} more to go
-            </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#1d8fe1] transition-all duration-500"
-                style={{ width: `${Math.min(100, (state.waterGlasses / state.waterGoal) * 100)}%` }}
-              />
-            </div>
+          <div className={KPI_VALUE}>
+            <span className={KPI_NUMBER}><CountUp value={state.waterGlasses} /></span>
+            <span className={KPI_UNIT}>/ {state.waterGoal} glasses</span>
           </div>
+          <div className={KPI_LINE}>
+            {state.waterGlasses >= state.waterGoal ? "Goal reached" : `${state.waterGoal - state.waterGlasses} more to go`}
+          </div>
+          <KpiBar tone="sky" pct={(state.waterGlasses / state.waterGoal) * 100} />
         </div>
 
         {/* Steps */}
-        <button
-          type="button"
-          onClick={() => setActiveView("health")}
-          className="dl-card group relative overflow-hidden rounded-[22px] p-4 flex flex-col justify-between min-h-[146px] text-left transition-all hover:-translate-y-1 cursor-pointer"
-          style={{
-            background: "linear-gradient(150deg, var(--dl-soft-green) 0%, var(--dl-soft-green) 55%, var(--dl-surface) 130%)",
-            borderColor: "color-mix(in srgb, var(--dl-tone-green) 18%, transparent)",
-          }}
-        >
-          <div className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full bg-[#0e9f6e]/15 transition-transform duration-300 group-hover:scale-125" />
-          <div className="flex items-center gap-2 relative">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0e9f6e] text-white shadow-sm">
-              <Footprints className="h-4 w-4" />
-            </span>
-            <span className="text-[12.5px] font-semibold text-[#0e9f6e]">Steps</span>
+        <button type="button" onClick={() => setActiveView("health")} className={KPI_TILE} style={kpiStyle("green", 1)}>
+          <KpiCircles tone="green" />
+          <span className="relative flex h-8 items-center">
+            <KpiHead tone="green" label="Steps" icon={<Footprints className="h-4 w-4" />} />
+          </span>
+          <div className={KPI_VALUE}>
+            <span className={KPI_NUMBER}><CountUp value={state.steps} /></span>
+            <span className={KPI_UNIT}>/ {state.stepsGoal % 1000 === 0 ? `${state.stepsGoal / 1000}k` : stepsGoal}</span>
           </div>
-          <div className="mt-3 relative w-full">
-            <div className="flex items-baseline gap-1 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">{state.steps}</span>
-              <span className="text-[12px] text-[var(--dl-ink-2)]">/ 8k</span>
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              {Math.max(0, state.stepsGoal - state.steps).toLocaleString("en-US")} to your 8,000 goal
-            </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#0e9f6e] transition-all duration-500"
-                style={{ width: `${Math.min(100, (state.steps / state.stepsGoal) * 100)}%` }}
-              />
-            </div>
+          <div className={`${KPI_LINE} @container w-full`}>
+            {state.steps >= state.stepsGoal ? (
+              "Goal reached"
+            ) : (
+              <>
+                {(state.stepsGoal - state.steps).toLocaleString("en-US")} to{" "}
+                {/* A narrow tile has room for the short form only */}
+                <span className="@min-[8.5rem]:hidden">go</span>
+                <span className="hidden @min-[8.5rem]:inline">your {stepsGoal} goal</span>
+              </>
+            )}
           </div>
+          <KpiBar tone="green" pct={(state.steps / state.stepsGoal) * 100} />
         </button>
 
         {/* Reading */}
-        <div
-          onClick={() => setActiveView("library")}
-          className="dl-card group relative overflow-hidden rounded-[22px] p-4 flex flex-col justify-between min-h-[146px] transition-all hover:-translate-y-1 cursor-pointer"
-          style={{
-            background: "linear-gradient(150deg, var(--dl-soft-violet) 0%, var(--dl-soft-violet) 55%, var(--dl-surface) 130%)",
-            borderColor: "color-mix(in srgb, var(--dl-tone-violet) 18%, transparent)",
-          }}
-        >
-          <div className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full bg-[#7c5cff]/15 transition-transform duration-300 group-hover:scale-125" />
-          <div className="flex items-center justify-between gap-1.5 relative">
-            <div className="flex items-center gap-2 min-w-0">
-              {/* An added book, or none, has no stock picture to stand in for it */}
-              {localCover || currentBook.cover || (currentBook.id && !currentBook.fileHash) ? (
-                <img
-                  src={localCover || currentBook.cover || "/covers/lantern-keeper.webp"}
-                  alt=""
-                  className="h-8 w-8 rounded-lg object-cover shadow-sm shrink-0"
-                />
-              ) : (
-                <span aria-hidden="true" className="h-8 w-8 shrink-0 rounded-lg" style={{ background: "var(--dl-tone-violet)" }} />
-              )}
-              <span className="text-[12.5px] font-semibold text-[#6a4de0] truncate">Reading</span>
-            </div>
+        <div onClick={() => setActiveView("library")} className={KPI_TILE} style={kpiStyle("violet", 2)}>
+          <KpiCircles tone="violet" />
+          <button type="button" aria-label="Reading, open Library" className="absolute inset-0 cursor-pointer rounded-[22px] -outline-offset-2" />
+          <div className="relative flex items-center justify-between gap-1">
+            <KpiHead
+              tone="violet"
+              label="Reading"
+              icon={
+                // An added book, or none, has no stock picture to stand in for it
+                localCover || currentBook.cover || (currentBook.id && !currentBook.fileHash) ? (
+                  <img
+                    src={localCover || currentBook.cover || "/covers/lantern-keeper.webp"}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <BookOpen className="h-4 w-4" />
+                )
+              }
+            />
             <button
               type="button"
               disabled={currentBook.status !== "reading"}
@@ -1146,111 +1274,74 @@ export function TodayView() {
                 updateBookPage(currentBook.id, currentBook.currentPage + 10);
                 triggerBurst(e, "+10 pages!", 700);
               }}
-              className="rounded-full bg-[var(--dl-raised)] px-2 py-0.5 text-[11px] font-bold text-[#6a4de0] shadow-xs hover:scale-105 cursor-pointer shrink-0 disabled:opacity-40 disabled:cursor-default disabled:hover:scale-100"
+              className="relative shrink-0 cursor-pointer rounded-full bg-[var(--dl-surface)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--dl-tone-violet)] shadow-xs transition-transform hover:scale-105 active:scale-95 disabled:cursor-default disabled:opacity-40 disabled:hover:scale-100"
             >
               +10
             </button>
           </div>
-          <div className="mt-3 relative">
-            <div className="flex items-baseline gap-1.5 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">{bookPct}%</span>
-              <span className="text-[11px] text-[var(--dl-ink-2)] truncate">
-                p. {currentBook.currentPage}/{currentBook.pages}
-              </span>
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              {currentBook.title}
-            </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#7c5cff] transition-all duration-500"
-                style={{ width: `${bookPct}%` }}
-              />
-            </div>
+          <div className={KPI_VALUE}>
+            <span className={KPI_NUMBER}><CountUp value={bookPct} />%</span>
+            <span className={KPI_UNIT}>
+              p. {currentBook.currentPage}/{currentBook.pages}
+            </span>
           </div>
+          <div className={KPI_LINE}>{currentBook.title}</div>
+          <KpiBar tone="violet" pct={bookPct} />
         </div>
 
         {/* Left today */}
-        <button
-          type="button"
-          onClick={() => setActiveView("money")}
-          className="dl-card group relative overflow-hidden rounded-[22px] p-4 flex flex-col justify-between min-h-[146px] text-left transition-all hover:-translate-y-1 cursor-pointer"
-          style={{
-            background: "linear-gradient(150deg, var(--dl-soft-sun) 0%, var(--dl-soft-sun) 55%, var(--dl-surface) 130%)",
-            borderColor: "color-mix(in srgb, var(--dl-tone-sun) 18%, transparent)",
-          }}
-        >
-          <div className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full bg-[#d48a00]/15 transition-transform duration-300 group-hover:scale-125" />
-          <div className="flex items-center gap-2 relative">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#d48a00] text-white shadow-sm">
-              <Wallet className="h-4 w-4" />
-            </span>
-            <span className="text-[12.5px] font-semibold text-[#b87600]">Left today</span>
+        <button type="button" onClick={() => setActiveView("money")} className={KPI_TILE} style={kpiStyle("sun", 3)}>
+          <KpiCircles tone="sun" />
+          <span className="relative flex h-8 items-center">
+            <KpiHead tone="sun" label="Left today" icon={<Wallet className="h-4 w-4" />} />
+          </span>
+          <div className={`${KPI_VALUE} w-full`}>
+            <span className={KPI_NUMBER}><CountUp value={leftToday} format={(n) => formatMoney(n, { round: true })} /></span>
+            <span className={KPI_UNIT}>of {formatMoney(state.dailyBudget)}</span>
           </div>
-          <div className="mt-3 relative w-full">
-            <div className="flex items-baseline gap-1.5 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">{formatMoney(leftToday, { round: true })}</span>
-              <span className="text-[12px] text-[var(--dl-ink-2)]">of {formatMoney(state.dailyBudget)}</span>
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              {!nextBill
-                ? "No bills waiting"
-                : nextBill.days < 0
-                ? `${nextBill.name} is overdue`
-                : nextBill.days === 0
-                ? `${nextBill.name} due today`
-                : `${nextBill.name} due in ${nextBill.days}d`}
-            </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#d48a00] transition-all duration-500"
-                style={{ width: `${Math.min(100, (totalSpentToday / state.dailyBudget) * 100)}%` }}
-              />
-            </div>
+          <div className={`${KPI_LINE} w-full`}>
+            {!nextBill
+              ? "No bills waiting"
+              : nextBill.days < 0
+              ? `${nextBill.name} is overdue`
+              : nextBill.days === 0
+              ? `${nextBill.name} due today`
+              : `${nextBill.name} due in ${nextBill.days}d`}
           </div>
+          <KpiBar tone="sun" pct={(totalSpentToday / state.dailyBudget) * 100} />
         </button>
 
-        {/* Coming up */}
+        {/* Coming up: takes the row's spare cell until all five sit in one row */}
         <button
           type="button"
           onClick={() => setActiveView("plans")}
-          className="dl-card group relative overflow-hidden rounded-[22px] p-4 flex flex-col justify-between min-h-[146px] text-left transition-all hover:-translate-y-1 cursor-pointer col-span-2 sm:col-span-1"
-          style={{
-            background: "linear-gradient(150deg, var(--dl-soft-coral) 0%, var(--dl-soft-coral) 55%, var(--dl-surface) 130%)",
-            borderColor: "color-mix(in srgb, var(--dl-tone-coral) 18%, transparent)",
-          }}
+          className={`${KPI_TILE} col-span-2 lg:col-span-1`}
+          style={kpiStyle("coral", 4)}
         >
-          <div className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full bg-[#e5486a]/15 transition-transform duration-300 group-hover:scale-125" />
-          <div className="flex items-center gap-2 relative">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e5486a] text-white shadow-sm">
-              <Plane className="h-4 w-4" />
+          <KpiCircles tone="coral" />
+          <span className="relative flex h-8 items-center">
+            <KpiHead tone="coral" label="Coming up" icon={<Plane className="h-4 w-4" />} />
+          </span>
+          <div className={`${KPI_VALUE} w-full`}>
+            <span className={KPI_NUMBER}>{nextTrip ? `${nextTrip.daysAway}d` : "–"}</span>
+            <span className={KPI_UNIT}>
+              {nextTrip ? `to ${nextTrip.title.replace(/ trip$/i, "")}` : "no trip planned"}
             </span>
-            <span className="text-[12.5px] font-semibold text-[#d43c5e]">Coming up</span>
           </div>
-          <div className="mt-3 relative w-full">
-            <div className="flex items-baseline gap-1.5 text-[var(--dl-ink)]">
-              <span className="dl-font-display text-[30px] leading-none">
-                {nextTrip ? `${nextTrip.daysAway}d` : "–"}
-              </span>
-              <span className="text-[12px] text-[var(--dl-ink-2)]">
-                {nextTrip ? `to ${nextTrip.title.replace(/ trip$/i, "")}` : "no trip planned"}
-              </span>
-            </div>
-            <div className="mt-1 text-[11px] text-[var(--dl-ink-2)] truncate">
-              {nextBirthday
-                ? `🎂 ${nextBirthday.name} ${nextBirthday.daysLeft === 0 ? "today" : `in ${nextBirthday.daysLeft}d`}`
-                : "No birthdays added"}
-            </div>
-            <div className="mt-2.5 h-1.5 w-full rounded-full bg-white/70 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#e5486a]"
-                style={{
-                  // fills over the four weeks before the trip
-                  width: `${nextTrip ? Math.min(100, Math.max(0, ((28 - nextTrip.daysAway) / 28) * 100)) : 0}%`,
-                }}
-              />
-            </div>
+          <div className={`${KPI_LINE} flex w-full items-center gap-1.5`}>
+            {nextBirthday ? (
+              <>
+                <Cake aria-hidden="true" className="h-3 w-3 shrink-0" />
+                <span className="truncate">
+                  {nextBirthday.name} {nextBirthday.daysLeft === 0 ? "today" : `in ${nextBirthday.daysLeft}d`}
+                </span>
+              </>
+            ) : (
+              "No birthdays added"
+            )}
           </div>
+          {/* fills over the four weeks before the trip */}
+          <KpiBar tone="coral" pct={nextTrip ? ((28 - nextTrip.daysAway) / 28) * 100 : 0} />
         </button>
       </section>
 
@@ -1295,7 +1386,7 @@ export function TodayView() {
             <button
               type="button"
               onClick={() => setQuickAddOpen(true)}
-              className="dl-btn-ghost inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold"
+              className="dl-btn dl-btn-ghost h-7 gap-1 px-3 text-[12px] font-semibold"
             >
               <Plus className="h-3 w-3" />
               Add to today
@@ -1303,7 +1394,7 @@ export function TodayView() {
             <button
               type="button"
               onClick={() => setEditing({ kind: "block" })}
-              className="dl-btn-ghost inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold"
+              className="dl-btn dl-btn-ghost h-7 gap-1 px-3 text-[12px] font-semibold"
             >
               <CalendarClock className="h-3 w-3" />
               Add a time block
@@ -1360,9 +1451,9 @@ export function TodayView() {
       </section>
 
       {/* Today's list + Focus timer */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)] gap-5">
         {/* Today's list */}
-        <div data-rows className="dl-card p-5 md:p-6 lg:col-span-6 flex flex-col">
+        <div data-rows className="dl-card p-5 md:p-6 flex flex-col">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
@@ -1370,7 +1461,7 @@ export function TodayView() {
               </span>
               <div>
                 <h2 id="today-list" tabIndex={-1} className="dl-label outline-none">Today&apos;s list</h2>
-                <p className="text-[12px] text-[var(--dl-ink-2)]">
+                <p className="text-[13px] text-[var(--dl-ink-2)]">
                   {doneTasksCount} of {tasksCount} done
                   {workLeft > 0 && ` · about ${formatDuration(workLeft)} of work left`}
                 </p>
@@ -1384,7 +1475,7 @@ export function TodayView() {
           <div className="mt-4 h-1.5 w-full rounded-full bg-[var(--dl-track)] overflow-hidden">
             <div
               className="h-full rounded-full transition-all duration-500"
-              style={{ width: `${tasksPct}%`, background: "var(--dl-ai)" }}
+              style={{ width: `${tasksPct}%`, background: "var(--dl-tone-violet)" }}
             />
           </div>
 
@@ -1407,7 +1498,8 @@ export function TodayView() {
             />
             <button
               type="submit"
-              className="dl-btn-ghost h-10 shrink-0 rounded-full px-4 text-[13px] font-semibold cursor-pointer"
+              disabled={!newTask.trim()}
+              className="dl-btn dl-btn-ghost h-10 shrink-0 px-4 text-[13px] font-semibold"
             >
               Add
             </button>
@@ -1420,8 +1512,8 @@ export function TodayView() {
           </div>
           <div className="mt-2 divide-y divide-[var(--dl-line)]">
             {topThree.map((task, idx) => (
-              <div key={task.id} className="py-3 dl-row">
-                <div className="flex items-start gap-3">
+              <div key={task.id} className="group/row py-2.5 dl-row">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
                     aria-label={`Toggle ${task.title}`}
@@ -1430,35 +1522,26 @@ export function TodayView() {
                       toggleTask(task.id);
                       if (!task.done) triggerBurst(e, "Done! ✨", 760);
                     }}
-                    className="dl-check mt-0.5"
+                    className="dl-check"
                   >
                     {task.done && <Check className="h-3 w-3" strokeWidth={3} />}
                   </button>
                   <div className="min-w-0 flex-1">
                     <div
-                      className={`text-[13.5px] font-medium ${
+                      className={`flex items-baseline gap-1.5 text-[14px] leading-[21px] font-medium ${
                         task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
                       }`}
                     >
-                      <span className="mr-1.5 text-[var(--dl-ink-3)] font-normal">{idx + 1}.</span>
-                      <EditTitle title={task.title} onEdit={() => setEditing({ kind: "task", id: task.id })} />
+                      <span className="shrink-0 text-[var(--dl-ink-3)] font-normal">{idx + 1}.</span>
+                      <EditTitle title={task.title} done={task.done} onEdit={() => setEditing({ kind: "task", id: task.id })} />
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
+                    <div className="flex flex-wrap items-center gap-x-2 text-[12px] leading-[18px] text-[var(--dl-ink-3)]">
                       <span className="inline-flex items-center gap-1">
-                        <span
-                          className="h-1.5 w-1.5 rounded-full"
-                          style={{
-                            background:
-                              task.category === "Work"
-                                ? "#3451e8"
-                                : task.category === "Money"
-                                ? "#d48a00"
-                                : "#e5486a",
-                          }}
-                        />
+                        <TaskDot tone={TASK_TONE[task.category] ?? "ink"} />
                         {task.category}
                       </span>
                       <span>{task.duration}</span>
+                      {task.date && task.date < todayKey && <span>from {task.date === addDays(todayKey, -1) ? "yesterday" : formatDayMonth(task.date)}</span>}
                       {task.subtasks && (
                         <span>
                           ≡ {task.subtasks.filter((s) => s.done).length}/{task.subtasks.length}
@@ -1475,7 +1558,10 @@ export function TodayView() {
                   >
                     <Star className="h-4 w-4 fill-current" />
                   </button>
-                  {(Boolean(task.subtasks?.length) || task.note) && (
+                  <span className={ON_ROW_HOVER}>
+                    <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
+                  </span>
+                  {Boolean(task.subtasks?.length) || task.note ? (
                     <button
                       type="button"
                       aria-label={`Details of ${task.title}`}
@@ -1489,8 +1575,9 @@ export function TodayView() {
                         }`}
                       />
                     </button>
+                  ) : (
+                    <span aria-hidden="true" className="w-6 shrink-0" />
                   )}
-                  <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
                 </div>
                 {expandedTask === task.id && (Boolean(task.subtasks?.length) || task.note) && (
                   <div className="mt-2.5 ml-8 space-y-1.5 rounded-xl bg-[var(--dl-surface-2)] p-2.5">
@@ -1523,46 +1610,52 @@ export function TodayView() {
           {/* Later Today */}
           <div className="mt-4 dl-eyebrow">LATER TODAY</div>
           <div className="mt-1 divide-y divide-[var(--dl-line)]">
-            {laterToday.map((task) => (
-              <div key={task.id} className="flex items-start gap-3 py-3 dl-row">
+            {laterShown.map((task) => (
+              <div key={task.id} className="group/row flex items-center gap-3 py-2.5 dl-row">
                 <button
                   type="button"
                   aria-label={`Toggle ${task.title}`}
                   data-on={task.done}
                   onClick={() => toggleTask(task.id)}
-                  className="dl-check mt-0.5"
+                  className="dl-check"
                 >
                   {task.done && <Check className="h-3 w-3" strokeWidth={3} />}
                 </button>
                 <div className="min-w-0 flex-1">
                   <div
-                    className={`text-[13.5px] font-medium ${
+                    className={`flex text-[14px] leading-[21px] font-medium ${
                       task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
                     }`}
                   >
-                    <EditTitle title={task.title} onEdit={() => setEditing({ kind: "task", id: task.id })} />
+                    <EditTitle title={task.title} done={task.done} onEdit={() => setEditing({ kind: "task", id: task.id })} />
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
+                  <div className="flex items-center gap-2 text-[12px] leading-[18px] text-[var(--dl-ink-3)]">
                     <span className="inline-flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#e5486a]" />
+                      <TaskDot tone={TASK_TONE[task.category] ?? "ink"} />
                       {task.category}
                     </span>
                     <span>{task.duration}</span>
+                    {task.date && task.date < todayKey && <span>from {task.date === addDays(todayKey, -1) ? "yesterday" : formatDayMonth(task.date)}</span>}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => toggleStarTask(task.id)}
-                  aria-label="Promote to top three"
-                  className="text-[var(--dl-line-2)] hover:text-[#f5b400] p-1 cursor-pointer"
-                >
-                  <Star className="h-4 w-4" />
-                </button>
-                <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
+                <span className={ON_ROW_HOVER}>
+                  <button
+                    type="button"
+                    onClick={() => toggleStarTask(task.id)}
+                    aria-label="Promote to top three"
+                    className="text-[var(--dl-ink-3)] hover:text-[#f5b400] p-1 cursor-pointer"
+                  >
+                    <Star className="h-4 w-4" />
+                  </button>
+                </span>
+                <span className={ON_ROW_HOVER}>
+                  <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteTask(task.id)} />
+                </span>
+                <span aria-hidden="true" className="w-6 shrink-0" />
               </div>
             ))}
-            {calendarTasks.map((task) => (
-              <div key={task.id} className="flex items-start gap-3 py-3 dl-row">
+            {calendarShown.map((task) => (
+              <div key={task.id} className="group/row flex items-center gap-3 py-2.5 dl-row">
                 <button
                   type="button"
                   aria-label={`Toggle ${task.title}`}
@@ -1572,42 +1665,54 @@ export function TodayView() {
                     if (task.date < todayKey) moveCalendarEvent(task.id, todayKey);
                     toggleCalendarEvent(task.id);
                   }}
-                  className="dl-check mt-0.5"
+                  className="dl-check"
                 >
                   {task.done && <Check className="h-3 w-3" strokeWidth={3} />}
                 </button>
                 <div className="min-w-0 flex-1">
                   <div
-                    className={`text-[13.5px] font-medium ${
+                    className={`flex text-[14px] leading-[21px] font-medium ${
                       task.done ? "line-through text-[var(--dl-ink-3)]" : "text-[var(--dl-ink)]"
                     }`}
                   >
-                    <EditTitle title={task.title} onEdit={() => setEditing({ kind: "event", id: task.id })} />
+                    <EditTitle title={task.title} done={task.done} onEdit={() => setEditing({ kind: "event", id: task.id })} />
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--dl-ink-3)]">
+                  <div className="flex items-center gap-2 text-[12px] leading-[18px] text-[var(--dl-ink-3)]">
                     <span className="inline-flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: `var(--dl-tone-${task.tone})` }} />
+                      <TaskDot tone={task.tone} />
                       {task.category}
                     </span>
                     <span>{task.date < todayKey ? `since ${formatDayMonth(task.date)}` : (task.time ?? "Calendar")}</span>
                   </div>
                 </div>
-                <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteCalendarEvent(task.id)} />
+                <span className={ON_ROW_HOVER}>
+                  <DeleteButton name={task.title} last={listTitle} onDelete={() => deleteCalendarEvent(task.id)} />
+                </span>
+                <span aria-hidden="true" className="w-6 shrink-0" />
               </div>
             ))}
           </div>
+          {laterCount > LATER_ROWS && (
+            <button
+              type="button"
+              aria-expanded={showAllLater}
+              onClick={() => setShowAllLater((v) => !v)}
+              className="mt-2 w-full cursor-pointer rounded-xl py-2 text-[13px] font-semibold text-[var(--dl-primary)] transition-colors hover:bg-[var(--dl-surface-2)]"
+            >
+              {showAllLater ? "Show fewer" : `See all ${laterCount}`}
+            </button>
+          )}
         </div>
 
         {/* Focus Timer */}
-        <div id="today-focus" className="dl-card p-5 md:p-6 lg:col-span-6 flex flex-col justify-between">
-          <div>
+        <div id="today-focus" className="dl-card p-5 md:p-6 flex flex-col">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-green)] text-[var(--dl-mint)]">
                 <Timer className="h-[18px] w-[18px]" />
               </span>
               <div>
                 <h2 className="dl-label">Focus timer</h2>
-                <p className="text-[12px] text-[var(--dl-ink-2)]">
+                <p className="text-[13px] text-[var(--dl-ink-2)]">
                   {state.focusSessionsDone} of {state.focusSessionsTotal} sessions ·{" "}
                   {state.focusMinutesToday}m today
                 </p>
@@ -1615,13 +1720,13 @@ export function TodayView() {
             </div>
 
             {/* Segmented Mode Pill */}
-            <div className="mt-4 grid grid-cols-2 rounded-full bg-[var(--dl-surface-2)] p-1 border border-[var(--dl-line)]">
+            <div className="mt-4 grid grid-cols-2 rounded-full bg-[var(--dl-surface-2)] p-1">
               {[25, 50].map((m) => (
                 <button
                   key={m}
                   type="button"
                   onClick={() => resetFocusTimer(m as 25 | 50)}
-                  className={`rounded-full py-2 text-[12.5px] font-semibold transition-all cursor-pointer ${
+                  className={`h-8 rounded-full text-[12.5px] font-semibold transition-colors cursor-pointer ${
                     mode === m
                       ? "bg-[var(--dl-raised)] text-[var(--dl-ink)] shadow-sm"
                       : "text-[var(--dl-ink-2)] hover:text-[var(--dl-ink)]"
@@ -1633,24 +1738,26 @@ export function TodayView() {
             </div>
 
             <FocusDial mode={mode} endsAt={endsAt} pausedSeconds={state.focusTimer.secondsLeft} />
-          </div>
 
           <div className="space-y-4">
             <div>
               <div className="dl-eyebrow mb-2">WORKING ON</div>
-              <select
-                aria-label="Task to focus on"
-                value={focusTaskId}
-                onChange={(e) => setPickedTaskId(e.target.value)}
-                className="dl-input cursor-pointer"
-              >
-                {state.tasks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.starred ? "★ " : ""}
-                    {t.title}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  aria-label="Task to focus on"
+                  value={focusTaskId}
+                  onChange={(e) => setPickedTaskId(e.target.value)}
+                  className="dl-input h-[35px] cursor-pointer appearance-none pr-9"
+                >
+                  {state.tasks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.starred ? "★ " : ""}
+                      {t.title}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[var(--dl-ink-3)]" />
+              </div>
             </div>
 
             <div className="flex gap-1.5">
@@ -1672,17 +1779,16 @@ export function TodayView() {
                 onClick={() =>
                   running ? pauseFocusTimer() : startFocusTimer(focusTaskId || null)
                 }
-                className="flex flex-1 h-11 items-center justify-center gap-2 rounded-full text-[13.5px] font-semibold text-white shadow-md transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
-                style={{ background: "var(--dl-mint)" }}
+                className="flex flex-1 h-[37px] items-center justify-center gap-2 rounded-full bg-[#0e9f6e] text-[13.5px] font-semibold text-white shadow-md transition-transform hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
               >
                 {running ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                {running ? "Pause session" : "Start session"}
+                {running ? "Pause" : "Start session"}
               </button>
               <button
                 type="button"
                 aria-label="Reset timer"
                 onClick={() => resetFocusTimer()}
-                className="dl-btn-ghost flex h-11 w-11 items-center justify-center rounded-full cursor-pointer"
+                className="dl-btn dl-btn-ghost h-[37px] w-[39px] shrink-0 px-0"
               >
                 <RotateCcw className="h-4 w-4" />
               </button>
@@ -1692,11 +1798,11 @@ export function TodayView() {
       </section>
 
       {/* Needs attention + Habits */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,4fr)_minmax(0,5fr)] gap-5">
         <NeedsAttention key={todayKey} />
 
         {/* Habits */}
-        <div id="today-habits" className="dl-card p-5 md:p-6 lg:col-span-7">
+        <div id="today-habits" className="dl-card @container p-5 md:p-6">
           <div className="flex items-start justify-between">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-coral)] text-[var(--dl-coral)]">
@@ -1704,7 +1810,7 @@ export function TodayView() {
               </span>
               <div>
                 <h2 className="dl-label">Habits</h2>
-                <p className="text-[12px] text-[var(--dl-ink-2)]">
+                <p className="text-[13px] text-[var(--dl-ink-2)]">
                   {habitsDoneCount} of {state.habits.length} done today · tap a habit to tick it
                 </p>
               </div>
@@ -1714,7 +1820,7 @@ export function TodayView() {
             </span>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="mt-4 grid grid-cols-1 @min-[27.5rem]:grid-cols-2 gap-3">
             {state.habits.map((h) => {
               const Icon =
                 h.icon === "water"
@@ -1728,10 +1834,10 @@ export function TodayView() {
                   : h.icon === "sleep"
                   ? Moon
                   : Plus;
-              const hex = TONE_HEX[h.tone];
+              // The theme's tone: softer on dark, with a dark mark on it
+              const tone = `var(--dl-tone-${h.tone})`;
               const dayLetters = ["M", "T", "W", "T", "F", "S", "S"];
               const isDoneToday = Boolean(h.days[todayIdx] || h.doneToday);
-              const isLastClicked = lastHabitId === h.id;
               return (
                 <motion.div
                   key={h.id}
@@ -1739,77 +1845,65 @@ export function TodayView() {
                   onClick={(e) => {
                     const nextOn = !isDoneToday;
                     toggleHabitToday(h.id);
-                    setLastHabitId(h.id);
                     if (nextOn) triggerBurst(e, `🔥 ${h.streak + 1}d streak!`, 780);
                   }}
-                  className={`rounded-2xl border p-3.5 transition-all cursor-pointer ${
-                    isLastClicked ? "ring-2 ring-[var(--dl-primary)] ring-offset-2 ring-offset-[var(--dl-surface)]" : "hover:shadow-sm"
-                  }`}
+                  className="dl-habit flex min-w-0 cursor-pointer items-center gap-2.5 rounded-2xl border px-3 py-3.5 hover:-translate-y-0.5 hover:shadow-sm"
                   style={{
                     background: isDoneToday
                       ? `var(--dl-soft-${h.tone})`
                       : "var(--dl-surface)",
                     borderColor: isDoneToday
-                      ? `color-mix(in srgb, ${hex} 45%, transparent)`
+                      ? `color-mix(in srgb, ${tone} 45%, transparent)`
                       : "var(--dl-line)",
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-colors"
-                        style={{
-                          background: isDoneToday ? hex : `var(--dl-soft-${h.tone})`,
-                          color: isDoneToday ? "#ffffff" : hex,
-                        }}
-                      >
-                        {isDoneToday ? <Check className="h-4 w-4" strokeWidth={3} /> : <Icon className="h-4 w-4" />}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-[var(--dl-ink)] truncate">
-                          {h.name}
-                        </div>
-                        <div className="text-[11px] text-[var(--dl-ink-3)] truncate">{h.target}</div>
+                  <span
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] transition-colors"
+                    style={{
+                      background: isDoneToday ? tone : `var(--dl-soft-${h.tone})`,
+                      color: isDoneToday ? "var(--dl-on-tone)" : tone,
+                    }}
+                  >
+                    {isDoneToday ? <Check className="h-5 w-5" strokeWidth={3} /> : <Icon className="h-5 w-5" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="truncate text-[14.5px] leading-[19px] font-semibold text-[var(--dl-ink)]">
+                        {h.name}
                       </div>
+                      <span className="shrink-0 text-[11.5px] font-semibold" style={{ color: tone }}>
+                        {h.isNew ? "New" : `🔥 ${h.streak}d`}
+                      </span>
                     </div>
-                    <span
-                      className="text-[11.5px] font-semibold shrink-0"
-                      style={{ color: isDoneToday ? hex : "var(--dl-ink-2)" }}
-                    >
-                      {h.isNew ? "New" : `🔥 ${h.streak}d`}
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    {dayLetters.map((letter, idx) => {
-                      const on = h.days[idx];
-                      const date = weekDates[idx];
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          aria-label={`${h.name}, ${formatWeekday(date)} ${formatDayMonth(date)}`}
-                          aria-pressed={on}
-                          disabled={idx > todayIdx}
-                          onClick={() => toggleHabitDay(h.id, idx)}
-                          className={`flex h-5 flex-1 items-center justify-center rounded-full text-[9.5px] font-bold transition-all cursor-pointer disabled:cursor-default ${
-                            idx === todayIdx && !on
-                              ? "border-[1.5px] text-[var(--dl-ink)]"
-                              : on
-                              ? "text-white"
-                              : "bg-[var(--dl-track)] text-[var(--dl-ink-3)]"
-                          }`}
-                          style={
-                            on
-                              ? { background: hex }
-                              : idx === todayIdx
-                              ? { borderColor: hex, color: hex }
-                              : undefined
-                          }
-                        >
-                          {letter}
-                        </button>
-                      );
-                    })}
+                    <div className="truncate text-[12px] leading-[18px] text-[var(--dl-ink-3)]">{h.target}</div>
+                    <div className="mt-1.5 flex items-center gap-[3px]" onClick={(e) => e.stopPropagation()}>
+                      {dayLetters.map((letter, idx) => {
+                        const on = h.days[idx];
+                        const date = weekDates[idx];
+                        const today = idx === todayIdx;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            aria-label={`${h.name}, ${formatWeekday(date)} ${formatDayMonth(date)}`}
+                            aria-pressed={on}
+                            disabled={idx > todayIdx}
+                            onClick={() => toggleHabitDay(h.id, idx)}
+                            // The ::before widens what a finger or pointer can hit
+                            className={`relative flex h-4 flex-1 cursor-pointer items-center justify-center rounded-[5px] text-[8.5px] font-bold transition-colors before:absolute before:-inset-x-px before:-inset-y-1.5 disabled:cursor-default sm:w-4 sm:flex-none ${
+                              on ? "" : today ? "" : "bg-[var(--dl-track)] text-[var(--dl-ink-3)]"
+                            }`}
+                            style={{
+                              ...(on ? { background: tone, color: "var(--dl-on-tone)" } : today ? { color: tone } : {}),
+                              // Today keeps a ring, ticked or not
+                              ...(today ? { boxShadow: on ? `0 0 0 1px var(--dl-surface), 0 0 0 2.5px ${tone}` : `inset 0 0 0 1.5px ${tone}` } : {}),
+                            }}
+                          >
+                            {letter}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </motion.div>
               );
@@ -1819,11 +1913,11 @@ export function TodayView() {
       </section>
 
       {/* How are you today? + This week */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Mood */}
         <div
           data-testid="mood-card"
-          className="dl-card relative isolate overflow-hidden p-5 md:p-6 lg:col-span-5 flex flex-col justify-between"
+          className="dl-card relative isolate overflow-hidden p-5 md:p-6 flex flex-col justify-between"
           style={
             moodColor
               ? { borderColor: `color-mix(in srgb, ${moodColor} 45%, var(--dl-line))` }
@@ -1838,7 +1932,7 @@ export function TodayView() {
                 </span>
                 <div>
                   <h2 className="dl-label">How are you today?</h2>
-                  <p className="text-[12px] text-[var(--dl-ink-2)]">
+                  <p className="text-[13px] text-[var(--dl-ink-2)]">
                     <span key={state.todayMood ?? "none"} className="anim-in block">
                       {state.todayMood !== null
                         ? MOOD_TIPS[state.todayMood]
@@ -1853,31 +1947,42 @@ export function TodayView() {
                   e.preventDefault();
                   setActiveView("journal");
                 }}
-                className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--dl-line)] px-2.5 py-1 text-[11px] font-semibold text-[var(--dl-ink-2)] hover:text-[var(--dl-ink)]"
+                className="dl-chip dl-chip-grey shrink-0 gap-0.5 hover:text-[var(--dl-ink)]"
               >
                 Journal
                 <ArrowUpRight className="h-3 w-3" />
               </a>
             </div>
 
-            <div className="mt-5 grid grid-cols-5 gap-1.5 rounded-2xl bg-[var(--dl-surface-2)] p-1.5">
-              {[
-                { label: "Rough", color: "#e5486a", bars: 1 },
-                { label: "Low", color: "#f08c4a", bars: 2 },
-                { label: "Okay", color: "#ffc53d", bars: 3 },
-                { label: "Good", color: "#3451e8", bars: 4 },
-                { label: "Great", color: "#0e9f6e", bars: 5 },
-              ].map((m, i) => {
+            <div
+              role="radiogroup"
+              aria-label="Today's mood"
+              className="mt-5 grid grid-cols-5 gap-1 rounded-2xl bg-[var(--dl-surface-2)] p-1"
+              onKeyDown={(e) => {
+                const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+                if (!step) return;
+                e.preventDefault();
+                const radios = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
+                const next = (radios.indexOf(e.target as HTMLElement) + step + MOODS.length) % MOODS.length;
+                radios[next]?.focus();
+                setMood(next);
+              }}
+            >
+              {MOODS.map((m, i) => {
                 const selected = state.todayMood === i;
                 return (
                   <button
                     key={m.label}
                     type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    // One stop for Tab: the picked mood, or the first before any is picked
+                    tabIndex={selected || (state.todayMood === null && i === 0) ? 0 : -1}
                     onClick={(e) => {
                       setMood(i);
                       triggerBurst(e, m.label, 520 + i * 75);
                     }}
-                    className="relative flex flex-col items-center gap-1.5 rounded-xl py-2.5 px-1 transition-colors cursor-pointer"
+                    className="relative flex h-12 flex-col items-center justify-center gap-1 rounded-xl px-1 transition-colors cursor-pointer"
                   >
                     {selected && (
                       <motion.span
@@ -1886,7 +1991,7 @@ export function TodayView() {
                         className="absolute inset-0 rounded-xl bg-[var(--dl-surface)] shadow-sm border border-[var(--dl-line)]"
                       />
                     )}
-                    <div className="relative flex items-end gap-[2px] h-4">
+                    <span aria-hidden="true" className="relative flex items-end gap-[2px] h-4">
                       {[1, 2, 3, 4, 5].map((b) => (
                         <span
                           key={b}
@@ -1897,9 +2002,9 @@ export function TodayView() {
                           }}
                         />
                       ))}
-                    </div>
+                    </span>
                     <span
-                      className={`relative text-[11px] font-semibold ${
+                      className={`relative text-[11.5px] leading-4 font-medium ${
                         selected ? "text-[var(--dl-ink)]" : "text-[var(--dl-ink-3)]"
                       }`}
                     >
@@ -1933,8 +2038,8 @@ export function TodayView() {
                       )}
                     </div>
                     <span
-                      className={`text-[10.5px] ${
-                        isToday ? "font-bold text-[var(--dl-primary)]" : "text-[var(--dl-ink-3)]"
+                      className={`text-[11px] font-semibold ${
+                        isToday ? "text-[var(--dl-primary)]" : "text-[var(--dl-ink-3)]"
                       }`}
                     >
                       {d}
@@ -1959,54 +2064,79 @@ export function TodayView() {
         </div>
 
         {/* This week focus */}
-        <div className="dl-card p-5 md:p-6 lg:col-span-7 flex flex-col justify-between">
+        <div className="dl-card p-5 md:p-6 flex flex-col justify-between">
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-sky)] text-[var(--dl-sky)]">
               <Calendar className="h-[18px] w-[18px]" />
             </span>
             <div>
               <h2 className="dl-label">This week</h2>
-              <p className="text-[12px] text-[var(--dl-ink-2)]">
-                {weekFocusTotal.toFixed(1)}h of focus · {(weekFocusTotal / daysSoFar).toFixed(1)}h a day
+              <p aria-live="polite" className="text-[13px] text-[var(--dl-ink-2)]">
+                {picked
+                  ? `${picked.day} · ${picked.hours.toFixed(1)}h of focus`
+                  : `${weekFocusTotal.toFixed(1)}h of focus · ${weekAverage.toFixed(1)}h a day`}
               </p>
             </div>
           </div>
 
-          <div className="mt-6 grid grid-cols-7 gap-3 items-end h-[180px]">
-            {weekFocus.map((bar) => {
-              const hPct = Math.min(100, (bar.hours / 5) * 100);
+          <div
+            className="relative mt-5 grid grid-cols-7 gap-2"
+            // A finger "leaves" as it lifts, so only a mouse clears the pick this way
+            onPointerLeave={(e) => e.pointerType === "mouse" && setPickedDay(null)}
+            onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setPickedDay(null)}
+          >
+            {weekFocus.map((bar, i) => {
+              const chosen = pickedDay === i;
               return (
-                <div key={bar.day} className="flex flex-col items-center h-full justify-end gap-2">
-                  <div className="w-full flex-1 rounded-2xl bg-[var(--dl-surface-2)] flex items-end overflow-hidden">
-                    <div
-                      className="dl-bar-rise w-full rounded-2xl transition-all duration-700"
+                <button
+                  key={bar.day}
+                  type="button"
+                  aria-pressed={chosen}
+                  aria-label={`${bar.day} ${bar.date}: ${bar.hours.toFixed(1)}h of focus`}
+                  onClick={() => setPickedDay(chosen ? null : i)}
+                  className="flex min-w-0 cursor-pointer flex-col items-center rounded-xl"
+                >
+                  <span className="flex h-[147px] w-full items-end overflow-hidden rounded-xl bg-[var(--dl-surface-2)]">
+                    <span
+                      className="dl-bar-rise block w-full rounded-xl transition-[height,background-color] duration-300"
                       style={{
-                        height: `${hPct}%`,
-                        background: bar.active ? "#3451e8" : "#80c1f7",
+                        // A day with nothing keeps a stub
+                        height: bar.hours > 0 ? `${Math.max(3, (bar.hours / weekScale) * 100)}%` : "3%",
+                        background:
+                          bar.hours <= 0
+                            ? "var(--dl-line)"
+                            : bar.active
+                            ? chosen ? "var(--dl-primary-2)" : "var(--dl-tone-blue)"
+                            : chosen ? "var(--dl-tone-sky)" : "color-mix(in srgb, var(--dl-tone-sky) 50%, var(--dl-surface))",
                       }}
                     />
-                  </div>
-                  <div className="text-center">
-                    <div
-                      className={`text-[11px] font-medium ${
-                        bar.active ? "text-[var(--dl-primary)] font-bold" : "text-[var(--dl-ink-3)]"
-                      }`}
-                    >
-                      {bar.day}
-                    </div>
-                    <div
-                      className={`mt-1 mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold ${
-                        bar.active
-                          ? "bg-[var(--dl-primary)] text-white"
-                          : "text-[var(--dl-ink)]"
-                      }`}
-                    >
-                      {bar.date}
-                    </div>
-                  </div>
-                </div>
+                  </span>
+                  <span
+                    className={`mt-2 text-[11px] font-semibold ${
+                      bar.active ? "text-[var(--dl-primary)]" : "text-[var(--dl-ink-3)]"
+                    }`}
+                  >
+                    {bar.day}
+                  </span>
+                  <span
+                    className={`mt-1 flex h-6 w-6 items-center justify-center rounded-full text-[11.5px] font-semibold ${
+                      bar.active ? "text-white" : "text-[var(--dl-ink-2)]"
+                    }`}
+                    style={bar.active ? { background: "#3451e8" } : undefined}
+                  >
+                    {bar.date}
+                  </span>
+                </button>
               );
             })}
+            {weekAverage > 0 && (
+              <span
+                aria-hidden="true"
+                data-testid="week-average"
+                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-[var(--dl-line-2)]"
+                style={{ top: 147 * (1 - Math.min(1, weekAverage / weekScale)) }}
+              />
+            )}
           </div>
         </div>
       </section>

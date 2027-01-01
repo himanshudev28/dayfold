@@ -21,7 +21,7 @@ import { usePlanner } from "@/lib/store";
 import { addDays } from "@/lib/dates";
 import { birthdayLabel } from "@/lib/day";
 import { callEvery } from "@/lib/items";
-import type { ContactBubble, FamilyMember, PlantItem, ToneKey, TurnChore } from "@/lib/types";
+import type { BirthdayItem, ContactBubble, FamilyMember, PlantItem, ToneKey, TurnChore } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, toneGradient, ViewRoot } from "@/components/shared/Drawers";
 
@@ -50,6 +50,9 @@ const onWheel = (deg: number, r: number) => {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** A card's subtitle that wraps rather than being cut off. */
+const Sub = ({ children }: { children: React.ReactNode }) => <span className="block whitespace-normal">{children}</span>;
+
 const turnOf = (name: string) => (name === "You" ? "Your turn" : `${name}'s turn`);
 
 function Avatar({ member, size, ring }: { member: FamilyMember; size: number; ring?: boolean }) {
@@ -66,9 +69,11 @@ function Avatar({ member, size, ring }: { member: FamilyMember; size: number; ri
       </span>
     );
   }
+  // Demo planners saved before the owner had a portrait of their own carry Arjun's
+  const src = member.id === "maya" && member.avatar === "/family/arjun.webp" ? "/family/maya.webp" : member.avatar;
   return (
     <img
-      src={member.avatar}
+      src={src}
       alt={member.name}
       className="shrink-0 rounded-full object-cover"
       style={{
@@ -85,7 +90,6 @@ export function FamilyView() {
   const {
     state,
     passTurnChore,
-    toggleBirthdayGift,
     toggleSharedListItem,
     addSharedListItem,
     removeSharedListItem,
@@ -116,6 +120,8 @@ export function FamilyView() {
   const cakeTone = (b: { id: string; tone: ToneKey }) => CAKE_TONE[b.id] ?? b.tone;
 
   const callRatio = (c: ContactBubble) => c.daysSince / callEvery(c);
+  // Most overdue first, so whoever was just called goes to the end
+  const contacts = [...state.contacts].sort((a, b) => callRatio(b) - callRatio(a));
   const overdue = state.contacts.filter((c) => callRatio(c) >= 1).length;
   const thirsty = state.plants.filter((p) => p.daysUntilWater <= 0).length;
 
@@ -153,7 +159,7 @@ export function FamilyView() {
             icon={Users}
             tone="coral"
             title="The family"
-            sub={state.turnChores.length ? "Whose turn is it? Tap Pass when a job is done." : "No shared chores yet."}
+            sub={<Sub>{state.turnChores.length ? "Tap Pass when a job is done" : "No shared chores yet."}</Sub>}
             right={
               <button type="button" aria-label="Add a family member" onClick={() => setEditing({ kind: "member" })} className="dl-btn dl-btn-sm dl-btn-ghost">
                 <Plus className="h-3.5 w-3.5" />
@@ -233,7 +239,7 @@ export function FamilyView() {
             icon={Cake}
             tone="pink"
             title="Birthdays"
-            sub={nextBirthday && "Hover a cake to light it. Tap to count the sleeps."}
+            sub={nextBirthday && <Sub>Tap a cake to light it</Sub>}
             right={
               <button type="button" onClick={() => setEditing({ kind: "birthday" })} className="dl-btn dl-btn-sm dl-btn-ghost">
                 <Plus className="h-3.5 w-3.5" />
@@ -283,44 +289,8 @@ export function FamilyView() {
             ))}
           </div>
           <div className="mt-auto pt-5">
-            {nextBirthday ? nextBirthday.gifts.length > 0 && (
-              <div className="rounded-2xl p-4" style={{ background: "var(--dl-soft-pink)" }}>
-                <p
-                  className="flex items-center justify-between text-[12px] font-semibold"
-                  style={{ color: "var(--dl-tone-pink)" }}
-                >
-                  <span>Gift ideas for {nextBirthday.name}</span>
-                  <span className="tabular-nums">
-                    {nextBirthday.gifts.filter((g) => g.done).length}/{nextBirthday.gifts.length} · {nextBirthday.daysLeft}d
-                  </span>
-                </p>
-                <div className="mt-2 space-y-1">
-                  {nextBirthday.gifts.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={g.done}
-                      onClick={(e) => {
-                        if (!g.done) triggerBurst(e, "Sorted", 720);
-                        toggleBirthdayGift(nextBirthday.id, g.id);
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg py-1 text-left text-[13px]"
-                    >
-                      <span
-                        className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border-[1.5px] transition-colors"
-                        style={{
-                          borderColor: g.done ? "var(--dl-tone-pink)" : "var(--dl-line-2)",
-                          background: g.done ? "var(--dl-tone-pink)" : "var(--dl-surface)",
-                        }}
-                      >
-                        {g.done && <Check className="h-3 w-3 text-[var(--dl-on-tone)]" strokeWidth={3} />}
-                      </span>
-                      <span className={g.done ? "text-[var(--dl-ink-3)] line-through" : ""}>{g.text}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+            {nextBirthday ? (
+              <GiftIdeas key={nextBirthday.id} birthday={nextBirthday} />
             ) : (
               <p className="text-[13px] text-[var(--dl-ink-3)]">No birthdays added yet.</p>
             )}
@@ -336,11 +306,13 @@ export function FamilyView() {
             tone="sun"
             title="Shared lists"
             sub={
-              !list.length
-                ? `Nothing on the ${tab} list yet`
-                : listLeft
-                  ? `${listLeft} left on the ${tab} list`
-                  : `All done on the ${tab} list`
+              <Sub>
+                {!list.length
+                  ? `Nothing on the ${tab} list yet`
+                  : listLeft
+                    ? `${listLeft} left on the ${tab} list`
+                    : `All done on the ${tab} list`}
+              </Sub>
             }
             right={
               <div
@@ -422,7 +394,7 @@ export function FamilyView() {
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0 }}
                     transition={{ type: "spring", stiffness: 380, damping: 32 }}
-                    className="flex min-h-[52px] items-center gap-3 py-2"
+                    className="group/row flex min-h-[52px] items-center gap-3 py-2"
                   >
                     <button
                       type="button"
@@ -454,7 +426,7 @@ export function FamilyView() {
                       type="button"
                       aria-label={`Delete ${item.text}`}
                       onClick={() => removeSharedListItem(item.id)}
-                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)]"
+                      className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-[opacity,color,background-color] duration-150 group-hover/row:opacity-100 hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -471,11 +443,9 @@ export function FamilyView() {
             tone="green"
             title="Keep in touch"
             sub={
-              !state.contacts.length
-                ? "No one to call yet."
-                : overdue
-                  ? `Bubbles grow the longer it's been. ${overdue} would love a call.`
-                  : "Bubbles grow the longer it's been. All caught up."
+              <Sub>
+                {!state.contacts.length ? "No one to call yet." : overdue ? `${overdue} would love a call` : "All caught up"}
+              </Sub>
             }
             right={
               <button type="button" aria-label="Add a contact" onClick={() => setEditing({ kind: "contact" })} className="dl-btn dl-btn-sm dl-btn-ghost">
@@ -485,11 +455,16 @@ export function FamilyView() {
             }
           />
           <div className="flex flex-1 flex-wrap content-center items-center justify-center gap-3 py-5">
-            {state.contacts.map((c) => {
+            {contacts.map((c) => {
               const size = Math.round(68 + 30 * Math.min(2.2, callRatio(c)));
               const since = c.daysSince === 0 ? "today" : plural(c.daysSince, "day");
               return (
-                <div key={c.id} className="relative shrink-0">
+                <motion.div
+                  key={c.id}
+                  layout="position"
+                  transition={{ type: "spring", stiffness: 320, damping: 32 }}
+                  className="relative shrink-0"
+                >
                 <motion.button
                   type="button"
                   title={`Tap when you've called ${c.name}`}
@@ -500,8 +475,12 @@ export function FamilyView() {
                   whileTap={{ scale: 0.9 }}
                   transition={{ type: "spring", stiffness: 240, damping: 16 }}
                   onClick={(e) => {
+                    const bubble = e.currentTarget;
+                    const focused = document.activeElement === bubble;
                     triggerBurst(e, `Called ${c.name}`, 760);
                     callContact(c.id);
+                    // Moving to the end of the row can drop the keyboard's place
+                    if (focused) requestAnimationFrame(() => bubble.focus({ preventScroll: true }));
                   }}
                   className={`relative flex shrink-0 cursor-pointer flex-col items-center justify-center rounded-full text-white ${
                     callRatio(c) >= 1 ? "dl-call-pulse" : ""
@@ -524,7 +503,7 @@ export function FamilyView() {
                 >
                   <Pencil className="h-3 w-3" />
                 </button>
-                </div>
+                </motion.div>
               );
             })}
           </div>
@@ -548,11 +527,13 @@ export function FamilyView() {
           tone="green"
           title="Plants"
           sub={
-            !state.plants.length
-              ? "No plants yet."
-              : thirsty
-                ? `${thirsty} thirsty. Tap a pot to water it.`
-                : "Everyone's had a drink."
+            <Sub>
+              {!state.plants.length
+                ? "No plants yet."
+                : thirsty
+                  ? `${thirsty} thirsty. Tap a pot to water it.`
+                  : "Everyone's had a drink."}
+            </Sub>
           }
           right={
             <>
@@ -589,14 +570,14 @@ export function FamilyView() {
             title="Who helped most"
             sub={
               jobs ? (
-                <>
+                <Sub>
                   <span className="font-semibold" style={{ color: `var(--dl-tone-${leader.tone})` }}>
                     {leader.name}
                   </span>{" "}
                   {leader.name === "You" ? "are" : "is"} leading so far
-                </>
+                </Sub>
               ) : (
-                "No jobs passed on yet"
+                <Sub>No jobs passed on yet</Sub>
               )
             }
             right={
@@ -622,6 +603,20 @@ export function FamilyView() {
                   onMouseEnter={() => setHelper(m.id)}
                   onMouseLeave={() => setHelper(null)}
                 >
+                  <AnimatePresence>
+                    {helper === m.id && (
+                      <motion.span
+                        className="pointer-events-none absolute left-1/2 z-10 rounded-lg px-2.5 py-1 text-[12px] font-semibold whitespace-nowrap text-white shadow-lg"
+                        style={{ bottom: `calc(${(m.helpedCount / chartMax) * 100}% + 8px)`, background: "var(--dl-solid)", x: "-50%" }}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, transition: { duration: 0.1 } }}
+                        transition={{ duration: 0.15 }}
+                      >
+                        {m.name} · {plural(m.helpedCount, "job")}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                   <motion.div
                     className="relative w-full max-w-[64px] overflow-hidden rounded-t-[16px] rounded-b-[6px]"
                     style={{
@@ -654,7 +649,7 @@ export function FamilyView() {
                     animate={{ y: helper === m.id ? -5 : 0, scale: helper === m.id ? 1.1 : 1 }}
                     transition={{ type: "spring", stiffness: 420, damping: 14 }}
                   >
-                    <Avatar member={m} size={36} />
+                    <Avatar member={m} size={36} ring={helper === m.id} />
                   </motion.div>
                   <span className="max-w-full truncate text-[11.5px] font-semibold text-[var(--dl-ink-2)]">{m.name}</span>
                 </div>
@@ -666,6 +661,108 @@ export function FamilyView() {
         <ChoreWheel family={family} onAssign={(chore, id) => addSharedListItem("chores", chore, id)} />
       </div>
     </ViewRoot>
+  );
+}
+
+/** The next birthday's gift ideas: tick, delete and add them without opening the editor. */
+function GiftIdeas({ birthday }: { birthday: BirthdayItem }) {
+  const { toggleBirthdayGift, addBirthdayGift, removeBirthdayGift } = usePlanner();
+  const [draft, setDraft] = useState("");
+  const { id, name, gifts, daysLeft } = birthday;
+  const input = useRef<HTMLInputElement>(null);
+  const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
+  return (
+    <div className="rounded-2xl p-4" style={{ background: "var(--dl-soft-pink)" }}>
+      <p className="flex items-center justify-between gap-2 text-[12px] font-semibold" style={{ color: "var(--dl-tone-pink)" }}>
+        <span>Gift ideas for {name}</span>
+        <span className="shrink-0 tabular-nums">
+          {gifts.length > 0 && `${gifts.filter((g) => g.done).length}/${gifts.length} · `}
+          {daysLeft}d
+        </span>
+      </p>
+      <div className="mt-2 space-y-1">
+        <AnimatePresence initial={false}>
+          {gifts.map((g, i) => (
+            <motion.div
+              key={g.id}
+              initial={{ opacity: 0, x: -12 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.15 } }}
+              className="flex items-center gap-1"
+            >
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={g.done}
+                onClick={(e) => {
+                  if (!g.done) triggerBurst(e, "Sorted", 720);
+                  toggleBirthdayGift(id, g.id);
+                }}
+                className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg text-left text-[13px]"
+              >
+                <span
+                  className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border-[1.5px] transition-colors"
+                  style={{
+                    borderColor: g.done ? "var(--dl-tone-pink)" : "var(--dl-line-2)",
+                    background: g.done ? "var(--dl-tone-pink)" : "var(--dl-surface)",
+                  }}
+                >
+                  {g.done && <Check className="h-3 w-3 text-[var(--dl-on-tone)]" strokeWidth={3} />}
+                </span>
+                <span className={`min-w-0 break-words ${g.done ? "text-[var(--dl-ink-3)] line-through" : ""}`}>{g.text}</span>
+              </button>
+              <button
+                type="button"
+                ref={(node) => {
+                  if (!node) return;
+                  deleteButtons.current.set(g.id, node);
+                  return () => void deleteButtons.current.delete(g.id);
+                }}
+                aria-label={`Delete gift idea: ${g.text}`}
+                onClick={(e) => {
+                  // From the keyboard (no click count), focus moves on before the row goes.
+                  // A tap is left alone, so a phone does not open its keyboard.
+                  if (e.detail === 0) {
+                    const next = gifts[i + 1] ?? gifts[i - 1];
+                    (next ? deleteButtons.current.get(next.id) : input.current)?.focus();
+                  }
+                  removeBirthdayGift(id, g.id);
+                }}
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-2)] transition-colors hover:bg-[var(--dl-surface)] hover:text-[var(--dl-coral)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+      <form
+        className="mt-2 flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!draft.trim()) return;
+          addBirthdayGift(id, draft);
+          setDraft("");
+        }}
+      >
+        <input
+          ref={input}
+          className="dl-input min-w-0 flex-1"
+          placeholder="Add an idea…"
+          aria-label={`Add a gift idea for ${name}`}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <button
+          type="submit"
+          aria-label="Add gift idea"
+          disabled={!draft.trim()}
+          className="dl-btn dl-btn-primary h-10 w-10 shrink-0 rounded-full px-0"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+      </form>
+    </div>
   );
 }
 
@@ -1040,7 +1137,7 @@ function ChoreWheel({
         icon={RefreshCw}
         tone="violet"
         title="Chore wheel"
-        sub="Nobody wants the bathroom. Let the wheel decide."
+        sub={<Sub>Let the wheel decide</Sub>}
       />
       <div className="relative mx-auto mt-4 w-full max-w-[240px]">
         <motion.svg
@@ -1071,28 +1168,33 @@ function ChoreWheel({
           {WHEEL.map((w, i) => {
             const from = onWheel(i * SLICE, 100);
             const to = onWheel((i + 1) * SLICE, 100);
-            const mid = (i + 0.5) * SLICE;
-            const at = onWheel(mid, 64);
             return (
-              <g key={w.label}>
-                <path
-                  d={`M110 110 L ${from.x} ${from.y} A 100 100 0 0 1 ${to.x} ${to.y} Z`}
-                  fill={`var(--dl-tone-${w.tone})`}
-                  opacity={i % 2 ? 0.88 : 1}
-                />
-                <text
-                  x={at.x}
-                  y={at.y}
-                  fill="var(--dl-surface)"
-                  fontSize="10"
-                  fontWeight="700"
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  transform={`rotate(${mid} ${at.x} ${at.y})`}
-                >
-                  {w.label}
-                </text>
-              </g>
+              <path
+                key={w.label}
+                d={`M110 110 L ${from.x} ${from.y} A 100 100 0 0 1 ${to.x} ${to.y} Z`}
+                fill={`var(--dl-tone-${w.tone})`}
+                opacity={i % 2 ? 0.88 : 1}
+              />
+            );
+          })}
+          {/* After every slice, so that no slice paints over the end of a long name */}
+          {WHEEL.map((w, i) => {
+            const mid = (i + 0.5) * SLICE;
+            const at = onWheel(mid, 72);
+            return (
+              <text
+                key={w.label}
+                x={at.x}
+                y={at.y}
+                fill="var(--dl-surface)"
+                fontSize={w.label.length > 10 ? 9 : 10}
+                fontWeight="700"
+                textAnchor="middle"
+                dominantBaseline="middle"
+                transform={`rotate(${mid} ${at.x} ${at.y})`}
+              >
+                {w.label}
+              </text>
             );
           })}
           {WHEEL.map((w, i) => {

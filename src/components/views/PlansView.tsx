@@ -1,20 +1,22 @@
 "use client";
 
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BarChart3,
   CalendarDays,
   Check,
   CheckSquare,
+  ChevronDown,
+  Maximize2,
   Mountain,
   Plane,
   Plus,
   Sparkles,
   Target,
   Trash2,
+  X,
 } from "lucide-react";
-import { TONE_HEX } from "@/lib/seed";
 import { newId, usePlanner } from "@/lib/store";
 import {
   WEEKDAY_SHORT,
@@ -35,12 +37,26 @@ import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { GoalItem, ToneKey } from "@/lib/types";
 
-const FLAG_POSITIONS = [
-  { x: 108, y: 274 },
-  { x: 236, y: 224 },
-  { x: 332, y: 168 },
-  { x: 406, y: 128 },
-];
+/** The road up the mountain: two quadratic curves, from the valley (t = 0) to the summit (t = 1). */
+const SUMMIT_ROAD = "M40 338 Q 140 278 250 220 T 482 82";
+function onSummitRoad(t: number) {
+  const first = t < 0.5;
+  const u = first ? t * 2 : t * 2 - 1;
+  const [a, b, c] = first
+    ? [[40, 338], [140, 278], [250, 220]]
+    : [[250, 220], [360, 162], [482, 82]];
+  const at = (i: number) => (1 - u) * (1 - u) * a[i] + 2 * u * (1 - u) * b[i] + u * u * c[i];
+  // Rounded so server and browser print the same digits
+  return { x: Math.round(at(0) * 10) / 10, y: Math.round(at(1) * 10) / 10 };
+}
+
+/** Where the flag of goal `i` of `n` stands: spread along the road, so every goal has one. */
+const flagPosition = (i: number, n: number) => onSummitRoad(n < 2 ? 0.4 : 0.17 + (0.62 * i) / (n - 1));
+
+/** With more flags than this only the chosen one is labelled, or the labels would cover each other. */
+const MAX_LABELLED_FLAGS = 5;
+
+const toneColor = (tone: ToneKey) => `var(--dl-tone-${tone})`;
 
 /** The demo's year of ticked milestones. */
 const DEMO_MONTHS = [
@@ -125,8 +141,8 @@ export function PlansView() {
   const [subTab, setSubTab] = useState<"goals" | "trips" | "week" | "review">("goals");
   const [reviewOpen, setReviewOpen] = useState(false);
   const [drawerGoal, setDrawerGoal] = useState<GoalItem | null>(null);
-  const [addingGoal, setAddingGoal] = useState(false);
-  const [goalDraft, setGoalDraft] = useState("");
+  // The goals there were when "New goal" was pressed: the one that joins them is opened
+  const [goalsBefore, setGoalsBefore] = useState<string[] | null>(null);
   const [flippedCards, setFlippedCards] = useState<Record<string, boolean>>({});
   const [planInput, setPlanInput] = useState("");
   const [planDay, setPlanDay] = useFollowToday(todayKey);
@@ -144,7 +160,28 @@ export function PlansView() {
     refocusChip.current = null;
   });
   const [dropDay, setDropDay] = useState<string | null>(null);
+  // A phone scrolls the days sideways: bring one into view, without moving the page
+  const weekStrip = useRef<HTMLDivElement>(null);
+  const showDay = (key: string) => {
+    const strip = weekStrip.current;
+    const first = strip?.firstElementChild as HTMLElement | null | undefined;
+    const column = strip?.children[weekKeys(todayKey).indexOf(key)] as HTMLElement | undefined;
+    if (strip && first && column) strip.scrollLeft = column.offsetLeft - first.offsetLeft;
+  };
+  useLayoutEffect(() => {
+    if (subTab === "week") showDay(todayKey);
+    // Only when the strip appears or the day changes, never while it is being scrolled
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subTab, todayKey]);
   const [hoveredMsIdx, setHoveredMsIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!goalsBefore) return;
+    const made = state.goals.find((g) => !goalsBefore.includes(g.id));
+    if (!made) return;
+    setDrawerGoal(made);
+    setGoalsBefore(null);
+  }, [goalsBefore, state.goals]);
 
   const selectedGoal =
     state.goals.find((g) => g.id === state.selectedGoalId) ??
@@ -161,9 +198,11 @@ export function PlansView() {
   // count as this month, as they do in the goal's drawer
   const thisMonth = fromKey(todayKey).getMonth();
   const isDemo = state.goals.some((g) => /^goal\d$/.test(g.id));
-  const months = isDemo
-    ? DEMO_MONTHS
-    : DEMO_MONTHS.map(({ m }, i) => ({ m, count: i === thisMonth ? doneMilestones : 0 }));
+  // Months that are still to come have nothing ticked in them
+  const months = DEMO_MONTHS.map(({ m, count }, i) => ({
+    m,
+    count: i > thisMonth ? 0 : isDemo ? count : i === thisMonth ? doneMilestones : 0,
+  }));
   const barTop = Math.max(6, 2 * Math.ceil(Math.max(...months.map((m) => m.count)) / 2));
 
   // Running cumulative total for line chart overlay
@@ -173,7 +212,17 @@ export function PlansView() {
     return acc;
   }, []);
   const totalSteps = cumulativePts[cumulativePts.length - 1];
-  const maxCum = totalSteps || 1;
+  // The line shares the bars' axis until the total outgrows it; then it has its own, on the right
+  const lineTop = totalSteps > barTop ? 2 * Math.ceil(totalSteps / 2) : barTop;
+  const monthX = (i: number) => 40 + i * 46;
+  const chartY = (value: number, top: number) => 270 - (value / top) * 248;
+  const linePoints = cumulativePts
+    .slice(0, thisMonth + 1)
+    .map((val, i) => `${monthX(i)},${chartY(val, lineTop)}`)
+    .join(" ");
+
+  const year = Number(todayKey.slice(0, 4));
+  const climber = onSummitRoad(Math.min(0.92, Math.max(0.07, overallPct / 100)));
 
   const weekDates = weekKeys(todayKey);
   const weekPlan = weekDates.map((key, i) => ({
@@ -228,6 +277,7 @@ export function PlansView() {
       { id: newId("w"), t: planInput.trim(), c: "#3451e8" },
     ]);
     setPlanInput("");
+    showDay(planDate);
   };
 
   const weekPlanCount = weekPlan.reduce((n, d) => n + d.items.length, 0);
@@ -301,8 +351,8 @@ export function PlansView() {
         </div>
       </header>
 
-      {/* Sub-tabs */}
-      <div role="tablist" aria-label="Plans sections" className="inline-flex flex-wrap items-center gap-1 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1">
+      {/* Sub-tabs: one row also on a phone, where the counts make way */}
+      <div role="tablist" aria-label="Plans sections" className="inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1">
         {[
           { id: "goals", label: "Goals", count: state.goals.length },
           { id: "trips", label: "Trips & events", count: postcards.length },
@@ -315,14 +365,14 @@ export function PlansView() {
             aria-selected={subTab === t.id}
             type="button"
             onClick={() => setSubTab(t.id as typeof subTab)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12.5px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[12px] font-semibold transition-colors cursor-pointer sm:px-4 sm:text-[12.5px] ${
               subTab === t.id
                 ? "bg-[var(--dl-ink)] text-[var(--dl-bg)]"
                 : "text-[var(--dl-ink-2)] hover:text-[var(--dl-ink)]"
             }`}
           >
             {t.label}
-            {t.count !== undefined && <span className="opacity-70">{t.count}</span>}
+            {t.count !== undefined && <span className="opacity-70 max-sm:hidden">{t.count}</span>}
           </button>
         ))}
       </div>
@@ -331,11 +381,11 @@ export function PlansView() {
         <>
           {/* Mountain Hero Card */}
           <section className="dl-card overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-            <div className="relative lg:col-span-8 min-h-[340px] overflow-hidden bg-gradient-to-b from-[#7cb9ff] via-[#b5d7ff] to-[#d9eeff]">
+            <div className="relative aspect-[600/360] overflow-hidden lg:col-span-8 lg:aspect-auto lg:min-h-[340px] bg-gradient-to-b from-[#7cb9ff] via-[#b5d7ff] to-[#d9eeff]">
               <svg
                 viewBox="0 0 600 360"
                 preserveAspectRatio="xMidYMax slice"
-                className="h-full w-full block"
+                className="absolute inset-0 block h-full w-full lg:static"
               >
                 <defs>
                   <linearGradient id="mtnSky" x1="0" y1="0" x2="0" y2="1">
@@ -355,7 +405,7 @@ export function PlansView() {
                 <polygon points="492,54 432,102 458,110 476,94 498,108 528,114" fill="#ffffff" />
                 <path d="M0 308 Q 200 282 400 315 T 620 296 L620 360 L0 360 Z" fill="#4f9d5a" />
                 <path
-                  d="M40 338 Q 140 278 250 220 T 482 82"
+                  d={SUMMIT_ROAD}
                   fill="none"
                   stroke="#eef2fb"
                   strokeWidth="6"
@@ -366,45 +416,17 @@ export function PlansView() {
                   <line x1="0" y1="0" x2="0" y2="-32" stroke="#0e1530" strokeWidth="2.5" />
                   <polygon points="0,-32 24,-25 0,-18" fill="#ffc53d" className="flag-cloth" />
                   <text x="-38" y="-12" fontSize="12" fontWeight="700" fill="#0e1530">
-                    2027
+                    {year + 1}
                   </text>
                 </g>
-                {state.goals.slice(0, 4).map((goal, idx) => {
-                  const pos = FLAG_POSITIONS[idx];
-                  const done = goal.milestones.filter((m) => m.done).length;
-                  const pct = Math.round((done / Math.max(1, goal.milestones.length)) * 100);
-                  const active = goal.id === selectedGoal.id;
-                  return (
-                    <g
-                      key={goal.id}
-                      transform={`translate(${pos.x}, ${pos.y})`}
-                      onClick={() => selectGoal(goal.id)}
-                      className={`anim-flag ${active ? "anim-flag-on" : ""}`}
-                    >
-                      <circle r="7" fill="#fff" stroke={TONE_HEX[goal.tone]} strokeWidth="3" />
-                      <line x1="0" y1="0" x2="0" y2="-48" stroke="#1f2744" strokeWidth="2.5" />
-                      <polygon
-                        points="0,-48 34,-38 0,-26"
-                        fill={TONE_HEX[goal.tone]}
-                        className="flag-cloth"
-                      />
-                      <g transform="translate(-44, -78)">
-                        <rect width="128" height="24" rx="12" fill="#ffffff" opacity="0.96" />
-                        <text
-                          x="64"
-                          y="16"
-                          textAnchor="middle"
-                          fontSize="11"
-                          fontWeight="600"
-                          fill="#0e1530"
-                        >
-                          {pct}% · {goal.shortTitle}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
-                <g transform="translate(268, 212)">
+                {/* The climber stands as far up the road as the milestones are ticked, behind the labels */}
+                <g
+                  pointerEvents="none"
+                  style={{
+                    transform: `translate(${climber.x}px, ${climber.y - 20}px)`,
+                    transition: "transform 1.1s cubic-bezier(0.34,1.4,0.64,1)",
+                  }}
+                >
                   <g className="anim-climber">
                     <line x1="-10" y1="22" x2="-4" y2="0" stroke="#4a3728" strokeWidth="2.2" />
                     <line x1="-2" y1="6" x2="-6" y2="18" stroke="#1e2b4d" strokeWidth="2.6" strokeLinecap="round" />
@@ -415,6 +437,45 @@ export function PlansView() {
                     <path d="M-6 -20 q6 -7 12 0" fill="#2b1d16" />
                   </g>
                 </g>
+                {state.goals.map((goal, idx) => {
+                  const pos = flagPosition(idx, state.goals.length);
+                  const done = goal.milestones.filter((m) => m.done).length;
+                  const pct = Math.round((done / Math.max(1, goal.milestones.length)) * 100);
+                  const active = goal.id === selectedGoal.id;
+                  return (
+                    <g
+                      key={goal.id}
+                      transform={`translate(${pos.x}, ${pos.y})`}
+                      onClick={() => selectGoal(goal.id)}
+                      className={`anim-flag ${active ? "anim-flag-on" : ""}`}
+                    >
+                      <circle r={active ? 9.5 : 7} fill="#fff" stroke={toneColor(goal.tone)} strokeWidth="3" />
+                      <line x1="0" y1="0" x2="0" y2="-48" stroke="#1f2744" strokeWidth="2.5" />
+                      <polygon
+                        points="0,-48 34,-38 0,-26"
+                        fill={toneColor(goal.tone)}
+                        className="flag-cloth"
+                      />
+                      {/* A phone scales the drawing too far down to read these; the names are below it */}
+                      {(active || state.goals.length <= MAX_LABELLED_FLAGS) && (
+                        // Left of its pole, clear of the next flag up; the lowest stays inside the picture
+                        <g transform={`translate(${Math.max(-104, 40 - pos.x)}, -78)`} className="max-sm:hidden">
+                          <rect width="128" height="24" rx="12" fill="#ffffff" opacity="0.96" />
+                          <text
+                            x="64"
+                            y="16"
+                            textAnchor="middle"
+                            fontSize="11"
+                            fontWeight="600"
+                            fill="#0e1530"
+                          >
+                            {pct}% · {goal.shortTitle}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
                 {/* Cute start cottage matching SmartDuke */}
                 <g transform="translate(76, 282)">
                   <rect x="-15" y="14" width="30" height="22" rx="2" fill="#ffffff" />
@@ -423,8 +484,8 @@ export function PlansView() {
                   <rect x="6" y="19" width="5" height="5" rx="1" fill="#ffc53d" />
                 </g>
               </svg>
-              <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3.5 py-1.5 text-[12px] font-semibold text-[#0e1530] shadow-sm">
-                <Mountain className="h-3.5 w-3.5 text-[#3451e8]" />
+              <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--dl-surface)]/95 px-3.5 py-1.5 text-[12px] font-semibold text-[var(--dl-ink)] shadow-sm">
+                <Mountain className="h-3.5 w-3.5 text-[var(--dl-primary)]" />
                 {overallPct}% of the way up
               </div>
             </div>
@@ -436,7 +497,7 @@ export function PlansView() {
                     <Mountain className="h-[18px] w-[18px]" />
                   </span>
                   <div>
-                    <h2 className="dl-label">Goals 2027</h2>
+                    <h2 className="dl-label">Goals {year}</h2>
                     <p className="text-[12px] text-[var(--dl-ink-2)]">
                       {state.goals.length} goals · tap a flag or a name
                     </p>
@@ -448,11 +509,12 @@ export function PlansView() {
                     <button
                       key={g.id}
                       type="button"
+                      aria-pressed={g.id === selectedGoal.id}
                       onClick={() => selectGoal(g.id)}
-                      className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                      className={`dl-goal-chip rounded-full border px-3 py-1 text-[11.5px] font-semibold transition-[translate,background-color] duration-[250ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer ${
                         g.id === selectedGoal.id
-                          ? "bg-[var(--dl-ink)] text-[var(--dl-bg)]"
-                          : "border border-[var(--dl-line)] text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)]"
+                          ? "border-transparent bg-[var(--dl-ink)] text-[var(--dl-bg)]"
+                          : "border-[var(--dl-line)] text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)]"
                       }`}
                     >
                       {g.shortTitle}
@@ -460,40 +522,16 @@ export function PlansView() {
                   ))}
                   <button
                     type="button"
-                    onClick={() => setAddingGoal((v) => !v)}
-                    className="rounded-full border border-dashed border-[var(--dl-primary)] px-3 py-1 text-[11.5px] font-semibold text-[var(--dl-primary)] inline-flex items-center gap-1 cursor-pointer"
+                    onClick={() => {
+                      setGoalsBefore(state.goals.map((g) => g.id));
+                      addGoal("New goal", "");
+                    }}
+                    className="rounded-full border border-dashed border-[var(--dl-primary)] px-3 py-1 text-[11.5px] font-semibold text-[var(--dl-primary)] inline-flex items-center gap-1 transition-[translate] duration-[250ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
                     New goal
                   </button>
                 </div>
-
-                {addingGoal && (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!goalDraft.trim()) return;
-                      addGoal(goalDraft.trim(), "One step at a time");
-                      setGoalDraft("");
-                      setAddingGoal(false);
-                    }}
-                    className="mt-3 flex gap-2"
-                  >
-                    <input
-                      value={goalDraft}
-                      onChange={(e) => setGoalDraft(e.target.value)}
-                      aria-label="Goal title"
-                      placeholder="Goal title…"
-                      className="dl-input h-9 text-[12.5px]"
-                    />
-                    <button
-                      type="submit"
-                      className="dl-btn-primary h-9 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
-                    >
-                      Add
-                    </button>
-                  </form>
-                )}
 
                 <div className="mt-5 flex items-start justify-between gap-2">
                   <div>
@@ -508,7 +546,7 @@ export function PlansView() {
                       onClick={() => setDrawerGoal(selectedGoal)}
                       className="dl-btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--dl-primary)]"
                     >
-                      <ArrowUpRight className="h-3 w-3" />
+                      <Maximize2 className="h-3 w-3" />
                       Open
                     </button>
                   )}
@@ -523,12 +561,15 @@ export function PlansView() {
                           Math.max(1, selectedGoal.milestones.length)) *
                           100
                       )}%`,
-                      background: TONE_HEX[selectedGoal.tone],
+                      background: toneColor(selectedGoal.tone),
                     }}
                   />
                 </div>
 
-                <div className="mt-4 space-y-2.5">
+                <div className="relative mt-4 space-y-2.5">
+                  {selectedGoal.milestones.length > 1 && (
+                    <span aria-hidden="true" className="absolute top-2.5 bottom-2.5 left-[9px] w-[2px] bg-[var(--dl-line)]" />
+                  )}
                   {selectedGoal.milestones.map((ms) => (
                     <button
                       key={ms.id}
@@ -540,10 +581,10 @@ export function PlansView() {
                       className="flex w-full items-center gap-2.5 text-left cursor-pointer group"
                     >
                       <span
-                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
+                        className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
                           ms.done
                             ? "border-[var(--dl-mint)] bg-[var(--dl-mint)] text-white"
-                            : "border-[var(--dl-line-2)] group-hover:border-[var(--dl-primary)]"
+                            : "border-[var(--dl-line-2)] bg-[var(--dl-surface)] group-hover:border-[var(--dl-primary)]"
                         }`}
                       >
                         {ms.done && <Check className="h-3 w-3" strokeWidth={3} />}
@@ -565,20 +606,20 @@ export function PlansView() {
           </section>
 
           {/* Lower 2-col */}
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="dl-card p-5 md:p-6 lg:col-span-5">
-              <div className="flex items-center gap-3 mb-4">
+          <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <div className="dl-card flex flex-col p-5 md:p-6">
+              <div className="flex items-center gap-3 mb-2">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-green)] text-[var(--dl-mint)]">
                   <Target className="h-[18px] w-[18px]" />
                 </span>
                 <div>
                   <h2 className="dl-label">At a glance</h2>
                   <p className="text-[12px] text-[var(--dl-ink-2)]">
-                    Every goal, one line each · tap to open
+                    Every goal, one line each
                   </p>
                 </div>
               </div>
-              <div className="space-y-3">
+              <div className="flex flex-1 flex-col divide-y divide-[var(--dl-line)]">
                 {state.goals.map((g) => {
                   const done = g.milestones.filter((m) => m.done).length;
                   const pct = Math.round((done / Math.max(1, g.milestones.length)) * 100);
@@ -590,9 +631,9 @@ export function PlansView() {
                         selectGoal(g.id);
                         setDrawerGoal(g);
                       }}
-                      className="flex w-full items-center gap-3 rounded-2xl p-2.5 text-left hover:bg-[var(--dl-surface-2)] transition-colors cursor-pointer"
+                      className="flex w-full flex-1 items-center gap-4 py-4 text-left transition-[translate] duration-[250ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-[3px] motion-reduce:hover:translate-x-0 cursor-pointer"
                     >
-                      <MiniRing value={pct / 100} size={42} stroke={4} color={TONE_HEX[g.tone]}>
+                      <MiniRing value={pct / 100} size={42} stroke={4} color={toneColor(g.tone)}>
                         <span className="text-[10.5px] font-bold text-[var(--dl-ink)]">{pct}%</span>
                       </MiniRing>
                       <div className="min-w-0 flex-1">
@@ -603,10 +644,10 @@ export function PlansView() {
                           {done} of {g.milestones.length} milestones
                         </div>
                       </div>
-                      <div className="w-16 h-1.5 rounded-full bg-[var(--dl-track)] overflow-hidden shrink-0">
+                      <div className="w-16 h-1.5 rounded-full bg-[var(--dl-track)] overflow-hidden shrink-0 max-sm:hidden">
                         <div
                           className="h-full rounded-full"
-                          style={{ width: `${pct}%`, background: TONE_HEX[g.tone] }}
+                          style={{ width: `${pct}%`, background: toneColor(g.tone) }}
                         />
                       </div>
                     </button>
@@ -616,7 +657,7 @@ export function PlansView() {
             </div>
 
             {/* Milestones this year WITH running total line overlay */}
-            <div className="dl-card p-5 md:p-6 lg:col-span-7 flex flex-col justify-between">
+            <div className="dl-card flex min-w-0 flex-col p-5 md:p-6">
               <div className="flex items-start justify-between">
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
@@ -638,8 +679,8 @@ export function PlansView() {
               </div>
 
               <svg
-                viewBox="0 0 600 205"
-                className="w-full h-[200px] mt-4 overflow-visible"
+                viewBox="0 0 600 296"
+                className="mt-4 w-full flex-1 overflow-visible"
                 onMouseLeave={() => setHoveredMsIdx(null)}
               >
                 <defs>
@@ -652,30 +693,33 @@ export function PlansView() {
                     <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
                   </linearGradient>
                 </defs>
-                {[0, barTop / 2, barTop].map((tick) => {
-                  const y = 174 - (tick / barTop) * 145;
+                {[0, 0.5, 1].map((share) => {
+                  const y = chartY(share, 1);
                   return (
-                    <g key={tick}>
-                      <line x1="24" y1={y} x2="588" y2={y} stroke="var(--dl-line)" strokeWidth="1" />
-                      <text x="14" y={y + 4} textAnchor="end" fontSize="10" fill="var(--dl-ink-3)">
-                        {tick}
+                    <g key={share} fontSize="11">
+                      <line x1="24" y1={y} x2="574" y2={y} stroke="var(--dl-line)" strokeWidth="1" />
+                      <text x="14" y={y + 4} textAnchor="end" fill="var(--dl-ink-3)">
+                        {share * barTop}
                       </text>
+                      {lineTop !== barTop && (
+                        <text x="598" y={y + 4} textAnchor="end" fill="var(--dl-tone-blue)">
+                          {share * lineTop}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
 
                 {/* Area gradient under running total */}
                 <polygon
-                  points={`40,174 ${cumulativePts
-                    .map((val, i) => `${40 + i * 46},${174 - (val / maxCum) * 145}`)
-                    .join(" ")} ${40 + (cumulativePts.length - 1) * 46},174`}
+                  points={`${monthX(0)},270 ${linePoints} ${monthX(thisMonth)},270`}
                   fill="url(#mcAreaGrad)"
                 />
 
                 {/* Bars */}
                 {months.map((bar, i) => {
-                  const x = 40 + i * 46;
-                  const h = (bar.count / barTop) * 145;
+                  const x = monthX(i);
+                  const h = (bar.count / barTop) * 248;
                   const isHov = hoveredMsIdx === i;
                   const dim = hoveredMsIdx !== null && !isHov;
                   return (
@@ -684,13 +728,13 @@ export function PlansView() {
                       onMouseEnter={() => setHoveredMsIdx(i)}
                       style={{ cursor: "pointer" }}
                     >
-                      <rect x={x - 20} y="16" width="40" height="175" fill="transparent" />
+                      <rect x={x - 20} y="12" width="40" height="280" fill="transparent" />
                       {isHov && (
                         <line
                           x1={x}
                           y1="14"
                           x2={x}
-                          y2="174"
+                          y2="270"
                           stroke="#7c5cff"
                           strokeWidth="1.2"
                           strokeDasharray="4 4"
@@ -699,7 +743,7 @@ export function PlansView() {
                       )}
                       <rect
                         x={x - 10}
-                        y={174 - h}
+                        y={270 - h}
                         width="20"
                         height={h}
                         rx="6"
@@ -709,7 +753,7 @@ export function PlansView() {
                         style={{ animationDelay: `${i * 35}ms`, transition: "opacity 0.16s ease" }}
                       />
                       {isHov && (
-                        <g transform={`translate(${Math.min(532, Math.max(66, x))}, ${Math.max(12, 174 - h - 28)})`}>
+                        <g transform={`translate(${Math.min(532, Math.max(66, x))}, ${Math.max(24, 270 - h - 28)})`}>
                           <rect x="-56" y="-18" width="112" height="36" rx="10" fill="#0e1530" />
                           <text x="0" y="-3" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#fff">
                             {bar.m}
@@ -721,11 +765,11 @@ export function PlansView() {
                       )}
                       <text
                         x={x}
-                        y="194"
+                        y="290"
                         textAnchor="middle"
-                        fontSize="10.5"
-                        fontWeight={isHov || i === 11 ? "700" : "400"}
-                        fill={i === 11 ? "#e5486a" : isHov ? "var(--dl-ink)" : "var(--dl-ink-3)"}
+                        fontSize="11.5"
+                        fontWeight={isHov || i === thisMonth ? "700" : "400"}
+                        fill={i === thisMonth ? "#e5486a" : isHov ? "var(--dl-ink)" : "var(--dl-ink-3)"}
                       >
                         {bar.m}
                       </text>
@@ -733,26 +777,26 @@ export function PlansView() {
                   );
                 })}
 
-                {/* Cumulative running total line */}
+                {/* Cumulative running total line, up to this month */}
                 <polyline
-                  points={cumulativePts
-                    .map((val, i) => `${40 + i * 46},${174 - (val / maxCum) * 145}`)
-                    .join(" ")}
+                  points={linePoints}
                   fill="none"
                   stroke="#3451e8"
                   strokeWidth="2.4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
+                  pointerEvents="none"
                 />
-                {cumulativePts.map((val, i) => (
+                {cumulativePts.slice(0, thisMonth + 1).map((val, i) => (
                   <circle
                     key={i}
-                    cx={40 + i * 46}
-                    cy={174 - (val / maxCum) * 145}
+                    cx={monthX(i)}
+                    cy={chartY(val, lineTop)}
                     r="3.5"
                     fill="#ffffff"
                     stroke="#3451e8"
                     strokeWidth="2"
+                    pointerEvents="none"
                   />
                 ))}
               </svg>
@@ -821,11 +865,14 @@ export function PlansView() {
                           <polygon points="236,158 236,130 256,154" fill="#fff" />
                           <path d="M222 158 h34 l-6 8 h-22 Z" fill="#3a4a7a" />
                           {/* Palm tree */}
+                          {/* Moved clear of the day count in the corner */}
+                          <g transform="translate(108 0)">
                           <g className="anim-sway">
                             <path d="M36 226 Q 48 160 40 94" stroke="#6d4c36" strokeWidth="7" fill="none" strokeLinecap="round" />
                             <path d="M40 94 Q 10 86 -4 114" stroke="#18995a" strokeWidth="8" fill="none" strokeLinecap="round" />
                             <path d="M40 94 Q 68 74 96 92" stroke="#1fad66" strokeWidth="8" fill="none" strokeLinecap="round" />
                             <path d="M40 94 Q 72 104 88 128" stroke="#12804a" strokeWidth="7" fill="none" strokeLinecap="round" />
+                          </g>
                           </g>
                         </svg>
                       )}
@@ -873,7 +920,7 @@ export function PlansView() {
                             </>
                           )}
                           <polygon points="36,158 36,118 58,125 36,133" fill="#e5486a" />
-                          <line x1="36" y1="158" x2="36" y2="180" stroke="#3a435a" strokeWidth="2" />
+                          <line x1="36" y1="118" x2="36" y2="180" stroke="#3a435a" strokeWidth="2" />
                         </svg>
                       )}
 
@@ -967,18 +1014,21 @@ export function PlansView() {
                   placeholder="Add a plan…"
                   className="dl-input h-9 w-[170px] text-[12.5px]"
                 />
-                <select
-                  aria-label="Day"
-                  value={planDate}
-                  onChange={(e) => setPlanDay(e.target.value)}
-                  className="dl-input h-9 w-[74px] text-[12.5px] cursor-pointer"
-                >
-                  {weekPlan.map((d) => (
-                    <option key={d.key} value={d.key}>
-                      {d.day}
-                    </option>
-                  ))}
-                </select>
+                <span className="relative shrink-0">
+                  <select
+                    aria-label="Day"
+                    value={planDate}
+                    onChange={(e) => setPlanDay(e.target.value)}
+                    className="dl-input h-9 w-[84px] appearance-none pr-8 text-[12.5px] cursor-pointer"
+                  >
+                    {weekPlan.map((d) => (
+                      <option key={d.key} value={d.key}>
+                        {d.day}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden="true" strokeWidth={1.5} className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-[var(--dl-ink-2)]" />
+                </span>
                 <button
                   type="submit"
                   aria-label="Add plan"
@@ -990,7 +1040,8 @@ export function PlansView() {
               </form>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+            {/* A phone scrolls the days sideways; the padding keeps a drop ring from being cut off */}
+            <div ref={weekStrip} className="-m-1 flex gap-2 overflow-x-auto p-1 sm:grid sm:grid-cols-4 lg:grid-cols-7">
               {weekPlan.map((col) => {
                 const load = Math.min(1, col.items.length / FULL_DAY_PLANS);
                 const isDrop = dropDay === col.key;
@@ -1015,7 +1066,7 @@ export function PlansView() {
                       setDragChipId(null);
                       setDropDay(null);
                     }}
-                    className={`min-w-0 min-h-[192px] rounded-[18px] p-2.5 flex flex-col gap-2 transition-[background-color,box-shadow] duration-150 ${
+                    className={`w-[136px] shrink-0 sm:w-auto sm:min-w-0 min-h-[170px] rounded-[18px] p-2.5 flex flex-col gap-2 transition-[background-color,box-shadow] duration-150 ${
                       isDrop
                         ? "bg-[var(--dl-primary-soft)] ring-2 ring-[var(--dl-primary)] ring-offset-2 ring-offset-[var(--dl-surface)]"
                         : col.today
@@ -1053,9 +1104,13 @@ export function PlansView() {
                       </div>
                     </div>
 
+                    {col.items.length === 0 && (
+                      <p className="px-1 text-[11.5px] text-[var(--dl-ink-3)]">Free day. Lovely.</p>
+                    )}
                     <div className="space-y-1.5">
                       {col.items.map((item) => (
                         <div key={item.id}>
+                        <div className="group/chip relative">
                         <div
                           draggable
                           title={item.t}
@@ -1092,7 +1147,7 @@ export function PlansView() {
                             setDragChipId(null);
                             setDropDay(null);
                           }}
-                          className={`flex items-center gap-1.5 rounded-xl border border-[var(--dl-line)] bg-[var(--dl-surface)] px-2 py-1.5 text-[11.5px] font-semibold text-[var(--dl-ink)] shadow-xs select-none transition-[opacity,border-color] cursor-grab active:cursor-grabbing hover:border-[var(--dl-primary)]/55 ${
+                          className={`flex items-center gap-1.5 rounded-xl border border-[var(--dl-line)] bg-[var(--dl-surface)] px-2 py-1.5 text-[11.5px] font-semibold text-[var(--dl-ink)] shadow-xs select-none transition-[opacity,border-color] cursor-grab active:cursor-grabbing hover:border-[var(--dl-primary)]/55 group-hover/chip:pr-6 pointer-coarse:pr-7 ${
                             dragChipId === item.id ? "opacity-40" : ""
                           }`}
                         >
@@ -1100,7 +1155,16 @@ export function PlansView() {
                             className="h-2 w-2 rounded-full shrink-0"
                             style={{ background: item.c }}
                           />
-                          <span className="truncate">{item.t}</span>
+                          <span className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{item.t}</span>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Delete plan: ${item.t}`}
+                          onClick={() => removeChip(item, col.key)}
+                          className="absolute top-1/2 right-1 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[var(--dl-ink-3)] opacity-0 transition-opacity group-hover/chip:opacity-100 hover:text-[var(--dl-coral)] focus-visible:opacity-100 pointer-coarse:h-6 pointer-coarse:w-6 pointer-coarse:opacity-100"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
                         </div>
                         {movingChipId === item.id && (
                           <div className="mt-1 space-y-1">
@@ -1193,11 +1257,11 @@ export function PlansView() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
             {savedReviews.map(({ start, review, metrics }) => (
               <article key={start} className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-[13.5px] font-semibold text-[var(--dl-ink)]">
+                  <h3 className="text-[12px] font-semibold text-[var(--dl-ink-3)]">
                     Week {weekNumber(start)} · {formatDayMonth(start)}
                   </h3>
                   <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
@@ -1207,7 +1271,7 @@ export function PlansView() {
                 {metrics.length > 0 && (
                   <dl className="mt-3 grid grid-cols-3 gap-2">
                     {metrics.map((m) => (
-                      <div key={m.label} className="flex flex-col-reverse rounded-xl bg-[var(--dl-surface-2)] px-3 py-2">
+                      <div key={m.label} className="flex flex-col-reverse items-center rounded-xl bg-[var(--dl-surface-2)] px-1.5 py-2 text-center">
                         <dt className="text-[10.5px] text-[var(--dl-ink-3)]">{m.label}</dt>
                         <dd className="dl-font-display text-[21px] leading-tight text-[var(--dl-ink)]">{m.value}</dd>
                       </div>
@@ -1225,20 +1289,20 @@ export function PlansView() {
             {savedReviews.length === 0 && (
             <article className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[13.5px] font-semibold text-[var(--dl-ink)]">Week 50 · 7 Dec</h3>
+                <h3 className="text-[12px] font-semibold text-[var(--dl-ink-3)]">Week 50 · 7 Dec</h3>
                 <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
                   Steady
                 </span>
               </div>
               <dl className="mt-3 grid grid-cols-3 gap-2">
                 {[
-                  { label: "Tasks", value: "18/22" },
+                  { label: "Tasks", value: "18 of 22" },
                   { label: "Focus", value: "19.5h" },
                   { label: "Habits", value: "71%" },
                 ].map((m) => (
                   <div
                     key={m.label}
-                    className="flex flex-col-reverse rounded-xl bg-[var(--dl-surface-2)] px-3 py-2"
+                    className="flex flex-col-reverse items-center rounded-xl bg-[var(--dl-surface-2)] px-1.5 py-2 text-center"
                   >
                     <dt className="text-[10.5px] text-[var(--dl-ink-3)]">{m.label}</dt>
                     <dd className="dl-font-display text-[21px] leading-tight text-[var(--dl-ink)]">

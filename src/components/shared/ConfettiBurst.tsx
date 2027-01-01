@@ -65,8 +65,10 @@ let nextBurstId = 1;
  */
 export function triggerBurst(
   source: React.MouseEvent | { clientX: number; clientY: number } | HTMLElement | null | undefined,
+  /** Empty for sparks alone. */
   word = "Nice!",
-  pitch = 660
+  pitch = 660,
+  count = 16
 ) {
   let x = typeof window !== "undefined" ? window.innerWidth / 2 : 500;
   let y = typeof window !== "undefined" ? window.innerHeight / 2 : 300;
@@ -85,8 +87,8 @@ export function triggerBurst(
     }
   }
 
-  const particles = Array.from({ length: 16 }).map((_, i) => {
-    const angle = (i / 16) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+  const particles = Array.from({ length: count }).map((_, i) => {
+    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
     const dist = 42 + Math.random() * 68;
     return {
       tx: Math.cos(angle) * dist,
@@ -166,7 +168,7 @@ export function ConfettiLayer() {
               />
             )
           )}
-          <b>{b.word}</b>
+          {b.word && <b>{b.word}</b>}
         </div>
       ))}
     </>,

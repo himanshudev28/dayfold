@@ -31,25 +31,25 @@ export const SPANISH_CARDS = [
   {
     id: "sp1",
     prompt: "“The library is open until nine.”",
-    hint: "abierta · hasta",
+    hint: "opening hours",
     answer: "La biblioteca está abierta hasta las nueve.",
   },
   {
     id: "sp2",
     prompt: "“Could we have two coffees, please?”",
-    hint: "podríamos · cafés",
+    hint: "ordering at a café",
     answer: "¿Podríamos tomar dos cafés, por favor?",
   },
   {
     id: "sp3",
     prompt: "“I love walking by the sea in the morning.”",
-    hint: "caminar · mañana",
+    hint: "a morning habit",
     answer: "Me encanta caminar junto al mar por la mañana.",
   },
   {
     id: "sp4",
     prompt: "“Don’t forget to bring a light jacket.”",
-    hint: "olvides · chaqueta",
+    hint: "before heading out",
     answer: "No olvides llevar una chaqueta ligera.",
   },
 ];
@@ -536,7 +536,7 @@ const DEMO: DemoFields = {
     },
   ],
   calendarEvents: [
-    { id: "ce1", date: "2026-12-01", title: "Rent · ₹1250", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce1", date: "2026-12-01", title: "Rent · ₹1,250", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce2", date: "2026-12-03", title: "Gym · ₹39", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce3", date: "2026-12-09", title: "Cloud storage · ₹3", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce4", date: "2026-12-14", title: "Internet · ₹45", category: "Money", tone: "sun", kind: "bill" },
@@ -557,7 +557,7 @@ const DEMO: DemoFields = {
     { id: "ce20", date: "2026-12-30", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
     { id: "ce21", date: "2026-12-31", time: "12:30", title: "Team holiday lunch", category: "Work", tone: "blue", kind: "event" },
     { id: "ce23", date: "2027-01-01", title: "Renew passport", category: "Me", tone: "violet", kind: "task" },
-    { id: "ce24", date: "2027-01-01", title: "Rent · ₹1250", category: "Money", tone: "sun", kind: "bill", billId: "bl2" },
+    { id: "ce24", date: "2027-01-01", title: "Rent · ₹1,250", category: "Money", tone: "sun", kind: "bill", billId: "bl2" },
     { id: "ce25", date: "2027-01-02", title: "Christmas at Rosa's", category: "Family", tone: "pink", kind: "event" },
     { id: "ce26", date: "2027-01-03", title: "Gym · ₹39", category: "Money", tone: "sun", kind: "bill", billId: "bl3" },
     { id: "ce27", date: "2027-01-03", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
@@ -571,11 +571,6 @@ const DEMO: DemoFields = {
     { id: "ce35", date: "2027-01-10", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
   ],
   unscheduled: [
-    "Finish the pitch deck story",
-    "Book dentist for January",
-    "Reply to Leo about the trip",
-    "Order printer ink",
-    "Outline next week's posts",
     "Long run of 18k",
     "Chapters 3–5",
     "Book flights",
@@ -602,7 +597,7 @@ const DEMO: DemoFields = {
     { id: "j3", name: "Rainy-day fund", subtitle: "3 mo to go · Mar 2027", saved: 4890, target: 6000, monthly: 400, tone: "green", presets: [25, 100, 400] },
   ],
   family: [
-    { id: "maya", name: "You", role: "Owner", avatar: "/family/arjun.webp", tone: "coral", helpedCount: 7 },
+    { id: "maya", name: "You", role: "Owner", avatar: "/family/maya.webp", tone: "coral", helpedCount: 7 },
     { id: "arjun", name: "Arjun", role: "Dad", avatar: "/family/arjun.webp", tone: "blue", helpedCount: 5 },
     { id: "kiki", name: "Kiki", role: "8 years", avatar: "/family/kiki.webp", tone: "sun", helpedCount: 4 },
     { id: "rosa", name: "Rosa", role: "Grandma", avatar: "/family/rosa.webp", tone: "violet", helpedCount: 6 },
@@ -799,10 +794,12 @@ export function demoHistory(
 /** Monthly totals for the demo: the anchor month by category, the five before it as totals. */
 function demoBaseline(todayKey: string): PlannerState["monthBaseline"] {
   const current: Partial<Record<ExpenseItem["category"], number>> = {};
+  // Only as much of the month's spending as has had time to happen: none of it on the 1st
+  const elapsed = Math.min(1, (fromKey(todayKey).getDate() - 1) / (fromKey(SEED_ANCHOR).getDate() - 1));
   for (const c of SPEND_CATEGORIES) {
     // Today's demo expenses are added on top, so they are taken out here
     const today = DEMO.expenses.filter((e) => e.category === c.name).reduce((s, e) => s + e.amount, 0);
-    current[c.name] = c.amount - today;
+    current[c.name] = Math.round((c.amount - today) * elapsed * 100) / 100;
   }
   const baseline: PlannerState["monthBaseline"] = { [monthKey(todayKey)]: current };
   const whole = SPEND_CATEGORIES.reduce((s, c) => s + c.amount, 0);

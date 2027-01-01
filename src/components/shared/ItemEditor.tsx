@@ -12,7 +12,7 @@ import { canDeleteEvent, canDeleteMember } from "@/lib/remove";
 import { DAY_END_MIN, DAY_START_MIN, formatClock, formatDuration, todaysEvents } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
 import type { PlannerState, ToneKey } from "@/lib/types";
-import { DrawerShell, toneGradient } from "./Drawers";
+import { DrawerShell } from "./Drawers";
 
 const NAME: Record<ItemKind, string> = {
   bill: "bill", jar: "savings jar", birthday: "birthday", block: "time block", task: "task", event: "event",
@@ -22,10 +22,6 @@ const NAME_HINT: Record<ItemKind, string> = {
   bill: "Rent, phone, gym…", jar: "New bike, holiday…", birthday: "Whose birthday?", block: "Deep work, gym, lunch…",
   task: "What needs doing?", event: "What is it?", budget: "", member: "Their name", contact: "Who do you want to call?",
   plant: "Give it a name", goal: "What do you want to reach?", entry: "Title",
-};
-const NEW_TONE: Record<ItemKind, ToneKey> = {
-  bill: "coral", jar: "sky", birthday: "pink", block: "blue", task: "violet", event: "blue",
-  budget: "coral", member: "coral", contact: "green", plant: "green", goal: "blue", entry: "pink",
 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const CATEGORIES = Object.keys(CATEGORY_TONE) as (keyof typeof CATEGORY_TONE)[];
@@ -188,7 +184,7 @@ export function ItemEditor() {
     <DrawerShell
       open={editing !== null}
       label={editing ? `${editing.id || editing.kind === "budget" ? "Edit" : "New"} ${NAME[editing.kind]}` : ""}
-      width={440}
+      width={500}
       onClose={close}
     >
       {editing && <Form key={`${editing.kind}-${editing.id ?? "new"}`} editing={editing} onClose={close} />}
@@ -285,17 +281,16 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
         saveItem(edit);
       }}
     >
-      <div className="relative shrink-0 overflow-hidden px-6 pt-6 pb-5 text-white" style={{ background: toneGradient(NEW_TONE[kind]) }}>
-        <span className="pointer-events-none absolute -top-10 -right-10 h-36 w-36 rounded-full bg-white/15" />
+      <div className="flex shrink-0 items-center justify-between gap-3 px-6 pt-6 pb-2">
+        <h2 className="dl-display min-w-0 text-[30px] leading-tight text-[var(--dl-ink)]">{isNew ? "New" : "Edit"} {what}</h2>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-black/20 transition-colors hover:bg-black/30"
+          className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)] transition-colors hover:bg-[var(--dl-line)]"
         >
           <X className="h-4 w-4" />
         </button>
-        <h2 className="dl-display pr-10 text-[30px] leading-tight text-white">{isNew ? "New" : "Edit"} {what}</h2>
       </div>
 
       <div className="flex flex-1 flex-col gap-5 p-6">
@@ -306,12 +301,12 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
         )}
 
         {kind === "budget" && (
-          <>
+          <div className="grid grid-cols-2 items-start gap-3">
             <Field label="For the month" hint="Everything you log, rent and food included.">
               <input data-autofocus className="dl-input" inputMode="decimal" maxLength={14} autoComplete="off" {...bind("month")} />
             </Field>
             <Field label="For a day" hint={perDay ? `The month's budget comes to about ${formatMoney(perDay)} a day.` : undefined}>{money("day")}</Field>
-          </>
+          </div>
         )}
 
         {kind === "member" && (

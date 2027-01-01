@@ -32,6 +32,9 @@ const MUSCLES: { name: string; tone: ToneKey }[] = [
   { name: "Legs", tone: "blue" },
 ];
 
+/** A card's subtitle in full: on a phone it wraps rather than being cut off. */
+const wrapped = (text: string) => <span className="whitespace-normal">{text}</span>;
+
 /** ["Mon", "Wed", "today"] -> "Mon, Wed & today" */
 const joinDays = (d: string[]) =>
   d.length < 2 ? d.join("") : `${d.slice(0, -1).join(", ")} & ${d[d.length - 1]}`;
@@ -116,6 +119,8 @@ export function HealthView() {
   } = usePlanner();
 
   const [muscle, setMuscle] = useState<string | null>(null);
+  // Where the pointer is over the figure, for the name that follows it
+  const [muscleAt, setMuscleAt] = useState<{ x: number; y: number } | null>(null);
   const [stepDay, setStepDay] = useState<string | null>(null);
   const [night, setNight] = useState<number | null>(null);
   const [plateKey, setPlateKey] = useState<string | null>(null);
@@ -380,7 +385,7 @@ export function HealthView() {
             icon={Droplet}
             tone="sky"
             title="Water"
-            sub={`${state.waterGlasses} of ${state.waterGoal} glasses`}
+            sub={wrapped(`${state.waterGlasses} of ${state.waterGoal} glasses`)}
             right={
               <button
                 type="button"
@@ -536,7 +541,7 @@ export function HealthView() {
             icon={Dumbbell}
             tone="coral"
             title="Gym"
-            sub={`Upper body + core · ${doneSets} of ${totalSets} sets`}
+            sub={wrapped(`Upper body + core · ${doneSets} of ${totalSets} sets`)}
             right={
               <AnimatePresence mode="wait" initial={false}>
                 {restLeft > 0 ? (
@@ -588,11 +593,10 @@ export function HealthView() {
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.18 }}
-                    className="dl-chip dl-chip-grey"
+                    className="dl-chip dl-chip-grey max-sm:hidden"
                   >
                     <TimerReset className="h-3 w-3" />
-                    <span className="hidden sm:inline">60 s rest after each set</span>
-                    <span className="sm:hidden">60 s rest</span>
+                    60 s rest after each set
                   </motion.span>
                 )}
               </AnimatePresence>
@@ -623,13 +627,13 @@ export function HealthView() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <p
-                        className={`truncate text-[14px] font-semibold ${
+                        className={`text-[14px] font-semibold ${
                           allDone ? "text-[var(--dl-ink-3)] line-through" : ""
                         }`}
                       >
                         {ex.name}
                       </p>
-                      <p className="truncate text-[12px] text-[var(--dl-ink-3)]">{ex.detail}</p>
+                      <p className="text-[12px] text-[var(--dl-ink-3)]">{ex.detail}</p>
                     </div>
                     <div className="flex shrink-0 gap-1.5">
                       {ex.sets.map((done, s) => (
@@ -643,7 +647,9 @@ export function HealthView() {
                           onClick={(e) => {
                             toggleExerciseSet(ex.id, s);
                             if (done) return;
-                            triggerBurst(e, "Strong!", 760);
+                            // One set is a few sparks; the last one of an exercise names it
+                            if (ex.sets.every((on, i) => on || i === s)) triggerBurst(e, `${ex.name} done!`, 760);
+                            else triggerBurst(e, "", 760, 8);
                             setRestLeft(REST_SECONDS);
                           }}
                           className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 text-[11px] font-bold transition-colors"
@@ -662,11 +668,27 @@ export function HealthView() {
               })}
             </div>
 
-            <div className="rounded-3xl bg-[var(--dl-surface-2)] p-3" onMouseLeave={() => setMuscle(null)}>
+            <div
+              className="rounded-3xl bg-[var(--dl-surface-2)] p-3"
+              onMouseLeave={() => {
+                setMuscle(null);
+                setMuscleAt(null);
+              }}
+            >
               <p className="dl-eyebrow mb-1 text-center">This week</p>
-              <div className="relative mx-auto w-[180px]">
+              <div
+                className="relative mx-auto w-[180px]"
+                onPointerMove={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  setMuscleAt({ x: e.clientX - box.left, y: e.clientY - box.top });
+                }}
+                onPointerLeave={() => {
+                  setMuscle(null);
+                  setMuscleAt(null);
+                }}
+              >
                 <svg viewBox="0 0 180 330" className="block w-full" role="img" aria-label="Muscles trained this week">
-                  <g fill="var(--dl-surface-2)" stroke="var(--dl-line-2)" strokeWidth="1.5">
+                  <g className="hl-body" fill="var(--dl-surface-2)" stroke="var(--dl-line-2)" strokeWidth="1.5">
                     <circle cx="90" cy="38" r="22" />
                     <rect x="80" y="58" width="20" height="14" rx="4" />
                     <path d="M50 80 Q90 66 130 80 L128 190 Q90 200 52 190 Z" />
@@ -706,6 +728,20 @@ export function HealthView() {
                     pointerEvents="none"
                   />
                 </svg>
+                {muscle && muscleAt && (
+                  // The caption below says the same to a screen reader
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute z-10 w-max max-w-[190px] -translate-x-1/2 -translate-y-full rounded-full px-3 py-1 text-center text-[11px] font-semibold text-white shadow-lg"
+                    style={{
+                      left: Math.min(110, Math.max(70, muscleAt.x)),
+                      top: muscleAt.y - 10,
+                      background: "var(--dl-solid)",
+                    }}
+                  >
+                    {trainedWhen(muscle)}
+                  </span>
+                )}
               </div>
               <div className="mt-2 flex flex-wrap justify-center gap-1">
                 {MUSCLES.map((m) => (
@@ -734,20 +770,20 @@ export function HealthView() {
             icon={Footprints}
             tone="green"
             title="Steps"
-            sub={
+            sub={wrapped(
               state.steps >= state.stepsGoal
                 ? "Goal reached. The flag is yours."
                 : `${
                     state.steps < 6000 ? `${(6000 - state.steps).toLocaleString("en-US")} more to the lighthouse · ` : ""
-                  }${(state.stepsGoal - state.steps).toLocaleString("en-US")} to your ${state.stepsGoal.toLocaleString("en-US")} goal`
-            }
+                  }${(state.stepsGoal - state.steps).toLocaleString("en-US")} to your ${state.stepsGoal.toLocaleString("en-US")} goal`,
+            )}
             right={
               <button
                 type="button"
                 className="dl-btn dl-btn-ghost dl-btn-sm"
                 onClick={(e) => {
-                  addSteps(850);
-                  triggerBurst(e, "+850 steps", 700);
+                  addSteps(1000);
+                  triggerBurst(e, "+1,000 steps", 700);
                 }}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -896,7 +932,7 @@ export function HealthView() {
         </div>
 
         <div className={CARD}>
-          <CardHead icon={Moon} tone="violet" title="Sleep" sub="Drag the moon and the sun to set tonight's plan" />
+          <CardHead icon={Moon} tone="violet" title="Sleep" sub={wrapped("Drag the moon and the sun to set tonight's plan")} />
           <div className="relative mx-auto mt-2 max-w-[340px]">
             <svg
               ref={sleepRef}
@@ -1075,7 +1111,7 @@ export function HealthView() {
             icon={Utensils}
             tone="sun"
             title="Today's plate"
-            sub={`${plateTotal} of ${PLATE_MAX} portions · tap the plate to add one`}
+            sub={wrapped(`${plateTotal} of ${PLATE_MAX} portions · tap the plate to add one`)}
           />
           <div className="my-auto flex flex-wrap items-center justify-center gap-5">
             <svg viewBox="0 0 240 240" className="block w-[220px] shrink-0" aria-label="Plate" onMouseLeave={() => setPlateKey(null)}>
@@ -1175,7 +1211,7 @@ export function HealthView() {
             icon={ShoppingBasket}
             tone="green"
             title="This week's meals"
-            sub="Tap a meal to add it to the list"
+            sub={wrapped("Tap a meal to add it to the list")}
             right={
               <span className="dl-chip dl-chip-grey tabular-nums">
                 {groceries.filter((g) => g.done).length}/{groceries.length} in basket

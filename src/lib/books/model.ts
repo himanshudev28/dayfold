@@ -1,4 +1,6 @@
 /** Rules for the shelf that need no browser: adding, deleting and counting pages. */
+import { addDays } from "../dates";
+import { demoDay } from "../day";
 import type { BookItem, PlannerState } from "../types";
 
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
@@ -96,6 +98,26 @@ export const readOn = (day: string): Partial<BookItem> & Dated => ({ finishedOn:
 /** How many books were finished in a year. */
 export const readIn = (state: PlannerState, year: string) =>
   state.books.filter((b) => b.status === "read" && dayRead(b).slice(0, 4) === year).length;
+
+/** The demo's finished books, which were seeded without a day. */
+const SEEDED_READ = ["bk2", "bk3", "bk4", "bk7", "bk9", "bk10", "bk12", "bk14"];
+
+/** Whether a day of its own was kept for the book. */
+export const hasReadDay = (b: BookItem & Dated) => typeof b.finishedOn === "string";
+
+/**
+ * The day to name on a finished book's sheet. For the demo's seeded ones it is
+ * only shown, never saved: a month apart, back from the day the demo was made.
+ * They count towards that year's goal, so one that would fall before it is left unnamed.
+ */
+export function finishedDay(state: PlannerState, book: BookItem & Dated): string | undefined {
+  if (typeof book.finishedOn === "string") return book.finishedOn;
+  const made = demoDay(state);
+  const at = SEEDED_READ.indexOf(book.id);
+  if (!made || at < 0) return undefined;
+  const day = addDays(made, -30 * (at + 1));
+  return day.slice(0, 4) === made.slice(0, 4) ? day : undefined;
+}
 
 /** Books that became read without a day of their own, as the drawer's status buttons leave them. */
 export const newlyRead = (before: BookItem[], now: BookItem[]) =>

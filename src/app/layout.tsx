@@ -19,7 +19,7 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "Day Planner — your day on one calm screen",
+  title: "Dayfold",
   description:
     "A personal day planner: timeline, top three, focus timer, habits and notes.",
   applicationName: "Dayfold",

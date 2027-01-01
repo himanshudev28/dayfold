@@ -467,9 +467,6 @@ body::-webkit-scrollbar,
   bottom: 0;
   left: 34px;
 }
-.dl[data-theme="dark"] .dl-paper-margin {
-  background: #6c3345;
-}
 
 /* Keyframes */
 @keyframes dl-check-pop {
@@ -862,4 +859,218 @@ a:hover > .dl-hop-icon {
 }
 .dl[data-theme="dark"] .dl-block[data-past] .dl-block-text p + p {
   color: rgb(255 255 255 / 0.8);
+}
+
+/* moneyfamily: a card that is a direct child of the page (bills, the chart, plants) must
+   let go of its entrance once it has played, or the scroll reveal cannot hide it below the fold */
+.dl-stagger > div > .dl-card { animation-fill-mode: backwards; }
+
+/* ---- hero group: Today hero entrance and living scenery ---- */
+.dl-stagger > div > .dl-hero,
+.dl-hero { animation: dl-hero-in 0.65s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-word { animation: dl-hero-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-line { animation: dl-hero-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-centre { animation: dl-hero-centre 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.3s backwards; }
+.dl-hero-arc { animation: dl-hero-arc 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-arrive { animation: dl-hero-arrive 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) 0.35s backwards; }
+.dl-hero-cross { animation: dl-hero-cross linear infinite; }
+.dl-hero-bob { animation: dl-hero-bob 2.4s ease-in-out infinite; }
+.dl-hero-sun { animation: dl-hero-bob 4.8s ease-in-out infinite; }
+.dl-hero-flap { transform-box: fill-box; transform-origin: 50% 50%; animation: dl-hero-flap 0.6s ease-in-out infinite; }
+.dl-hero-breath { animation: dl-hero-bob ease-in-out infinite; }
+.dl-hero-sway { transform-box: fill-box; transform-origin: 50% 100%; animation: dl-hero-sway 5.5s ease-in-out infinite; }
+.dl-hero-star { animation: dl-star 3s ease-in-out infinite; }
+.dl-hero [data-hop] { transform-box: fill-box; transform-origin: 50% 100%; }
+.dl-hero[data-offscreen] * { animation-play-state: paused !important; }
+.dl-hero-orb { transform: translate(var(--sun-x), var(--sun-y)); }
+/* Stacked, the dial takes the middle: the sun and moon move up to the top right corner */
+@container (width < 720px) {
+  .dl-hero-orb { transform: translate(calc(698px + (50cqw - 36px) * 0.85), calc(208px + (var(--sun-y) - 360px) * 0.2)) scale(0.72); }
+}
+
+@keyframes dl-hero-in {
+  from { opacity: 0; transform: scale(0.98); }
+}
+@keyframes dl-hero-rise {
+  from { transform: translateY(110%); }
+}
+@keyframes dl-hero-centre {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes dl-hero-arc {
+  from { stroke-dasharray: 1 2; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+}
+@keyframes dl-hero-arrive {
+  from { opacity: 0; transform: translateX(-40px) scale(0.5); }
+}
+@keyframes dl-hero-cross {
+  from { transform: translateX(var(--from)); }
+  to { transform: translateX(var(--to)); }
+}
+@keyframes dl-hero-bob {
+  50% { transform: translateY(-4px); }
+}
+@keyframes dl-hero-flap {
+  50% { transform: scaleY(0.4); }
+}
+@keyframes dl-hero-sway {
+  0%, 100% { transform: rotate(-1.6deg); }
+  50% { transform: rotate(1.6deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-stagger > div > .dl-hero,
+  .dl-hero, .dl-hero-word, .dl-hero-line, .dl-hero-centre, .dl-hero-arc, .dl-hero-arrive,
+  .dl-hero-cross, .dl-hero-bob, .dl-hero-sun, .dl-hero-flap, .dl-hero-breath, .dl-hero-sway,
+  .dl-hero-star {
+    animation: none !important;
+  }
+}
+
+/* ---------- calendar group ---------- */
+.dl-cal-hero {
+  background: linear-gradient(180deg, #3558bb 0%, #4a70c4 55%, #5b7fc6 100%);
+}
+.dl[data-theme="dark"] .dl-cal-hero {
+  background: linear-gradient(180deg, #131a40 0%, #26336a 60%, #35457f 100%);
+}
+.dl-cal-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: rgba(11, 16, 48, 0.35);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+button.dl-cal-glass { cursor: pointer; transition: background-color 0.15s; }
+button.dl-cal-glass:hover { background: rgba(11, 16, 48, 0.5); }
+.dl-cal-hero :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.dl-cal-hero [role="menu"] :focus-visible { outline-color: var(--dl-primary); outline-offset: -2px; }
+/* Only "from": what the element has of its own is where it lands */
+@keyframes dl-cal-fade { from { opacity: 0; } }
+@keyframes dl-cal-grid { from { opacity: 0; transform: translateY(6px); } }
+.dl-cal-title-in { animation: dl-cal-fade 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-cal-grid-in { animation: dl-cal-grid 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-cal-ev { animation: dl-cal-fade 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-cal-print { display: none; }
+@media print {
+  html:has(.dl-cal-print), body:has(> .dl-cal-print) { height: auto; background: #fff; }
+  body:has(> .dl-cal-print) > :not(.dl-cal-print) { display: none !important; }
+  .dl-cal-print { display: block; color: #000; font: 12px/1.5 system-ui, sans-serif; padding: 12px; }
+  .dl-cal-print h1 { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+  .dl-cal-print section { break-inside: avoid; margin-bottom: 8px; }
+  .dl-cal-print h2 { font-size: 13px; font-weight: 700; border-bottom: 1px solid #999; }
+}
+
+/* planshealth: the chosen goal and the muscle figure's body on dark */
+.dl[data-theme="dark"] .dl-goal-chip[aria-pressed="true"] {
+  background: var(--dl-solid);
+  color: #fff;
+}
+.dl[data-theme="dark"] .hl-body {
+  fill: #eef1fb;
+}
+
+/* === group: today (tiles, timeline blocks and habits on the Today view) === */
+@keyframes dl-kpi-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+}
+@keyframes dl-kpi-fill {
+  from { transform: scaleX(0); }
+}
+@keyframes dl-block-pop {
+  from { opacity: 0; transform: scale(0.9); }
+}
+/* The tiles arrive one after another, so their row does not move as a block */
+.dl-stagger > div > section.dl-kpi-row { animation: none; }
+.dl-kpi { animation: dl-kpi-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-kpi-fill { transform-origin: left; animation: dl-kpi-fill 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.25s backwards; }
+.dl-block-pop { animation: dl-block-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+/* Named here because .dl-card sets its own transition, which has no translate */
+.dl .dl-kpi { transition: translate 0.3s, box-shadow 0.3s, border-color 0.3s; }
+.dl .dl-habit { transition: translate 0.2s, box-shadow 0.2s, background-color 0.2s, border-color 0.2s; }
+@media (prefers-reduced-motion: reduce) {
+  .dl-kpi, .dl-kpi-fill, .dl-block-pop { animation: none !important; }
+  .dl .dl-kpi:hover, .dl .dl-habit:hover { translate: none; }
+  .dl .dl-kpi:hover .dl-kpi-circle { scale: 1; }
+}
+
+/* ---------- shell group: rail, dialogs, theme change, buttons ---------- */
+@media screen {
+  /* The page behind the app follows its theme: overscroll and anything outside .dl */
+  html:has(> body[data-theme="dark"]) { color-scheme: dark; background: #0b0f1e; }
+  body[data-theme="dark"] { background: #0b0f1e; }
+}
+
+/* A rail button's label. The button is `group relative`. */
+.dl-tip {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 14px);
+  z-index: 50;
+  pointer-events: none;
+  white-space: nowrap;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--dl-solid);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  box-shadow: 0 10px 24px -12px #0e153080;
+  opacity: 0;
+  transform: translate(-4px, -50%);
+  transition: opacity 0.2s, transform 0.2s;
+}
+@media (hover: hover) {
+  .group:hover > .dl-tip { opacity: 1; transform: translate(0, -50%); }
+}
+.group:focus-visible > .dl-tip { opacity: 1; transform: translate(0, -50%); }
+@media (max-height: 606px) {
+  /* The rail scrolls here and would cut them off */
+  .dl-tip { display: none; }
+}
+
+/* Ghost and primary buttons that are not .dl-btn lift and press like it */
+.dl .dl-btn-ghost, .dl .dl-btn-primary {
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s, border-color 0.2s,
+    color 0.2s, box-shadow 0.2s, opacity 0.2s;
+}
+.dl .dl-btn-ghost:hover:not(:disabled), .dl .dl-btn-primary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -10px #3451e88c;
+}
+.dl .dl-btn-ghost:active:not(:disabled), .dl .dl-btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+}
+
+.dl[data-settling] * { transition: none !important; }
+
+/* Theme change: the new theme opens in a circle from the button (themeWipe.ts) */
+@property --dl-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.dl-theming, .dl-theming * { transition: none !important; }
+.dl-theming::view-transition { pointer-events: none; }
+.dl-theming::view-transition-image-pair(root) { isolation: auto; }
+.dl-theming::view-transition-old(root),
+.dl-theming::view-transition-new(root) { mix-blend-mode: normal; animation: none; }
+.dl-theming::view-transition-old(root) { z-index: 1; }
+.dl-theming::view-transition-new(root) {
+  z-index: 2;
+  -webkit-mask: radial-gradient(circle at var(--dl-x) var(--dl-y), #000 calc(var(--dl-r) - 110px), #0000 var(--dl-r));
+  mask: radial-gradient(circle at var(--dl-x) var(--dl-y), #000 calc(var(--dl-r) - 110px), #0000 var(--dl-r));
+  animation: dl-reveal 0.85s cubic-bezier(0.5, 0, 0.25, 1) both;
+}
+@keyframes dl-reveal {
+  from { --dl-r: 0px; }
+  to { --dl-r: var(--dl-r-end); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl .dl-btn-ghost:hover:not(:disabled), .dl .dl-btn-primary:hover:not(:disabled),
+  .dl .dl-btn-ghost:active:not(:disabled), .dl .dl-btn-primary:active:not(:disabled) { transform: none; }
 }

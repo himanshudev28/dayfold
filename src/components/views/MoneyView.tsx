@@ -56,7 +56,7 @@ function donutSlices(byCategory: Record<Category, number>) {
   const total = CATEGORIES.reduce((s, c) => s + byCategory[c], 0);
   let before = 0;
   return SPEND_CATEGORIES.map(({ name }) => {
-    const amount = Math.round(byCategory[name]);
+    const amount = Math.round(byCategory[name] * 100) / 100;
     const span = total ? (byCategory[name] / total) * 360 : 0;
     const gap = Math.min(SLICE_GAP, span / 3);
     const from = before + gap;
@@ -72,15 +72,22 @@ function donutSlices(byCategory: Record<Category, number>) {
   });
 }
 
+/** A card's subtitle that wraps rather than being cut off. */
+const Sub = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => (
+  <span className={`block whitespace-normal ${className}`}>{children}</span>
+);
+
 /** Six-month trend geometry, ending with this month. Months with nothing recorded get no point. */
 function spendTrend(state: PlannerState, todayKey: string) {
   const budget = monthBudget(state);
   const months: string[] = [monthKey(todayKey)];
   while (months.length < 6) months.unshift(monthKey(addDays(`${months[0]}-01`, -1)));
   const totals = months.map((m) => monthSpend(state, m).total);
-  // Gridline step: 500, wider if a month or the budget runs past 2.5k
-  const step = Math.max(500, Math.ceil(Math.max(budget, ...totals) / 5 / 500) * 500);
-  const scale = 128.05 / (step * 5);
+  // Gridlines every 500 (wider past 2.5k), and no more of them than the tallest month or the budget needs
+  const top = Math.max(budget, ...totals);
+  const step = Math.max(500, Math.ceil(top / 5 / 500) * 500);
+  const lines = Math.max(1, Math.ceil(top / step));
+  const scale = 128.05 / (step * lines);
   const points = months.map((key, i) => ({
     key,
     month: formatMonth(`${key}-01`).slice(0, 3),
@@ -102,9 +109,12 @@ function spendTrend(state: PlannerState, todayKey: string) {
     line,
     area: known.length ? `${line} L${known[known.length - 1].x} 166 L${known[0].x} 166 Z` : "",
     average: known.length ? Math.round(known.reduce((s, p) => s + p.amount, 0) / known.length) : 0,
-    gridLabels: Array.from({ length: 6 }, (_, i) => {
+    grid: Array.from({ length: lines + 1 }, (_, i) => {
       const v = i * step;
-      return v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step % 1000 ? 1 : 0)}k`;
+      return {
+        label: v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step % 1000 ? 1 : 0)}k`,
+        y: 166 - (i * 128.05) / lines,
+      };
     }),
     budgetY: Math.round((166 - budget * scale) * 100) / 100,
   };
@@ -133,13 +143,17 @@ export function MoneyView() {
   const spent = state.expenses.reduce((s, e) => s + e.amount, 0);
   const left = Math.max(0, state.dailyBudget - spent);
   const usedPct = Math.round((spent / state.dailyBudget) * 100);
+  /** How far past the day's budget, in whole paise; nothing while inside it. */
+  const over = Math.max(0, Math.round((spent - state.dailyBudget) * 100) / 100);
+  const headline = over || left;
   const pillTone = usedPct >= 100 ? "coral" : usedPct >= 80 ? "amber" : "mint";
 
   const saved = state.savingsJars.reduce((s, j) => s + j.saved, 0);
   const target = state.savingsJars.reduce((s, j) => s + j.target, 0);
 
   const thisMonth = monthSpend(state, monthKey(todayKey));
-  const monthSpent = Math.round(thisMonth.total);
+  // Whole paise: early in a month a few receipts are the whole of it
+  const monthSpent = Math.round(thisMonth.total * 100) / 100;
   const monthName = formatMonth(todayKey);
   const slices = donutSlices(thisMonth.byCategory);
   const biggest = slices.reduce((a, b) => (b.share > a.share ? b : a));
@@ -212,13 +226,7 @@ export function MoneyView() {
             icon={PieChart}
             tone="violet"
             title={`Where ${monthName} went`}
-            sub={`${formatMoney(monthSpent)} of ${formatMoney(budget)} budget · hover a slice`}
-            right={
-              <button type="button" onClick={() => setEditing({ kind: "budget" })} className="dl-btn dl-btn-sm dl-btn-ghost">
-                <Pencil className="h-3.5 w-3.5" />
-                Budget
-              </button>
-            }
+            sub={<Sub>{`${formatMoney(monthSpent)} of ${formatMoney(budget)} budget · hover a slice`}</Sub>}
           />
           <div
             className="flex flex-1 flex-col items-center justify-center gap-5 sm:flex-row lg:flex-col xl:flex-row"
@@ -299,25 +307,31 @@ export function MoneyView() {
             icon={ReceiptIndianRupee}
             tone="coral"
             title="Today's spend"
-            sub={`${formatMoney(Math.round(spent * 100) / 100)} spent of ${formatMoney(state.dailyBudget)} a day`}
+            sub={<Sub>{`${formatMoney(Math.round(spent * 100) / 100)} spent of ${formatMoney(state.dailyBudget)} a day`}</Sub>}
+            right={
+              <button type="button" onClick={() => setEditing({ kind: "budget" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Pencil className="h-3.5 w-3.5" />
+                Budget
+              </button>
+            }
           />
           <div className="rounded-2xl p-4 transition-colors duration-500" style={{ background: `var(--dl-${pillTone}-soft)` }}>
             <div className="flex items-end justify-between gap-3">
               <div>
                 <p className="text-[12px] font-semibold" style={{ color: `var(--dl-${pillTone})` }}>
-                  Left to spend today
+                  {over ? "Over today's budget by" : "Left to spend today"}
                 </p>
                 <p className="dl-display mt-1 text-[44px] leading-none text-[var(--dl-ink)] tabular-nums">
                   <CountUp
-                    value={left}
+                    value={headline}
                     format={(n) =>
-                      Number.isInteger(left) ? formatMoney(n, { round: true }) : formatMoney(n, { fixed: true })
+                      Number.isInteger(headline) ? formatMoney(n, { round: true }) : formatMoney(n, { fixed: true })
                     }
                   />
                 </p>
               </div>
               <p className="pb-1 text-right text-[12px] text-[var(--dl-ink-2)]">
-                {usedPct}%<span className="block text-[var(--dl-ink-3)]">used</span>
+                {Math.min(100, usedPct)}%<span className="block text-[var(--dl-ink-3)]">used</span>
               </p>
             </div>
             <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white">
@@ -393,7 +407,7 @@ export function MoneyView() {
                   key={x.id}
                   initial={{ opacity: 0, x: -14 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="flex min-h-[52px] items-center gap-3 py-2"
+                  className="group/row flex min-h-[52px] items-center gap-3 py-2"
                 >
                   <span
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[11px] font-bold"
@@ -412,7 +426,7 @@ export function MoneyView() {
                     type="button"
                     aria-label={`Delete ${x.label}, ${formatMoney(x.amount)}`}
                     onClick={() => removeExpense(x.id)}
-                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)]"
+                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-[opacity,color,background-color] duration-150 group-hover/row:opacity-100 hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -430,9 +444,11 @@ export function MoneyView() {
           tone="sun"
           title="Bills & subscriptions"
           sub={
-            state.bills.length
-              ? `${formatMoney(billsTotal)} a month · subscriptions ${formatMoney(subsTotal)}`
-              : "No bills yet."
+            <Sub>
+              {state.bills.length
+                ? `${formatMoney(billsTotal)} a month · subscriptions ${formatMoney(subsTotal)}`
+                : "No bills yet."}
+            </Sub>
           }
           right={
             <>
@@ -609,6 +625,8 @@ export function MoneyView() {
               key={jar.id}
               jar={jar}
               note={timeToGo(jar, todayKey)}
+              // One jar's link takes a second line: the others leave room for it, so the jars stay level
+              twoLines={state.savingsJars.some((j) => j.id === "j1")}
               onDeposit={(n) => depositJar(jar.id, n)}
               onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
               onEdit={() => setEditing({ kind: "jar", id: jar.id })}
@@ -632,13 +650,13 @@ export function MoneyView() {
           tone="sky"
           title="Six months of spending"
           sub={
-            <>
+            <Sub>
               Averaging {formatMoney(trend.average)} a month · {monthName.slice(0, 3)} is{" "}
               <b className={underPct >= 0 ? "text-[var(--dl-mint)]" : "text-[var(--dl-coral)]"}>
                 {Math.abs(underPct)}% {underPct >= 0 ? "under" : "over"}
               </b>{" "}
               budget
-            </>
+            </Sub>
           }
           right={
             <div className="hidden items-center gap-3 text-[12px] text-[var(--dl-ink-2)] sm:flex">
@@ -667,17 +685,14 @@ export function MoneyView() {
                   <stop offset="100%" stopColor="#c55cf5" />
                 </linearGradient>
               </defs>
-              {trend.gridLabels.map((t, i) => {
-                const y = 166 - i * 25.61;
-                return (
-                  <g key={t}>
-                    <line x1="44" x2="622" y1={y} y2={y} stroke="var(--dl-track)" />
-                    <text x="36" y={y + 4} textAnchor="end" fontSize="10.5" fill="var(--dl-ink-3)">
-                      {t}
-                    </text>
-                  </g>
-                );
-              })}
+              {trend.grid.map(({ label: text, y }) => (
+                <g key={text}>
+                  <line x1="44" x2="622" y1={y} y2={y} stroke="var(--dl-track)" />
+                  <text x="36" y={y + 4} textAnchor="end" fontSize="10.5" fill="var(--dl-ink-3)">
+                    {text}
+                  </text>
+                </g>
+              ))}
               <motion.path
                 d={trend.area}
                 fill="url(#dl-trend-area)"
@@ -782,12 +797,14 @@ const JAR_FOAM: Partial<Record<ToneKey, string>> = { sky: "#bfe6ff", violet: "#d
 function Jar({
   jar,
   note,
+  twoLines,
   onDeposit,
   onOpenPlans,
   onEdit,
 }: {
   jar: SavingsJar;
   note: string;
+  twoLines: boolean;
   onDeposit: (amount: number) => void;
   onOpenPlans?: () => void;
   onEdit: () => void;
@@ -811,29 +828,13 @@ function Jar({
 
   return (
     <div className="dl-card relative flex h-full min-w-0 flex-col overflow-hidden p-5 sm:p-6">
+      {/* The note sits under the head, across the whole card: beside the percent it wraps into a tall column */}
       <CardHead
-        className="mb-3"
+        className="mb-1.5 items-center!"
         icon={PiggyBank}
         tone={jar.tone}
         title={jar.name}
-        sub={
-          <>
-            {note}
-            {onOpenPlans && (
-              // A link rather than a button, so the line can cut off mid-text when the card is narrow
-              <a
-                href="#plans"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onOpenPlans();
-                }}
-                className="ml-1.5 font-semibold text-[var(--dl-primary)] hover:underline"
-              >
-                · Goal in Plans ↗
-              </a>
-            )}
-          </>
-        }
+        sub={null}
         right={
           <>
             <span className="text-[13px] font-semibold tabular-nums" style={{ color: `var(--dl-tone-${jar.tone})` }}>
@@ -851,6 +852,21 @@ function Jar({
           </>
         }
       />
+      <p className={`mb-3 text-[13px] text-[var(--dl-ink-2)] ${twoLines ? "sm:min-h-[2lh]" : ""}`}>
+        {note}
+        {onOpenPlans && (
+          <a
+            href="#plans"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenPlans();
+            }}
+            className="block w-fit font-semibold text-[var(--dl-primary)] hover:underline"
+          >
+            Goal in Plans ↗
+          </a>
+        )}
+      </p>
       <div
         className="relative -mx-1 rounded-2xl"
         style={{ background: `linear-gradient(180deg, transparent 0%, var(--dl-soft-${jar.tone}) 100%)` }}
@@ -887,7 +903,8 @@ function Jar({
                 </linearGradient>
               </defs>
               <g clipPath={`url(#dl-jar-${jar.id})`}>
-                <rect width="180" height="240" fill="var(--dl-surface)" opacity="0.6" />
+                {/* White in both themes, so the empty glass still shows on a dark card */}
+                <rect width="180" height="240" fill="#ffffff" opacity="0.6" />
                 <g
                   style={{
                     transform: `translateY(${(222 - 1.46 * pct).toFixed(2)}px)`,
@@ -940,6 +957,23 @@ function Jar({
               transition={{ duration: 0.8, ease: [0.55, 0, 0.75, 0.4] }}
             />
           )}
+          {/* Stamped once the goal is met, after the last coin has dropped */}
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+            <AnimatePresence initial={false}>
+              {full && (
+                <motion.span
+                  initial={{ scale: 2.2, opacity: 0, rotate: -24 }}
+                  animate={{ scale: 1, opacity: 1, rotate: -14 }}
+                  exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.15 } }}
+                  transition={{ type: "spring", stiffness: 420, damping: 18, delay: 0.35 }}
+                  className="rounded-full border-[2.5px] border-dashed bg-white/90 px-3 py-1 text-[13px] font-extrabold tracking-[0.2em]"
+                  style={{ borderColor: "#0e9f6e", color: "#0e9f6e" }}
+                >
+                  FUNDED
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </span>
         </motion.div>
       </div>
       <div className="mt-3">

@@ -215,9 +215,9 @@ describe("the delete buttons", () => {
     expect(offered(CalendarView, rollTo(later, "2027-03-12"))).toEqual(["l1", "l2"]);
   });
 
-  it("wait in the journal until the entry is opened, unless it has no text to open", () => {
+  it("are on every journal entry, shown on hover or focus while its card is closed", () => {
     const journalEntries = [entry("j1", DAY), { ...entry("typo", DAY), body: "" }];
-    expect(offered(JournalView, planner({ journalEntries }))).toEqual(["typo"]);
+    expect(offered(JournalView, planner({ journalEntries }))).toEqual(["j1", "typo"]);
   });
 
   it("send the focus to the next row, and take one row for one press", () => {
