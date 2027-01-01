@@ -9,6 +9,7 @@ import React, {
   useLayoutEffect,
   useState,
 } from "react";
+import * as add from "./add";
 import { billDue } from "./bills";
 import { formatMoney, keepBudget, resetBudget } from "./money";
 import { subscribeClock } from "./clock";
@@ -16,7 +17,7 @@ import { createStore, useTracked } from "./tracked";
 import { createWriter } from "./writer";
 import { parseQuickAdd as readQuickAdd } from "./quickAdd";
 import { themeWipe, type WipeOrigin } from "@/components/shared/themeWipe";
-import type { CloudUser } from "./cloud/auth";
+import { wasSignedIn, type CloudUser } from "./cloud/auth";
 import {
   exportPlanner,
   importPlanner,
@@ -36,7 +37,6 @@ import {
   saveGratitudeFor,
   setGoalExtras,
   settle,
-  splitByDate,
   tickBill,
   tickMilestone,
   tickSet,
@@ -44,6 +44,7 @@ import {
   toggleHabit,
 } from "./day";
 import { CATEGORY_TONE, saveItem as save, type Editing, type ItemEdit } from "./items";
+import { plannerMode, showsDemo, type PlannerMode } from "./mode";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { removeEntry, removeEvent, removeOwn, removeTask, restoreItem, type OwnKind, type RemovedItem } from "./remove";
 import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
@@ -109,6 +110,10 @@ interface PlannerContextValue {
   todayKey: string;
   /** The saved planner has been read in, so `state` is no longer the demo placeholder */
   hydrated: boolean;
+  /** "own" for a signed-in planner, "loading" while one is expected; see mode.ts. */
+  mode: PlannerMode;
+  /** The demo is on screen. Views read only this, never work it out themselves. */
+  demo: boolean;
   setWeekPlan: (date: string, chips: WeekPlanChip[]) => void;
   moveWeekPlanChip: (chipId: string, toDate: string) => void;
   togglePacked: (id: string) => void;
@@ -270,6 +275,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   // State, not a ref: saving must wait for the render that contains the loaded data,
   // otherwise Strict Mode's double effect run saves the seed over it in `next dev`.
   const [hydrated, setHydrated] = useState(false);
+  /** Someone was signed in here. False on the server, then read with the loaded data. */
+  const [signedInHint, setSignedInHint] = useState(false);
   const canSave = useRef(true);
   /** State that came from another tab, which must not be written back. */
   const fromOtherTab = useRef<PlannerState | null>(null);
@@ -335,6 +342,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     };
     readHash();
     window.addEventListener("hashchange", readHash);
+    // In the same render as `hydrated`, or the demo shows for one frame to someone signed in
+    setSignedInHint(wasSignedIn());
     setHydrated(true);
     return () => window.removeEventListener("hashchange", readHash);
   }, [showToast, setState, sweep]);
@@ -531,6 +540,15 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     notify,
   });
 
+  // Signing in or out changes the stored hint: read it again before the screen is painted
+  const { account, syncStatus } = cloud;
+  useLayoutEffect(() => {
+    if (hydrated) setSignedInHint(wasSignedIn());
+  }, [hydrated, account, syncStatus]);
+  const owner = ownerOf(keyRef.current) ?? "guest";
+  const mode = plannerMode({ owner, account, signedInHint, syncStatus });
+  const demo = showsDemo(mode, state);
+
   const exportData = useCallback(() => exportPlanner(stateRef.current), []);
   const importData = useCallback(
     (json: string) => {
@@ -651,17 +669,12 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   }, [setState]);
 
   const addTask = useCallback(
-    (title: string, category = "Work", duration = "15m", date?: string) => {
+    (title: string, category = "Work", duration = add.DEFAULT_TASK_LENGTH, date?: string) => {
       const clean = title.trim();
       if (!clean) return;
       const id = newId("t");
-      const task = { id, title: clean, category, duration, done: false, starred: false };
       const later = date !== undefined && date > todayKey;
-      setState((s) =>
-        later
-          ? { ...s, laterTasks: splitByDate([...s.laterTasks, { ...task, date }], todayKey).later }
-          : { ...s, tasks: [...s.tasks, task] }
-      );
+      setState((s) => add.addTask(s, { id, title: clean, category, duration, date }));
       showToast({
         title: "Task added",
         subtitle: later ? `${clean} · ${formatDayMonth(date)}` : clean,
@@ -710,7 +723,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const deleteOwn = useCallback((kind: OwnKind, id: string) => {
     const title = {
       bill: "Bill deleted", jar: "Savings jar deleted", birthday: "Birthday deleted", member: "Removed from the family",
-      contact: "Contact deleted", plant: "Plant deleted", goal: "Goal deleted",
+      contact: "Contact deleted", plant: "Plant deleted", goal: "Goal deleted", exercise: "Exercise deleted",
     }[kind];
     deleteItem(title, removeOwn(stateRef.current, kind, id));
   }, [deleteItem]);
@@ -848,10 +861,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addNote = useCallback((text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    const note = { id: newId("n"), time: formatTimeHHMM(new Date()), text: clean };
-    setState((s) => ({ ...s, notes: [...s.notes, note] }));
+    if (!text.trim()) return;
+    const note = { id: newId("n"), time: formatTimeHHMM(new Date()), text };
+    setState((s) => add.addNote(s, note));
   }, [setState]);
 
   const addSticky = useCallback((text: string, kind: StickyItem["kind"]) => {
@@ -1003,21 +1015,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   const addGoal = useCallback((title: string, tagline: string) => {
     const id = newId("goal");
     const milestoneId = newId("ms");
-    setState((s) => ({
-      ...s,
-      selectedGoalId: id,
-      goals: [
-        ...s.goals,
-        {
-          id,
-          shortTitle: title.slice(0, 14),
-          title,
-          tagline: tagline || "One step at a time",
-          tone: "blue",
-          milestones: [{ id: milestoneId, text: "First small milestone", done: false }],
-        },
-      ],
-    }));
+    setState((s) => add.addGoal(s, { id, milestoneId, title, tagline }));
   }, [setState]);
 
   const addExpense = useCallback(
@@ -1029,12 +1027,12 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       if (!label.trim() || !(amount > 0)) return;
       const expense = {
         id: newId("e"),
-        label: label.trim(),
+        label,
         amount,
         category,
         time: formatTimeHHMM(new Date()),
       };
-      setState((s) => ({ ...s, expenses: [expense, ...s.expenses] }));
+      setState((s) => add.addExpense(s, expense));
       showToast({
         title: `Logged ${formatMoney(amount, { fixed: true })}`,
         subtitle: `${label.trim()} · ${category}`,
@@ -1295,14 +1293,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateBookPage = useCallback((bookId: string, page: number) => {
-    setState((s) => ({
-      ...s,
-      books: s.books.map((b) =>
-        b.id === bookId
-          ? { ...b, currentPage: Math.max(0, Math.min(b.pages, page)) }
-          : b
-      ),
-    }));
+    setState((s) => add.setBookPage(s, bookId, page));
   }, [setState]);
 
   const addBook = useCallback((input: Omit<NewBook, "id">) => {
@@ -1451,22 +1442,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       durationMin?: number
     ) => {
       const id = newId("ce");
-      setState((s) => ({
-        ...s,
-        calendarEvents: [
-          ...s.calendarEvents,
-          {
-            id,
-            date,
-            title,
-            category,
-            tone: CATEGORY_TONE[category],
-            kind,
-            ...(time ? { time } : {}),
-            ...(time && durationMin && durationMin !== 60 ? { durationMin } : {}),
-          },
-        ],
-      }));
+      setState((s) => add.addEvent(s, { id, title, date, category, kind, time, durationMin }));
       showToast({
         title: kind === "event" ? "Event added" : "Task scheduled",
         subtitle: `${title} · ${formatWeekday(date).slice(0, 3)} ${formatDayMonth(date)}${time ? ` · ${time}` : ""}`,
@@ -1533,7 +1509,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           showToast({ title: "Not added yet", subtitle: r.message, tone: "sun", icon: "sparkle" });
           return;
         case "task":
-          addTask(r.title, "Work", r.duration ?? "15m", r.date);
+          addTask(r.title, "Work", r.duration ?? add.DEFAULT_TASK_LENGTH, r.date);
           break;
         case "event":
           addCalendarEvent(r.title, r.date, "Me", "event", r.time, r.durationMin);
@@ -1546,7 +1522,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           break;
         case "reading": {
           const book = stateRef.current.books.find((b) => b.status === "reading");
-          if (book) updateBookPage(book.id, book.currentPage + r.pages);
+          setState((s) => add.addPages(s, r.pages));
           showToast(
             book
               ? { title: `+${r.pages} pages logged`, subtitle: book.title, tone: "violet", icon: "sparkle" }
@@ -1568,7 +1544,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       }
       if (!keepOpen) setQuickAddOpen(false);
     },
-    [addCalendarEvent, addExpense, addGoal, addNote, addTask, addWater, setMood, showToast, todayKey, updateBookPage]
+    [addCalendarEvent, addExpense, addGoal, addNote, addTask, addWater, setMood, setState, showToast, todayKey]
   );
 
   const dismissToast = useCallback(() => setToast(null), []);
@@ -1601,6 +1577,8 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     dismissNotice,
     todayKey,
     hydrated,
+    mode,
+    demo,
     setWeekPlan,
     moveWeekPlanChip,
     togglePacked,
@@ -1663,7 +1641,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     callContact,
     updateBookPage,
     finishCurrentBook,
-    owner: ownerOf(keyRef.current) ?? "guest",
+    owner,
     saveNow,
     addBook,
     finishBook,

@@ -10,6 +10,7 @@ import { rollTo } from "../src/lib/day";
 import { validateState } from "../src/lib/persist";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
+import { fakePlanner } from "./helpers/planner";
 
 const planner = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("@/lib/store", () => ({ usePlanner: () => planner.value }));
@@ -40,7 +41,7 @@ beforeEach(() => {
 
 /** What a page or window shows when it opens. */
 function show<P extends object>(what: ComponentType<P>, state: PlannerState, props = {} as P, owner = "guest") {
-  planner.value = { state, owner, todayKey: state.currentDate };
+  planner.value = fakePlanner(state, { owner });
   return renderToStaticMarkup(createElement(what, props));
 }
 const TODAY = "2026-12-27";

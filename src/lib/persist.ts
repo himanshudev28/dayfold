@@ -5,7 +5,8 @@
  */
 import { formatDayMonth, isDateKey } from "./dates";
 import { blankRecord, EMPTY_GRATITUDE, SPEND_CATEGORY_IDS } from "./day";
-import { createInitialState, demoHistory, INITIAL_STATE, SEED_ANCHOR, SPANISH_CARDS } from "./seed";
+import { createDemo as createDemoV1, demoHistory as demoHistoryV1, SEED_ANCHOR } from "./demo/v1";
+import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import { isUntouchedDemo } from "./cloud/shape";
 import type { PlannerState } from "./types";
 
@@ -463,14 +464,17 @@ function parseObject(raw: string): Obj | null {
   }
 }
 
-/** v2 had no dates of its own; its "today" was the demo's, 26 December 2026. */
+/**
+ * v2 had no dates of its own; its "today" was the demo's, 26 December 2026. Its
+ * demo is the frozen first one, whatever today's demo has become.
+ */
 export function migrateV2(saved: Record<string, unknown>, goalsRaw: string | null): PlannerState {
-  const seed = createInitialState(SEED_ANCHOR);
+  const seed = createDemoV1(SEED_ANCHOR);
   const { state } = validateState({ ...saved, currentDate: SEED_ANCHOR }, seed);
 
   // v2 lacked newly seeded events: refresh seed ones, keep moved dates, ticks and the user's own
   const byId = new Map(state.calendarEvents.map((e) => [e.id, e]));
-  const seedIds = new Set(INITIAL_STATE.calendarEvents.map((e) => e.id));
+  const seedIds = new Set(seed.calendarEvents.map((e) => e.id));
   state.calendarEvents = [
     ...seed.calendarEvents.map((e) => {
       const prev = byId.get(e.id);
@@ -488,7 +492,7 @@ export function migrateV2(saved: Record<string, unknown>, goalsRaw: string | nul
     return isDateKey(key) ? { ...e, dateKey: key, date: formatDayMonth(key) } : e;
   });
 
-  state.days = demoHistory(SEED_ANCHOR, state.habits, state.gardenFlowers);
+  state.days = demoHistoryV1(SEED_ANCHOR, state.habits, state.gardenFlowers);
   // v2 showed its sleep times as today's, and had no idea of overdue bills
   state.sleepSetOn = SEED_ANCHOR;
   state.bills = state.bills.map((b) => ({ ...b, since: SEED_ANCHOR }));

@@ -657,7 +657,7 @@ body::-webkit-scrollbar,
   }
 }
 
-/* Confetti Burst & Sparkle System (exact SmartDuke .dl-burst behavior) */
+/* Confetti burst: sparks and a word pill at a fixed screen point (ConfettiBurst.tsx) */
 .dl-burst {
   z-index: 120;
   pointer-events: none;
@@ -727,7 +727,7 @@ body::-webkit-scrollbar,
 .dl-stagger > div > *:nth-child(6) { animation-delay: 275ms; }
 .dl-stagger > div > *:nth-child(7) { animation-delay: 330ms; }
 
-/* Signature SmartDuke micro-interactions */
+/* Micro-interactions: wiggle, live ring, bar rise and line drawing */
 @keyframes dl-wiggle {
   0%, 100% { transform: rotate(0deg) scale(1); }
   25% { transform: rotate(-10deg) scale(1.08); }

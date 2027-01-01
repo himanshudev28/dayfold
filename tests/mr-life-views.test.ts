@@ -9,13 +9,14 @@ import { MoneyView } from "../src/components/views/MoneyView";
 import { rollTo } from "../src/lib/day";
 import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { PlannerState } from "../src/lib/types";
+import { fakePlanner } from "./helpers/planner";
 
 const planner = vi.hoisted(() => ({ current: {} as object }));
 vi.mock("@/lib/store", () => ({ usePlanner: () => planner.current }));
 
 const TODAY = "2026-12-27";
 const html = (View: ComponentType, state: PlannerState) => {
-  planner.current = { state, todayKey: state.currentDate };
+  planner.current = fakePlanner(state);
   return renderToString(createElement(View)).replace(/<!--.*?-->/g, "");
 };
 /** The words on the page, with single spaces. */

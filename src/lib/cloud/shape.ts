@@ -15,6 +15,7 @@ import {
   nextBirthday,
   splitByDate,
 } from "../day";
+import { FROZEN_DEMOS } from "../demo";
 import { createInitialState } from "../seed";
 import type {
   BirthdayItem,
@@ -504,12 +505,17 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
 /**
  * True when nothing has been changed since the demo was created, however many
  * days have passed. Its history starts six days before the day it was made.
+ * It may be today's demo or an earlier one the browser still holds.
  */
 export function isUntouchedDemo(state: PlannerState): boolean {
   const first = Object.keys(state.days).sort()[0];
   if (!first) return false;
-  const demo = rollTo(createInitialState(addDays(first, 6)), state.currentDate);
-  // A demo from before Sticky never had its examples
-  if (state.sticky === undefined) delete demo.sticky;
-  return diffDocs(toDocs(demo), toDocs(state)).length === 0;
+  const made = addDays(first, 6);
+  const docs = toDocs(state);
+  return [createInitialState, ...FROZEN_DEMOS].some((create) => {
+    const demo = rollTo(create(made), state.currentDate);
+    // A demo from before Sticky never had its examples
+    if (state.sticky === undefined) delete demo.sticky;
+    return diffDocs(toDocs(demo), docs).length === 0;
+  });
 }

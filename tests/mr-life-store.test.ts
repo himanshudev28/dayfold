@@ -56,7 +56,9 @@ describe("paying a bill", () => {
   };
   const row = (name: string) => read(state(), name);
   const pay = (name: string) => api.payBill(state().bills.find((b) => b.name === name)!.id);
-  const alerts = (s: PlannerState) => JSON.stringify(planReminders(s, Date.now()));
+  // Pinned to the planner's own day: by the real clock these bills are long past
+  const morning = new Date(`${TODAY}T09:00:00`).getTime();
+  const alerts = (s: PlannerState) => JSON.stringify(planReminders(s, morning));
 
   it("early keeps it paid until the month after, here and on another device", () => {
     expect(row("Rent")).toBe("Due in 6 days");

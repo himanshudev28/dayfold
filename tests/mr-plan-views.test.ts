@@ -8,6 +8,7 @@ import { GoalDetailDrawer } from "../src/components/shared/Drawers";
 import { buildItems, CalendarView } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
 import { DayTimeline, NeedsAttention, TodayView } from "../src/components/views/TodayView";
+import { recordingPlanner } from "./helpers/planner";
 
 const shown = vi.hoisted(() => ({ planner: {} as Record<string, unknown> }));
 vi.mock("@/lib/store", async (load) => ({
@@ -33,9 +34,7 @@ let asked: unknown[][] = [];
 
 function markup(View: ComponentType, state: PlannerState) {
   asked = [];
-  shown.planner = new Proxy({ state, todayKey: state.currentDate, greetName: "" } as Record<string, unknown>, {
-    get: (known, name: string) => (name in known ? known[name] : (...args: unknown[]) => void asked.push([name, ...args])),
-  });
+  shown.planner = recordingPlanner(state, (call) => asked.push(call));
   return renderToStaticMarkup(createElement(View));
 }
 

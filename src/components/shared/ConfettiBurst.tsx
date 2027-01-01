@@ -60,7 +60,7 @@ const listeners = new Set<BurstListener>();
 let nextBurstId = 1;
 
 /**
- * Triggers the signature SmartDuke confetti + floating word pill burst at screen coords
+ * Triggers a confetti + floating word pill burst at screen coords
  * (or directly from a click event's target element / pointer position).
  */
 export function triggerBurst(

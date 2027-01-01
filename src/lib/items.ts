@@ -1,6 +1,6 @@
 /**
  * Adding and changing one's own bills, savings jars, birthdays, time blocks,
- * family members, contacts and plants, and changing tasks, calendar events,
+ * family members, contacts, plants and gym exercises, and changing tasks, calendar events,
  * goals, journal entries and the budget. No React, no storage.
  */
 import { billOn, paidUpTo } from "./bills";
@@ -31,6 +31,8 @@ export interface ItemValues {
   plant: { name: string; kind: PlantItem["kind"]; everyDays: number; last: string };
   goal: { title: string; tagline: string; tone: ToneKey };
   entry: { title: string; body: string; mood: JournalEntry["mood"]; tags: string[] };
+  /** `detail` says how much, such as "3 × 12 reps"; `sets` is how many are ticked off. */
+  exercise: { name: string; detail: string; sets: number };
 }
 export type ItemKind = keyof ItemValues;
 
@@ -260,6 +262,18 @@ function savePlant(state: PlannerState, id: string, { last, ...v }: ItemValues["
     : { ...state, plants: [...state.plants, plant] };
 }
 
+/* ---------- Gym exercises ---------- */
+
+function saveExercise(state: PlannerState, id: string, v: ItemValues["exercise"]): PlannerState {
+  const old = state.exercises.find((e) => e.id === id);
+  // A set ticked today stays ticked
+  const sets = Array.from({ length: v.sets }, (_, i) => old?.sets[i] ?? false);
+  const own = { name: v.name, detail: v.detail, sets };
+  return old
+    ? { ...state, exercises: state.exercises.map((e) => (e === old ? { ...e, ...own } : e)) }
+    : { ...state, exercises: [...state.exercises, { id, muscles: [], tone: nextTone(state.exercises), ...own }] };
+}
+
 /* ---------- Goals and journal entries ---------- */
 
 /** The short name on the mountain follows the title, unless that has not changed. */
@@ -283,6 +297,7 @@ export const readTags = (text: string) => [
 const LIST = {
   member: "family", contact: "contacts", plant: "plants", goal: "goals", entry: "journalEntries",
   bill: "bills", jar: "savingsJars", birthday: "birthdays", event: "calendarEvents",
+  exercise: "exercises",
 } as const;
 
 /** The item a form is for, if it is still there. */
@@ -310,5 +325,6 @@ export function saveItem(state: PlannerState, edit: ItemEdit, newId: () => strin
     case "plant": return savePlant(state, id, edit.values);
     case "goal": return saveGoal(state, id, edit.values);
     case "entry": return saveEntry(state, id, edit.values);
+    case "exercise": return saveExercise(state, id, edit.values);
   }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "smartduke-day-planner-clone",
+  "name": "dayfold",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -9,6 +9,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "e2e:signedin:serve": "node scripts/e2e-signedin.mjs serve",
+    "test:e2e:signedin": "E2E_SIGNED_IN=1 playwright test",
     "test:rules": "npx -y firebase-tools@14 emulators:exec --project demo-dayfold --only firestore \"vitest run --config vitest.rules.config.ts\""
   },
   "dependencies": {

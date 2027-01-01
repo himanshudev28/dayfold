@@ -11,55 +11,13 @@ import { greetingAt, heroLines, sceneAt, sunSpot } from "@/lib/scene";
 import { formatClock, formatDuration, getDayStatus, todaysEvents } from "@/lib/schedule";
 import { SceneMode, ScheduleBlock } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import { PALETTES, type ScenePalette } from "@/components/scene/palettes";
 
-const SCENE_CONFIG: Record<
-  SceneMode,
-  {
-    sky: [string, string];
-    hills: [string, string, string, string, string];
-    sunLayers: [string, string, string];
-    cloud: string;
-    weatherLabel: string;
-    activeBlockId: string;
-    dialHour: number;
-  }
-> = {
-  dawn: {
-    sky: ["#ff9fc2", "#ffe0b8"],
-    hills: ["#ffd09a", "#ff9db4", "#c88ae8", "#7d8df2", "#4b5cd6"],
-    sunLayers: ["#fff4e0", "#ffd59e", "#ffa25c"],
-    cloud: "#ffd2c6",
-    weatherLabel: "crisp",
-    activeBlockId: "b1",
-    dialHour: 7.25,
-  },
-  day: {
-    sky: ["#6cc0ff", "#dff3ff"],
-    hills: ["#ffd86b", "#8fe3a0", "#2fc4a4", "#2a97e0", "#3c4fd0"],
-    sunLayers: ["#fff6c8", "#ffe07a", "#ffbf3a"],
-    cloud: "#ffffff",
-    weatherLabel: "clear",
-    activeBlockId: "b4",
-    dialHour: 13.25,
-  },
-  dusk: {
-    sky: ["#5a48c8", "#ff9a72"],
-    hills: ["#ffbf6e", "#ff7b8e", "#de5fae", "#8f4fc0", "#47348f"],
-    sunLayers: ["#ffe7c2", "#ffb86e", "#f7764f"],
-    cloud: "#ffd2c6",
-    weatherLabel: "breezy",
-    activeBlockId: "b7",
-    dialHour: 18.5,
-  },
-  night: {
-    sky: ["#0b1336", "#2d3f8f"],
-    hills: ["#4656b8", "#2f6aa8", "#563f9e", "#203f78", "#141d4c"],
-    sunLayers: ["#eef2ff", "#dce4ff", "#c3d0ff"],
-    cloud: "#8b98d8",
-    weatherLabel: "starry",
-    activeBlockId: "b8",
-    dialHour: 21.65,
-  },
+const SCENE_CONFIG: Record<SceneMode, ScenePalette & { weatherLabel: string; activeBlockId: string; dialHour: number }> = {
+  dawn: { ...PALETTES.dawn, weatherLabel: "crisp", activeBlockId: "b1", dialHour: 7.25 },
+  day: { ...PALETTES.day, weatherLabel: "clear", activeBlockId: "b4", dialHour: 13.25 },
+  dusk: { ...PALETTES.dusk, weatherLabel: "breezy", activeBlockId: "b7", dialHour: 18.5 },
+  night: { ...PALETTES.night, weatherLabel: "starry", activeBlockId: "b8", dialHour: 21.65 },
 };
 
 const SCENE_ICONS = { dawn: Sunrise, day: Sun, dusk: Sunset, night: Moon };
@@ -401,7 +359,7 @@ export function HeroScene() {
       onClick={onSceneClick}
       className="dl-light dl-hero @container relative flex min-h-[440px] cursor-pointer flex-col overflow-hidden rounded-[28px]"
     >
-      {/* Paper-Cut Layered Landscape SVG — matched to SmartDuke Bezier ridges */}
+      {/* Paper-cut landscape: layered SVG with Bezier ridges, behind the hero's text */}
       <svg
         viewBox="0 0 1396 640"
         preserveAspectRatio="xMidYMax slice"

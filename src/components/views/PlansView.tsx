@@ -476,7 +476,7 @@ export function PlansView() {
                     </g>
                   );
                 })}
-                {/* Cute start cottage matching SmartDuke */}
+                {/* Small cottage marking the start of the path */}
                 <g transform="translate(76, 282)">
                   <rect x="-15" y="14" width="30" height="22" rx="2" fill="#ffffff" />
                   <polygon points="-20,14 0,0 20,14" fill="#ff7854" />

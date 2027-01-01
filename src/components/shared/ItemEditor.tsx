@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import { Trash2, X } from "lucide-react";
+import { DEFAULT_TASK_LENGTH } from "@/lib/add";
 import { addDays, daysInMonth, fromKey, isDateKey } from "@/lib/dates";
 import {
   billLook, callEvery, CATEGORY_TONE, eventLength, freeStart, itemExists, longestMonth, readTags,
@@ -17,11 +18,13 @@ import { DrawerShell } from "./Drawers";
 const NAME: Record<ItemKind, string> = {
   bill: "bill", jar: "savings jar", birthday: "birthday", block: "time block", task: "task", event: "event",
   budget: "budget", member: "family member", contact: "contact", plant: "plant", goal: "goal", entry: "entry",
+  exercise: "exercise",
 };
 const NAME_HINT: Record<ItemKind, string> = {
   bill: "Rent, phone, gym…", jar: "New bike, holiday…", birthday: "Whose birthday?", block: "Deep work, gym, lunch…",
   task: "What needs doing?", event: "What is it?", budget: "", member: "Their name", contact: "Who do you want to call?",
   plant: "Give it a name", goal: "What do you want to reach?", entry: "Title",
+  exercise: "Squats, plank, push-ups…",
 };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const CATEGORIES = Object.keys(CATEGORY_TONE) as (keyof typeof CATEGORY_TONE)[];
@@ -38,6 +41,7 @@ const MOODS: ItemValues["entry"]["mood"][] = ["Rough", "Low", "Okay", "Good", "G
 const CALLS = [3, 7, 14, 21, 30, 60, 90];
 const WATERINGS = [1, 2, 3, 4, 5, 7, 10, 14, 21, 30];
 const everyText = (n: number) => (n === 1 ? "Every day" : n === 7 ? "Every week" : n % 7 === 0 && n < 30 ? `Every ${n / 7} weeks` : `Every ${n} days`);
+const SET_COUNTS = [1, 2, 3, 4, 5, 6];
 const TASK_LENGTHS = ["5m", "10m", "15m", "30m", "45m", "1h", "1h 30m", "2h"];
 
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
@@ -71,7 +75,7 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Reco
   if (kind === "task") {
     const t = [...state.tasks, ...state.laterTasks].find((x) => x.id === id);
     return {
-      name: t?.title ?? "", category: t?.category ?? "Work", duration: t?.duration ?? "15m",
+      name: t?.title ?? "", category: t?.category ?? "Work", duration: t?.duration ?? DEFAULT_TASK_LENGTH,
       date: t?.date && t.date > today ? t.date : today, note: t?.note ?? "", done: t?.done ? "yes" : "",
     };
   }
@@ -104,6 +108,10 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Reco
     const e = state.journalEntries.find((x) => x.id === id);
     return { name: e?.title ?? "", body: e?.body ?? "", mood: e?.mood ?? "Good", tags: e?.tags.join(", ") ?? "" };
   }
+  if (kind === "exercise") {
+    const e = state.exercises.find((x) => x.id === id);
+    return { name: e?.name ?? "", detail: e?.detail ?? "", sets: String(e?.sets.length ?? 3) };
+  }
   const at = freeStart([...state.blocks, ...todaysEvents(state.calendarEvents, today)], nowMin);
   return { name: "", category: "Work", time: formatClock(at), durationMin: "60", place: "" };
 }
@@ -126,6 +134,7 @@ function read({ kind, id }: Editing, f: Record<string, string>, today: string): 
   }
   if (!name) return "Give it a name first.";
   if (kind === "member") return { kind, id, values: { name, role: f.role.trim() } };
+  if (kind === "exercise") return { kind, id, values: { name, detail: f.detail.trim(), sets: Number(f.sets) } };
   if (kind === "goal") {
     return { kind, id, values: { title: name, tagline: f.tagline.trim(), tone: f.tone as ToneKey } };
   }
@@ -313,6 +322,19 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
           <Field label="Who they are">
             <input className="dl-input" maxLength={60} autoComplete="off" placeholder="Optional: Dad, sister, flatmate…" {...bind("role")} />
           </Field>
+        )}
+
+        {kind === "exercise" && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="How much">
+              <input className="dl-input" maxLength={60} autoComplete="off" placeholder="3 × 12 reps" {...bind("detail")} />
+            </Field>
+            <Field label="Sets">
+              <select className="dl-input cursor-pointer" {...bind("sets")}>
+                {withOwn(SET_COUNTS, Number(fields.sets)).map((n) => <option key={n}>{n}</option>)}
+              </select>
+            </Field>
+          </div>
         )}
 
         {kind === "contact" && (
