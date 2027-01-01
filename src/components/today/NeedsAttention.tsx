@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { BellRing, Cake, Check, Flower2, Phone, Plane, ReceiptText, Wrench } from "lucide-react";
 import { billDue } from "@/components/views/billDue";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import { EmptyLine } from "@/components/shared/EmptyLine";
 import { turnsLabel } from "@/lib/day";
 import { formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
@@ -191,7 +192,8 @@ export function NeedsAttention() {
   const total = open(main) + open(more);
 
   return (
-    <div className="dl-card p-5 md:p-6">
+    // With nothing to show it stays compact beside the habits
+    <div className={`dl-card p-5 md:p-6 ${rows.length ? "" : "self-start"}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--dl-soft-coral)] text-[var(--dl-coral)]">
@@ -199,11 +201,13 @@ export function NeedsAttention() {
           </span>
           <div>
             <h2 className="dl-label">Needs attention</h2>
-            <p className="text-[13px] text-[var(--dl-ink-2)]">
-              {total === 0
-                ? "All clear. Nothing is waiting on you."
-                : `${total} ${total === 1 ? "thing" : "things"} from Money, Family and Plans`}
-            </p>
+            {rows.length > 0 && (
+              <p className="text-[13px] text-[var(--dl-ink-2)]">
+                {total === 0
+                  ? "All clear. Nothing is waiting on you."
+                  : `${total} ${total === 1 ? "thing" : "things"} from Money, Family and Plans`}
+              </p>
+            )}
           </div>
         </div>
         {more.length > 0 && (
@@ -219,61 +223,65 @@ export function NeedsAttention() {
         )}
       </div>
 
-      <div className="mt-4 divide-y divide-[var(--dl-line)]">
-        {(expanded ? [...main, ...more] : main).map((row) => {
-          const Icon = row.icon;
-          return (
-            <div key={row.id} className="flex items-center justify-between gap-2 py-2.5">
-              <button
-                type="button"
-                onClick={() => setActiveView(row.view)}
-                className={`flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity cursor-pointer ${
-                  row.done ? "opacity-60" : ""
-                }`}
-              >
-                <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
-                  style={{
-                    background: `var(--dl-soft-${row.tone})`,
-                    color: `var(--dl-tone-${row.tone})`,
-                  }}
-                >
-                  <Icon className="h-4 w-4" />
-                </span>
-                <span className="min-w-0">
-                  <span
-                    className={`block truncate text-[14px] font-medium text-[var(--dl-ink)] ${
-                      row.done ? "line-through" : ""
-                    }`}
-                  >
-                    {row.title}
-                  </span>
-                  <span className="block truncate text-[12px] text-[var(--dl-ink-3)]">{row.sub}</span>
-                </span>
-              </button>
-              {row.action && (
+      {rows.length === 0 ? (
+        <EmptyLine className="mt-4">Nothing needs you right now.</EmptyLine>
+      ) : (
+        <div className="mt-4 divide-y divide-[var(--dl-line)]">
+          {(expanded ? [...main, ...more] : main).map((row) => {
+            const Icon = row.icon;
+            return (
+              <div key={row.id} className="flex items-center justify-between gap-2 py-2.5">
                 <button
                   type="button"
-                  aria-pressed={row.done}
-                  aria-label={`${row.action.label}: ${row.title}`}
-                  onClick={(e) => {
-                    setTicked((t) => ({ [row.id]: row.inDays, ...t }));
-                    row.action?.run(e);
-                  }}
-                  className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer active:scale-95 ${
-                    row.done
-                      ? "border-transparent bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]"
-                      : "border-[var(--dl-line)] bg-[var(--dl-surface)] text-[var(--dl-ink)] hover:border-[var(--dl-line-2)] hover:bg-[var(--dl-surface-2)]"
+                  onClick={() => setActiveView(row.view)}
+                  className={`flex min-w-0 flex-1 items-center gap-3 text-left transition-opacity cursor-pointer ${
+                    row.done ? "opacity-60" : ""
                   }`}
                 >
-                  <Check className="h-3 w-3" strokeWidth={2.5} />
-                  {row.action.label}
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
+                    style={{
+                      background: `var(--dl-soft-${row.tone})`,
+                      color: `var(--dl-tone-${row.tone})`,
+                    }}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span
+                      className={`block truncate text-[14px] font-medium text-[var(--dl-ink)] ${
+                        row.done ? "line-through" : ""
+                      }`}
+                    >
+                      {row.title}
+                    </span>
+                    <span className="block truncate text-[12px] text-[var(--dl-ink-3)]">{row.sub}</span>
+                  </span>
                 </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                {row.action && (
+                  <button
+                    type="button"
+                    aria-pressed={row.done}
+                    aria-label={`${row.action.label}: ${row.title}`}
+                    onClick={(e) => {
+                      setTicked((t) => ({ [row.id]: row.inDays, ...t }));
+                      row.action?.run(e);
+                    }}
+                    className={`inline-flex h-[30px] shrink-0 items-center gap-1.5 rounded-[10px] border px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer active:scale-95 ${
+                      row.done
+                        ? "border-transparent bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]"
+                        : "border-[var(--dl-line)] bg-[var(--dl-surface)] text-[var(--dl-ink)] hover:border-[var(--dl-line-2)] hover:bg-[var(--dl-surface-2)]"
+                    }`}
+                  >
+                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                    {row.action.label}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

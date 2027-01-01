@@ -103,21 +103,21 @@ describe("a fresh planner", () => {
 
   it("says plainly in Family what is not there", () => {
     const text = words(FamilyView, createEmptyState(TODAY));
-    for (const none of ["No shared chores yet.", "No birthdays added yet.", "No one to call yet.", "No plants yet.", "No jobs passed on yet", "Nothing on the chores list yet"]) {
+    for (const none of ["No whose-turn jobs yet.", "No birthdays added yet.", "No one to call yet.", "No plants yet.", "No jobs passed on yet", "Nothing on the chores list yet"]) {
       expect(text).toContain(none);
     }
     for (const claim of ["Tap Pass", "All done", "Tap a cake", "All caught up", "Everyone's had a drink", "leading", "Skip 3 days ahead", "Two days pass"]) {
       expect(text).not.toContain(claim);
     }
     // No bare "Whose turn" heading between the family and the birthdays
-    expect(text).toContain("0 up · 0 to do Birthdays");
+    expect(text).not.toContain("Whose turn Birthdays");
   });
 
   it("leaves the demo's wording alone", () => {
     const money = words(MoneyView, createInitialState(TODAY));
     for (const said of ["of all goals saved", "Next bill: Electricity", "a month · subscriptions"]) expect(money).toContain(said);
     const family = words(FamilyView, createInitialState(TODAY));
-    for (const said of ["Tap Pass when a job is done", "Tap a cake to light it", "Skip 3 days ahead", "Two days pass", "You are leading so far"]) {
+    for (const said of ["Tap Pass when a job is done", "Tap a cake to light it", "Skip 3 days ahead", "Two days pass", "You are leading this week"]) {
       expect(family).toContain(said);
     }
   });
@@ -186,14 +186,19 @@ describe("the sleep card before tonight's plan is set", () => {
   const demo = createInitialState(TODAY);
 
   it("shows the length of the times drawn, and that they are not set yet", () => {
-    for (const state of [rollTo(demo, "2026-12-28"), createEmptyState(TODAY)]) {
-      const text = words(HealthView, state);
-      expect(text).toContain("7h 30m 23:15 → 06:45");
-      expect(text).toContain("Wake 06:45 Not set yet");
-      expect(text).not.toContain("A bit short");
-      // The ring still counts nothing
-      expect(text).toContain("—");
-    }
+    const text = words(HealthView, rollTo(demo, "2026-12-28"));
+    expect(text).toContain("7h 30m 23:15 → 06:45");
+    expect(text).toContain("Wake 06:45 Not set yet");
+    expect(text).not.toContain("A bit short");
+    // The ring still counts nothing
+    expect(text).toContain("—");
+  });
+
+  it("shows no times to someone who never set any", () => {
+    const text = words(HealthView, createEmptyState(TODAY));
+    expect(text).toContain("No night set");
+    expect(text).toContain("Not set yet");
+    expect(text).not.toContain("23:15");
   });
 
   it("judges the plan once it is set", () => {

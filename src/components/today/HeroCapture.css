@@ -1,0 +1,208 @@
+/*
+ * The hero's controls. The hero is .dl-light, so the dark rules of the page pass
+ * it by: each surface here states its own dark colours.
+ */
+
+/* ---------- the box ---------- */
+.dl-capture {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 60px;
+  padding: 0 8px 0 22px;
+  border-radius: 999px;
+  background: #fff;
+  color: #0e1530;
+  box-shadow: 0 10px 30px -14px rgba(10, 16, 48, 0.6);
+}
+.dl-capture:focus-within { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 7px #3451e8; }
+.dl-capture[data-off] { opacity: 0.6; }
+.dl-capture-input {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  font-size: 16px; /* smaller, and iOS zooms in */
+  outline: none;
+}
+.dl-capture-input:focus-visible { outline: none; }
+.dl-capture-example {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  font-size: 16px;
+  color: #696f82;
+}
+.dl-capture-example > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dl-capture-swap { animation: dl-capture-swap 0.35s cubic-bezier(0.23, 1, 0.32, 1) backwards; }
+@keyframes dl-capture-swap {
+  from { opacity: 0; transform: translateY(12px); }
+}
+.dl-capture-send {
+  display: flex;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: #3451e8;
+  color: #fff;
+  cursor: pointer;
+  transition: opacity 0.15s ease-out, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dl-capture-send:active { transform: scale(0.95); }
+@starting-style {
+  .dl-capture-send { opacity: 0; transform: scale(0.9); }
+}
+
+/* ---------- chips ---------- */
+.dl-above { position: absolute; z-index: 20; right: 0; bottom: 100%; left: 0; }
+.dl-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.dl-cchip {
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #0e1530;
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.dl-cchip[data-needs] { background: #fff3d1; color: #6b4600; }
+.dl-cchip-act { min-height: 32px; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.45); background: rgba(11, 16, 48, 0.55); color: #fff; }
+.dl-cchip-act[aria-pressed="true"] { background: #3451e8; }
+
+/* ---------- the added bar ---------- */
+.dl-added {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 4px 6px 4px 18px;
+  min-height: 48px;
+  border-radius: 24px;
+  background: #fff;
+  color: #0e1530;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px -14px rgba(10, 16, 48, 0.6);
+  transition: opacity 0.2s ease-out, transform 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@starting-style {
+  .dl-added { opacity: 0; transform: translateY(8px); }
+}
+.dl-added-act { min-width: 52px; min-height: 40px; padding: 0 10px; border-radius: 999px; color: #3451e8; cursor: pointer; }
+.dl-added-act:hover { background: #e8ecff; }
+
+/* ---------- close the day ---------- */
+.dl-close-day {
+  display: inline-flex;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(11, 16, 48, 0.45);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  transition: background-color 0.15s ease, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dl-close-day:hover { background: rgba(11, 16, 48, 0.65); }
+.dl-close-day:active { transform: scale(0.97); }
+@media (min-width: 640px) {
+  .dl-close-day { width: auto; padding: 0 22px; }
+}
+
+/* ---------- the scene menu ---------- */
+.dl-scene-menu {
+  position: absolute;
+  z-index: 30;
+  top: 68px; /* below the pill, from the hero's own padding on a phone */
+  right: 12px;
+  width: min(300px, calc(100% - 24px));
+  padding: 6px 8px 8px;
+  border-radius: 20px;
+  background: #fff;
+  color: #0e1530;
+  box-shadow: 0 18px 44px -18px rgba(10, 16, 48, 0.65);
+  cursor: auto;
+  transform-origin: top right;
+  transition: opacity 0.16s ease-out, transform 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+}
+@starting-style {
+  .dl-scene-menu { opacity: 0; transform: scale(0.96); }
+}
+@media (min-width: 640px) {
+  .dl-scene-menu { top: calc(100% + 8px); right: auto; left: 0; width: 300px; transform-origin: top left; }
+}
+.dl-scene-head { padding: 6px 4px 4px; font-size: 11px; font-weight: 600; color: #4a5272; }
+.dl-scene-item {
+  display: flex;
+  min-width: 0;
+  min-height: 48px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dl-scene-item:hover, .dl-scene-item:focus-visible { background: #e8ecff; }
+.dl-scene-item:focus-visible { outline: 2px solid #3451e8; outline-offset: -2px; }
+.dl-scene-item[aria-checked="true"] { background: #3451e8; color: #fff; }
+
+/* ---------- dark ---------- */
+.dl[data-theme="dark"] :is(.dl-capture, .dl-added, .dl-scene-menu) {
+  background: #171d36;
+  color: #eef0f8;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 14px 34px -14px rgba(0, 0, 0, 0.8);
+}
+.dl[data-theme="dark"] .dl-capture:focus-within { outline-color: #8ea0ff; box-shadow: 0 0 0 7px rgba(11, 16, 48, 0.7); }
+.dl[data-theme="dark"] .dl-capture-example { color: #a4abc6; }
+.dl[data-theme="dark"] .dl-capture-send { background: #5f78ff; }
+.dl[data-theme="dark"] .dl-cchip { background: #171d36; color: #eef0f8; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.dl[data-theme="dark"] .dl-cchip[data-needs] { background: #3a2c08; color: #ffd873; }
+.dl[data-theme="dark"] .dl-cchip-act[aria-pressed="true"] { background: #4a63f0; color: #fff; }
+.dl[data-theme="dark"] .dl-added-act { color: #a9b8ff; }
+.dl[data-theme="dark"] .dl-added-act:hover { background: #262f55; }
+.dl[data-theme="dark"] .dl-scene-head { color: #a4abc6; }
+.dl[data-theme="dark"] :is(.dl-scene-item:hover, .dl-scene-item:focus-visible) { background: #262f55; }
+.dl[data-theme="dark"] .dl-scene-item[aria-checked="true"] { background: #4a63f0; color: #fff; }
+.dl[data-theme="dark"] .dl-close-day { background: rgba(6, 9, 28, 0.6); border-color: rgba(255, 255, 255, 0.18); }
+.dl[data-theme="dark"] .dl-close-day:hover { background: rgba(6, 9, 28, 0.8); }
+
+/* Two columns start at 600px here, so the sun keeps its own place from there up */
+@container (600px <= width < 720px) {
+  .dl-hero .dl-hero-orb { transform: translate(var(--sun-x), var(--sun-y)); }
+}
+
+/*
+ * A short phone: the box's row ends above the floating + and Notes buttons.
+ * !important because Tailwind's utilities would otherwise win.
+ */
+@media (max-width: 639px) and (max-height: 700px) {
+  .dl-hero-grid { row-gap: 12px !important; padding-block: 16px !important; }
+  .dl-dial { max-width: 162px !important; }
+  /* A wider, tighter middle, so the readout still fits the smaller ring */
+  .dl-dial-centre { inset: 18% !important; padding-inline: 6px !important; }
+  .dl-dial-centre span { font-size: 11px !important; line-height: 1.2 !important; }
+  .dl-dial-centre .dl-dial-main { margin-top: 2px !important; font-size: 22px !important; line-height: 1 !important; }
+  .dl-dial-centre .h-1 { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-capture-swap { animation: none; }
+  .dl-capture-send, .dl-added, .dl-scene-menu, .dl-close-day { transition: none; }
+  .dl-capture-send:active, .dl-close-day:active { transform: none; }
+}

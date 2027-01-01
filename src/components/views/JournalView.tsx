@@ -155,7 +155,7 @@ export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) 
 };
 
 export function JournalView() {
-  const { state, owner, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, setEditing: openForm, todayKey } = usePlanner();
+  const { state, owner, demo, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, setEditing: openForm, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
@@ -163,8 +163,8 @@ export function JournalView() {
   const firstOffset = firstDayOffset(todayKey, state.days);
   const offset = Math.min(0, diffDays(todayKey, shownKey));
 
-  /** The day the demo was made, if this planner began as one. */
-  const made = demoDay(state);
+  /** The day the demo was made: only the demo itself shows the moods that came with it. */
+  const made = demo ? demoDay(state) : null;
 
   /** 0 not logged, 1 rough to 5 great. Records win over the demo pixels. */
   const levelAt = (key: string) => {
@@ -536,7 +536,7 @@ function MoodChart({
           sub="Hover the line. Tap a day to open it."
         />
         <div className="grid shrink-0 grid-cols-2 gap-2 sm:w-[220px]">
-          <StatTile tone="sky" label="Average" value={<CountUp value={average} format={(n) => n.toFixed(1)} />} />
+          <StatTile tone="sky" label="Average" value={logged.length ? <CountUp value={average} format={(n) => n.toFixed(1)} /> : "–"} />
           <StatTile tone="green" label="Good days" value={<CountUp value={logged.filter((d) => d.level >= 4).length} />} />
         </div>
       </div>

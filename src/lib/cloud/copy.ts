@@ -5,6 +5,7 @@
  * took the difference for edits made here.
  */
 import { isDateKey } from "../dates";
+import type { Mark } from "../lead";
 import { loadState, readStickyCopy, saveState, saveStickyCopy, STORAGE_KEY, type Store } from "../persist";
 import type { PlannerState } from "../types";
 import { merge3, type Doc, type Docs } from "./merge";
@@ -62,9 +63,8 @@ interface Record_ extends Meta {
   state: Record<string, unknown>;
 }
 
-function readRecord(store: Store, uid: string): Record_ | null {
+function readRecord(store: Store, uid: string, raw = store.getItem(userKey(uid))): Record_ | null {
   const key = userKey(uid);
-  const raw = store.getItem(key);
   if (raw === null) return null;
   const value = json(raw);
   if (isObj(value) && isObj(value.state) && isObj(value.base)) return value as unknown as Record_;
@@ -116,10 +116,11 @@ function stickyBeside(store: Store, key: string, now: Doc | undefined) {
 
 /**
  * This user's copy, or null. Also takes over what is stored as agreed, so call
- * it only when its planner is the one about to go on screen.
+ * it only when its planner is the one about to go on screen. `raw` is the copy as
+ * another window handed it over, which storage may not show yet.
  */
-export function readUserCopy(store: Store, uid: string, todayKey: string): PlannerState | null {
-  const found = readRecord(store, uid);
+export function readUserCopy(store: Store, uid: string, todayKey: string, raw?: string | null): PlannerState | null {
+  const found = readRecord(store, uid, raw ?? undefined);
   if (!found) return null;
   const key = userKey(uid);
   const beside = found.state.sticky === undefined && stickyBeside(store, key, found.base["data/sticky"]);
@@ -137,9 +138,27 @@ export function readUserCopy(store: Store, uid: string, todayKey: string): Plann
   return loaded.state;
 }
 
-function put(store: Store, uid: string, state: PlannerState, meta: Meta) {
+/** The planner in a stored copy, without taking over what is agreed with the server. */
+export function readUserPlanner(raw: string, todayKey: string): PlannerState | null {
+  const value = json(raw);
+  if (!isObj(value) || !isObj(value.state)) return null;
+  const state = JSON.stringify(value.state);
+  const key = userKey("");
+  return loadState({ getItem: (k) => (k === key ? state : null), setItem() {} }, todayKey, key).state;
+}
+
+/** One stored value. The mark goes first, where `markOf` finds it without reading the rest. */
+const whole = (state: PlannerState, meta: Meta, mark?: Mark) => ({ ...(mark && { mark }), state, ...meta });
+
+/** A planner as it is stored, a guest's or a user's, to hand over to another window. */
+export function recordOf(store: Store, key: string, state: PlannerState, mark: Mark): string {
+  const uid = ownerOf(key);
+  return JSON.stringify(uid ? whole(state, metaOf(store, uid), mark) : { mark, ...state });
+}
+
+function put(store: Store, uid: string, state: PlannerState, meta: Meta, mark?: Mark) {
   const key = userKey(uid);
-  if (!saveState(store, { state, ...meta } as never, key)) return false;
+  if (!saveState(store, whole(state, meta, mark) as never, key)) return false;
   saveStickyCopy(store, key, state, meta.base["data/sticky"]);
   const drop = (store as Partial<Storage>).removeItem?.bind(store);
   drop?.(`${key}:base`);
@@ -151,10 +170,10 @@ function put(store: Store, uid: string, state: PlannerState, meta: Meta) {
  * Saves the planner with what has been agreed. False when storage refuses, and
  * when the copy is gone: signed out, perhaps in another tab, it stays gone.
  */
-export function saveUserState(store: Store, uid: string, state: PlannerState): boolean {
+export function saveUserState(store: Store, uid: string, state: PlannerState, mark?: Mark): boolean {
   try {
     if (store.getItem(userKey(uid)) === null) return false;
-    return put(store, uid, state, metaOf(store, uid));
+    return put(store, uid, state, metaOf(store, uid), mark);
   } catch {
     return false;
   }

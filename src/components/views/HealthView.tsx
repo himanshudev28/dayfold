@@ -8,6 +8,7 @@ import {
   Dumbbell,
   Footprints,
   Moon,
+  Pencil,
   Plus,
   ShoppingBasket,
   Sun,
@@ -18,10 +19,12 @@ import {
 } from "lucide-react";
 import { WEEKDAY_SHORT, addDays, weekdayIndex } from "@/lib/dates";
 import { recordFor, weekRecords } from "@/lib/day";
+import { shownExercises } from "@/lib/exercises";
 import { usePlanner } from "@/lib/store";
 import type { ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CARD, CardHead, CountUp, PageHead, ViewRoot } from "@/components/shared/Drawers";
+import { EmptyLine } from "@/components/shared/EmptyLine";
 
 const MUSCLES: { name: string; tone: ToneKey }[] = [
   { name: "Shoulders", tone: "sun" },
@@ -116,6 +119,8 @@ export function HealthView() {
     showToast,
     todayKey,
     setPlannedMeals,
+    setEditing,
+    demo,
   } = usePlanner();
 
   const [muscle, setMuscle] = useState<string | null>(null);
@@ -129,6 +134,10 @@ export function HealthView() {
   const [restLeft, setRestLeft] = useState(0);
   const [slosh, setSlosh] = useState(0);
   const [waterReminderDismissed, setWaterReminderDismissed] = useState(false);
+  // Times moved on an account with no night yet, held until both are the person's own
+  const [draft, setDraft] = useState<{ bed?: number; wake?: number }>({});
+  // Unticking the only set ever ticked must not take the routine off the screen
+  const [keepRoutine, setKeepRoutine] = useState(false);
   const sleepRef = useRef<SVGSVGElement>(null);
   const knobHeld = useRef(false);
 
@@ -169,13 +178,31 @@ export function HealthView() {
     return () => clearTimeout(t);
   }, [slosh]);
 
-  const totalSets = state.exercises.reduce((s, e) => s + e.sets.length, 0);
-  const doneSets = state.exercises.reduce((s, e) => s + e.sets.filter(Boolean).length, 0);
+  const exercises = shownExercises(state, demo || keepRoutine);
+  const totalSets = exercises.reduce((s, e) => s + e.sets.length, 0);
+  const doneSets = exercises.reduce((s, e) => s + e.sets.filter(Boolean).length, 0);
+  // The figure is only as good as the muscles the exercises name
+  const showMuscles = exercises.some((e) => e.muscles.length > 0);
+  const addExercise = () => setEditing({ kind: "exercise" });
   // The dial starts from the last times set; they count only once set today
   const sleptToday = state.sleepSetOn === todayKey;
-  const planMin = (1440 - state.sleepBedMin + state.sleepWakeMin) % 1440;
+  // Only this device may know the latest times, so the records are asked too
+  const lastNight = sleptToday
+    ? undefined
+    : Object.values(state.days)
+        .filter((d) => d.date < todayKey && d.sleepBedMin !== null && d.sleepWakeMin !== null)
+        .sort((a, b) => b.date.localeCompare(a.date))[0];
+  // Until someone has set a night, the times the planner starts with are not shown as theirs
+  const nightSet = demo || sleptToday || lastNight !== undefined;
+  const drafted = !nightSet && (draft.bed !== undefined || draft.wake !== undefined);
+  const bedMin = demo ? state.sleepBedMin : lastNight?.sleepBedMin ?? (nightSet ? undefined : draft.bed) ?? state.sleepBedMin;
+  const wakeMin = demo ? state.sleepWakeMin : lastNight?.sleepWakeMin ?? (nightSet ? undefined : draft.wake) ?? state.sleepWakeMin;
+  const planMin = (1440 - bedMin + wakeMin) % 1440;
   const sleepMin = sleptToday ? planMin : 0;
   const stepFrac = Math.min(1, state.steps / state.stepsGoal);
+
+  // The goal line sits four fifths of the way up
+  const barPct = (steps: number) => Math.min(100, Math.max(3, (steps / state.stepsGoal) * 80));
 
   const todayIdx = weekdayIndex(todayKey);
   const records = weekRecords(state);
@@ -205,10 +232,10 @@ export function HealthView() {
   const goodNights = sleepPoints.filter((p) => p.h >= 7).length;
 
   const trainedWhen = (name: string) => {
-    const ids = state.exercises.filter((e) => e.muscles.includes(name)).map((e) => e.id);
+    const ids = exercises.filter((e) => e.muscles.includes(name)).map((e) => e.id);
     const trained = WEEKDAY_SHORT.flatMap((day, i) => {
       if (i === todayIdx) {
-        return state.exercises.some((e) => ids.includes(e.id) && e.sets.some(Boolean)) ? ["today"] : [];
+        return exercises.some((e) => ids.includes(e.id) && e.sets.some(Boolean)) ? ["today"] : [];
       }
       return ids.some((id) => records[i]?.exerciseSets[id]?.some(Boolean)) ? [day] : [];
     });
@@ -218,7 +245,9 @@ export function HealthView() {
   const rings: { name: string; label: string; frac: number; tone: ToneKey; color: string; icon: typeof Droplet }[] = [
     { name: "Water", label: `${state.waterGlasses}/${state.waterGoal}`, frac: Math.min(1, state.waterGlasses / state.waterGoal), tone: "sky", color: "#1d8fe1", icon: Droplet },
     { name: "Steps", label: `${(state.steps / 1000).toFixed(1)}k`, frac: stepFrac, tone: "green", color: "#0e9f6e", icon: Footprints },
-    { name: "Gym", label: `${doneSets}/${totalSets}`, frac: doneSets / Math.max(1, totalSets), tone: "coral", color: "#e5486a", icon: Dumbbell },
+    ...(demo
+      ? [{ name: "Gym", label: `${doneSets}/${totalSets}`, frac: doneSets / Math.max(1, totalSets), tone: "coral" as const, color: "#e5486a", icon: Dumbbell }]
+      : []),
     { name: "Sleep", label: sleptToday ? `${(sleepMin / 60).toFixed(1)}h` : "—", frac: Math.min(1, sleepMin / 480), tone: "violet", color: "#7c5cff", icon: Moon },
   ];
   const ringsPct = Math.round((rings.reduce((s, r) => s + r.frac, 0) / rings.length) * 100);
@@ -253,14 +282,17 @@ export function HealthView() {
   }, [stepFrac]);
 
   /* Sleep dial */
-  const bedPt = polar(DIAL.cx, DIAL.cy, DIAL.r, dialAngle(state.sleepBedMin));
-  const wakePt = polar(DIAL.cx, DIAL.cy, DIAL.r, dialAngle(state.sleepWakeMin));
+  const bedPt = polar(DIAL.cx, DIAL.cy, DIAL.r, dialAngle(bedMin));
+  const wakePt = polar(DIAL.cx, DIAL.cy, DIAL.r, dialAngle(wakeMin));
 
   const setKnobTo = (which: "bed" | "wake", rawMin: number) => {
     const m = Math.max(DIAL.from, Math.min(DIAL.to, Math.round(rawMin / 15) * 15));
     // The moon always stays at least an hour before the sun
-    if (which === "bed") setSleepTimes(Math.min(m, dialMin(state.sleepWakeMin) - 60) % 1440, state.sleepWakeMin);
-    else setSleepTimes(state.sleepBedMin, Math.max(m, dialMin(state.sleepBedMin) + 60) % 1440);
+    const time = (which === "bed" ? Math.min(m, dialMin(wakeMin) - 60) : Math.max(m, dialMin(bedMin) + 60)) % 1440;
+    const next = { ...draft, [which]: time };
+    // A first night counts once both times were moved, never one of them with a built-in one
+    if (!nightSet && (next.bed === undefined || next.wake === undefined)) setDraft(next);
+    else setSleepTimes(which === "bed" ? time : bedMin, which === "wake" ? time : wakeMin);
   };
 
   const onDialMove = (e: React.PointerEvent) => {
@@ -282,7 +314,7 @@ export function HealthView() {
     "aria-valuemin": DIAL.from,
     "aria-valuemax": DIAL.to,
     "aria-valuenow": dialMin(value),
-    "aria-valuetext": formatHHMM(value),
+    "aria-valuetext": nightSet || drafted ? formatHHMM(value) : "Not set",
     className: "dl-knob",
     style: { cursor: knob === which ? "grabbing" : "grab" } as React.CSSProperties,
     onPointerDown: (e: React.PointerEvent<SVGGElement>) => {
@@ -541,7 +573,11 @@ export function HealthView() {
             icon={Dumbbell}
             tone="coral"
             title="Gym"
-            sub={wrapped(`Upper body + core · ${doneSets} of ${totalSets} sets`)}
+            sub={wrapped(
+              exercises.length
+                ? `${demo ? "Upper body + core · " : ""}${doneSets} of ${totalSets} sets`
+                : "Your exercises, ticked off set by set",
+            )}
             right={
               <AnimatePresence mode="wait" initial={false}>
                 {restLeft > 0 ? (
@@ -586,7 +622,7 @@ export function HealthView() {
                       <X className="h-3.5 w-3.5" />
                     </button>
                   </motion.div>
-                ) : (
+                ) : exercises.length > 0 && (
                   <motion.span
                     key="hint"
                     initial={{ opacity: 0 }}
@@ -602,163 +638,197 @@ export function HealthView() {
               </AnimatePresence>
             }
           />
-          <div className="mb-4 h-2 overflow-hidden rounded-full bg-[var(--dl-surface-2)]">
-            <div
-              className="h-full rounded-full transition-[width] duration-700"
-              style={{
-                width: `${(doneSets / Math.max(1, totalSets)) * 100}%`,
-                background: "linear-gradient(90deg, #ff8fa6, #e5486a)",
-              }}
-            />
-          </div>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-[minmax(0,1fr)_180px]">
-            <div className="divide-y divide-[var(--dl-line)]">
-              {state.exercises.map((ex, idx) => {
-                const allDone = ex.sets.every(Boolean);
-                // The fifth exercise trains legs, which are blue everywhere else on this card
-                const tone: ToneKey = ex.muscles[0] === "Legs" ? "blue" : ex.tone;
-                return (
-                  <div key={ex.id} className="flex min-h-[64px] items-center gap-3 py-2.5">
-                    <span
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] text-[13px] font-bold"
-                      style={{ background: `var(--dl-soft-${tone})`, color: `var(--dl-tone-${tone})` }}
-                    >
-                      {allDone ? <Check className="h-4 w-4" strokeWidth={3} /> : idx + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`text-[14px] font-semibold ${
-                          allDone ? "text-[var(--dl-ink-3)] line-through" : ""
-                        }`}
+          {exercises.length > 0 && (
+            <div className="mb-4 h-2 overflow-hidden rounded-full bg-[var(--dl-surface-2)]">
+              <div
+                className="h-full rounded-full transition-[width] duration-700"
+                style={{
+                  width: `${(doneSets / Math.max(1, totalSets)) * 100}%`,
+                  background: "linear-gradient(90deg, #ff8fa6, #e5486a)",
+                }}
+              />
+            </div>
+          )}
+          <div className={`grid grid-cols-[minmax(0,1fr)] gap-5 ${showMuscles ? "md:grid-cols-[minmax(0,1fr)_180px]" : ""} ${
+            // Beside the tall water card, an empty one keeps its line in the middle
+            exercises.length ? "" : "my-auto"
+          }`}>
+            <div>
+              <div className="divide-y divide-[var(--dl-line)]">
+                {exercises.map((ex, idx) => {
+                  const allDone = ex.sets.every(Boolean);
+                  // The fifth exercise trains legs, which are blue everywhere else on this card
+                  const tone: ToneKey = ex.muscles[0] === "Legs" ? "blue" : ex.tone;
+                  return (
+                    <div key={ex.id} className="flex min-h-[64px] items-center gap-3 py-2.5">
+                      <span
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] text-[13px] font-bold"
+                        style={{ background: `var(--dl-soft-${tone})`, color: `var(--dl-tone-${tone})` }}
                       >
-                        {ex.name}
-                      </p>
-                      <p className="text-[12px] text-[var(--dl-ink-3)]">{ex.detail}</p>
-                    </div>
-                    <div className="flex shrink-0 gap-1.5">
-                      {ex.sets.map((done, s) => (
-                        <motion.button
-                          key={s}
-                          type="button"
-                          aria-pressed={done}
-                          aria-label={`${ex.name} set ${s + 1}${done ? " done" : ""}`}
-                          whileHover={{ scale: 1.12 }}
-                          whileTap={{ scale: 0.85 }}
-                          onClick={(e) => {
-                            toggleExerciseSet(ex.id, s);
-                            if (done) return;
-                            // One set is a few sparks; the last one of an exercise names it
-                            if (ex.sets.every((on, i) => on || i === s)) triggerBurst(e, `${ex.name} done!`, 760);
-                            else triggerBurst(e, "", 760, 8);
-                            setRestLeft(REST_SECONDS);
-                          }}
-                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 text-[11px] font-bold transition-colors"
-                          style={
-                            done
-                              ? { borderColor: `var(--dl-tone-${tone})`, background: `var(--dl-tone-${tone})`, color: "var(--dl-on-tone)" }
-                              : { borderColor: "var(--dl-line-2)", background: "var(--dl-surface)", color: "var(--dl-ink-3)" }
-                          }
+                        {allDone ? <Check className="h-4 w-4" strokeWidth={3} /> : idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Edit ${ex.name}`}
+                        aria-describedby={`ex-detail-${ex.id}`}
+                        title="Edit or delete"
+                        onClick={() => setEditing({ kind: "exercise", id: ex.id })}
+                        className="group min-h-[44px] min-w-0 flex-1 cursor-pointer rounded-xl text-left break-words"
+                      >
+                        <span
+                          className={`block text-[14px] font-semibold ${
+                            allDone ? "text-[var(--dl-ink-3)] line-through" : ""
+                          }`}
                         >
-                          {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : s + 1}
-                        </motion.button>
-                      ))}
+                          {ex.name}
+                          <Pencil
+                            aria-hidden="true"
+                            className="ml-1.5 inline h-3 w-3 text-[var(--dl-ink-3)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-70"
+                          />
+                        </span>
+                        <span id={`ex-detail-${ex.id}`} className="block text-[12px] text-[var(--dl-ink-3)]">
+                          {ex.detail}
+                        </span>
+                      </button>
+                      <div className="flex max-w-[104px] shrink-0 flex-wrap justify-end gap-1.5 sm:max-w-none">
+                        {ex.sets.map((done, s) => (
+                          <motion.button
+                            key={s}
+                            type="button"
+                            aria-pressed={done}
+                            aria-label={`${ex.name} set ${s + 1}${done ? " done" : ""}`}
+                            whileHover={{ scale: 1.12 }}
+                            whileTap={{ scale: 0.85 }}
+                            onClick={(e) => {
+                              toggleExerciseSet(ex.id, s);
+                              if (done) {
+                                // Only when nothing is hidden right now
+                                if (exercises === state.exercises) setKeepRoutine(true);
+                                return;
+                              }
+                              // One set is a few sparks; the last one of an exercise names it
+                              if (ex.sets.every((on, i) => on || i === s)) triggerBurst(e, `${ex.name} done!`, 760);
+                              else triggerBurst(e, "", 760, 8);
+                              setRestLeft(REST_SECONDS);
+                            }}
+                            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 text-[11px] font-bold transition-colors"
+                            style={
+                              done
+                                ? { borderColor: `var(--dl-tone-${tone})`, background: `var(--dl-tone-${tone})`, color: "var(--dl-on-tone)" }
+                                : { borderColor: "var(--dl-line-2)", background: "var(--dl-surface)", color: "var(--dl-ink-3)" }
+                            }
+                          >
+                            {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : s + 1}
+                          </motion.button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+              {exercises.length ? (
+                <button type="button" onClick={addExercise} className="dl-btn dl-btn-ghost dl-btn-sm mt-3 pointer-coarse:min-h-[44px]">
+                  <Plus className="h-3.5 w-3.5" />
+                  Add exercise
+                </button>
+              ) : (
+                <EmptyLine action={{ label: "Add exercise", onClick: addExercise }}>No routine yet</EmptyLine>
+              )}
             </div>
 
-            <div
-              className="rounded-3xl bg-[var(--dl-surface-2)] p-3"
-              onMouseLeave={() => {
-                setMuscle(null);
-                setMuscleAt(null);
-              }}
-            >
-              <p className="dl-eyebrow mb-1 text-center">This week</p>
+            {showMuscles && (
               <div
-                className="relative mx-auto w-[180px]"
-                onPointerMove={(e) => {
-                  const box = e.currentTarget.getBoundingClientRect();
-                  setMuscleAt({ x: e.clientX - box.left, y: e.clientY - box.top });
-                }}
-                onPointerLeave={() => {
+                className="rounded-3xl bg-[var(--dl-surface-2)] p-3"
+                onMouseLeave={() => {
                   setMuscle(null);
                   setMuscleAt(null);
                 }}
               >
-                <svg viewBox="0 0 180 330" className="block w-full" role="img" aria-label="Muscles trained this week">
-                  <g className="hl-body" fill="var(--dl-surface-2)" stroke="var(--dl-line-2)" strokeWidth="1.5">
-                    <circle cx="90" cy="38" r="22" />
-                    <rect x="80" y="58" width="20" height="14" rx="4" />
-                    <path d="M50 80 Q90 66 130 80 L128 190 Q90 200 52 190 Z" />
-                  </g>
-                  <g fill="var(--dl-tone-sky)" {...muscleGroup("Upper back")}>
-                    <path d="M70 72 Q90 62 110 72 L104 82 Q90 78 76 82 Z" />
-                  </g>
-                  <g fill="var(--dl-tone-sun)" {...muscleGroup("Shoulders")}>
-                    <circle cx="52" cy="90" r="14" />
-                    <circle cx="128" cy="90" r="14" />
-                  </g>
-                  <g fill="var(--dl-tone-coral)" {...muscleGroup("Chest")}>
-                    <rect x="62" y="86" width="26" height="32" rx="10" />
-                    <rect x="92" y="86" width="26" height="32" rx="10" />
-                  </g>
-                  <g fill="var(--dl-tone-violet)" {...muscleGroup("Arms")}>
-                    <rect x="34" y="104" width="15" height="58" rx="7.5" />
-                    <rect x="131" y="104" width="15" height="58" rx="7.5" />
-                    <rect x="29" y="166" width="13" height="52" rx="6.5" />
-                    <rect x="138" y="166" width="13" height="52" rx="6.5" />
-                  </g>
-                  <g fill="var(--dl-tone-green)" {...muscleGroup("Core")}>
-                    <rect x="68" y="122" width="44" height="64" rx="12" />
-                  </g>
-                  <g fill="var(--dl-tone-blue)" {...muscleGroup("Legs")}>
-                    <rect x="64" y="196" width="24" height="72" rx="12" />
-                    <rect x="92" y="196" width="24" height="72" rx="12" />
-                    <rect x="67" y="274" width="18" height="48" rx="9" />
-                    <rect x="95" y="274" width="18" height="48" rx="9" />
-                  </g>
-                  <path
-                    d="M90 126 L90 182 M72 144 L108 144 M72 162 L108 162"
-                    stroke="#ffffff"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    opacity="0.7"
-                    pointerEvents="none"
-                  />
-                </svg>
-                {muscle && muscleAt && (
-                  // The caption below says the same to a screen reader
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute z-10 w-max max-w-[190px] -translate-x-1/2 -translate-y-full rounded-full px-3 py-1 text-center text-[11px] font-semibold text-white shadow-lg"
-                    style={{
-                      left: Math.min(110, Math.max(70, muscleAt.x)),
-                      top: muscleAt.y - 10,
-                      background: "var(--dl-solid)",
-                    }}
-                  >
-                    {trainedWhen(muscle)}
-                  </span>
-                )}
+                <p className="dl-eyebrow mb-1 text-center">This week</p>
+                <div
+                  className="relative mx-auto w-[180px]"
+                  onPointerMove={(e) => {
+                    const box = e.currentTarget.getBoundingClientRect();
+                    setMuscleAt({ x: e.clientX - box.left, y: e.clientY - box.top });
+                  }}
+                  onPointerLeave={() => {
+                    setMuscle(null);
+                    setMuscleAt(null);
+                  }}
+                >
+                  <svg viewBox="0 0 180 330" className="block w-full" role="img" aria-label="Muscles trained this week">
+                    <g className="hl-body" fill="var(--dl-surface-2)" stroke="var(--dl-line-2)" strokeWidth="1.5">
+                      <circle cx="90" cy="38" r="22" />
+                      <rect x="80" y="58" width="20" height="14" rx="4" />
+                      <path d="M50 80 Q90 66 130 80 L128 190 Q90 200 52 190 Z" />
+                    </g>
+                    <g fill="var(--dl-tone-sky)" {...muscleGroup("Upper back")}>
+                      <path d="M70 72 Q90 62 110 72 L104 82 Q90 78 76 82 Z" />
+                    </g>
+                    <g fill="var(--dl-tone-sun)" {...muscleGroup("Shoulders")}>
+                      <circle cx="52" cy="90" r="14" />
+                      <circle cx="128" cy="90" r="14" />
+                    </g>
+                    <g fill="var(--dl-tone-coral)" {...muscleGroup("Chest")}>
+                      <rect x="62" y="86" width="26" height="32" rx="10" />
+                      <rect x="92" y="86" width="26" height="32" rx="10" />
+                    </g>
+                    <g fill="var(--dl-tone-violet)" {...muscleGroup("Arms")}>
+                      <rect x="34" y="104" width="15" height="58" rx="7.5" />
+                      <rect x="131" y="104" width="15" height="58" rx="7.5" />
+                      <rect x="29" y="166" width="13" height="52" rx="6.5" />
+                      <rect x="138" y="166" width="13" height="52" rx="6.5" />
+                    </g>
+                    <g fill="var(--dl-tone-green)" {...muscleGroup("Core")}>
+                      <rect x="68" y="122" width="44" height="64" rx="12" />
+                    </g>
+                    <g fill="var(--dl-tone-blue)" {...muscleGroup("Legs")}>
+                      <rect x="64" y="196" width="24" height="72" rx="12" />
+                      <rect x="92" y="196" width="24" height="72" rx="12" />
+                      <rect x="67" y="274" width="18" height="48" rx="9" />
+                      <rect x="95" y="274" width="18" height="48" rx="9" />
+                    </g>
+                    <path
+                      d="M90 126 L90 182 M72 144 L108 144 M72 162 L108 162"
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      opacity="0.7"
+                      pointerEvents="none"
+                    />
+                  </svg>
+                  {muscle && muscleAt && (
+                    // The caption below says the same to a screen reader
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute z-10 w-max max-w-[190px] -translate-x-1/2 -translate-y-full rounded-full px-3 py-1 text-center text-[11px] font-semibold text-white shadow-lg"
+                      style={{
+                        left: Math.min(110, Math.max(70, muscleAt.x)),
+                        top: muscleAt.y - 10,
+                        background: "var(--dl-solid)",
+                      }}
+                    >
+                      {trainedWhen(muscle)}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 flex flex-wrap justify-center gap-1">
+                  {MUSCLES.map((m) => (
+                    <span
+                      key={m.name}
+                      className="dl-chip cursor-default"
+                      onMouseEnter={() => setMuscle(m.name)}
+                      style={{ background: `var(--dl-soft-${m.tone})`, color: `var(--dl-tone-${m.tone})` }}
+                    >
+                      {m.name}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2 text-center text-[11.5px] text-[var(--dl-ink-3)]">
+                  {muscle ? trainedWhen(muscle) : "Hover a muscle to see when"}
+                </p>
               </div>
-              <div className="mt-2 flex flex-wrap justify-center gap-1">
-                {MUSCLES.map((m) => (
-                  <span
-                    key={m.name}
-                    className="dl-chip cursor-default"
-                    onMouseEnter={() => setMuscle(m.name)}
-                    style={{ background: `var(--dl-soft-${m.tone})`, color: `var(--dl-tone-${m.tone})` }}
-                  >
-                    {m.name}
-                  </span>
-                ))}
-              </div>
-              <p className="mt-2 text-center text-[11.5px] text-[var(--dl-ink-3)]">
-                {muscle ? trainedWhen(muscle) : "Hover a muscle to see when"}
-              </p>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -774,7 +844,8 @@ export function HealthView() {
               state.steps >= state.stepsGoal
                 ? "Goal reached. The flag is yours."
                 : `${
-                    state.steps < 6000 ? `${(6000 - state.steps).toLocaleString("en-US")} more to the lighthouse · ` : ""
+                    // The lighthouse stands three quarters of the way
+                    stepFrac < 0.75 ? `${(state.stepsGoal * 0.75 - state.steps).toLocaleString("en-US")} more to the lighthouse · ` : ""
                   }${(state.stepsGoal - state.steps).toLocaleString("en-US")} to your ${state.stepsGoal.toLocaleString("en-US")} goal`,
             )}
             right={
@@ -875,7 +946,7 @@ export function HealthView() {
               className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-dashed"
               style={{ bottom: "80%", borderColor: "#9fd8bf" }}
             >
-              <span className="absolute -top-5 right-0 text-[10.5px] font-semibold text-[var(--dl-mint)]">Goal 8k</span>
+              <span className="absolute -top-5 right-0 text-[10.5px] font-semibold text-[var(--dl-mint)]">Goal {state.stepsGoal / 1000}k</span>
             </div>
             <div className="absolute inset-0 grid grid-cols-7 items-end gap-2" onMouseLeave={() => setStepDay(null)}>
               {stepWeek.map((d, i) => {
@@ -891,13 +962,13 @@ export function HealthView() {
                       transition={{ type: "spring", stiffness: 260, damping: 22, delay: stepDay ? 0 : i * 0.04 }}
                       style={{
                         transformOrigin: "50% 100%",
-                        height: `${Math.min(100, Math.max(3, steps / 100))}%`,
+                        height: `${barPct(steps)}%`,
                         transition: "height 0.7s cubic-bezier(0.22,1,0.36,1)",
                         background: !steps
                           ? "var(--dl-track)"
                           : d.today
                             ? "linear-gradient(#2fd39a, #0e9f6e)"
-                            : steps >= 8000
+                            : steps >= state.stepsGoal
                               ? "linear-gradient(#a8ecd0, #5fcfa2)"
                               : "var(--dl-step-low)",
                       }}
@@ -906,7 +977,7 @@ export function HealthView() {
                       <span
                         className="pointer-events-none absolute left-1/2 z-20 mb-1.5 -translate-x-1/2 rounded-lg px-2 py-1 text-[11px] font-semibold whitespace-nowrap text-white tabular-nums shadow-lg"
                         style={{
-                          bottom: `${Math.min(100, Math.max(3, steps / 100))}%`,
+                          bottom: `${barPct(steps)}%`,
                           background: "var(--dl-solid)",
                         }}
                       >
@@ -938,7 +1009,7 @@ export function HealthView() {
               ref={sleepRef}
               viewBox="0 0 340 196"
               className="block w-full overflow-visible select-none"
-              aria-label={`Bed at ${formatHHMM(state.sleepBedMin)}, wake at ${formatHHMM(state.sleepWakeMin)}`}
+              aria-label={nightSet ? `Bed at ${formatHHMM(bedMin)}, wake at ${formatHHMM(wakeMin)}` : "No sleep times set yet"}
               onPointerMove={onDialMove}
             >
               <defs>
@@ -965,32 +1036,47 @@ export function HealthView() {
                   </g>
                 );
               })}
-              <path
-                d={`M${bedPt.x} ${bedPt.y} A 136 136 0 0 1 ${wakePt.x} ${wakePt.y}`}
-                fill="none"
-                stroke="url(#hl-sleep)"
-                strokeWidth="14"
-                strokeLinecap="round"
-              />
-              <text
-                x="170"
-                y="142"
-                textAnchor="middle"
-                fontSize="44"
-                fill="var(--dl-ink)"
-                style={{ fontFamily: "var(--font-dl-display)" }}
-              >
-                {Math.floor(planMin / 60)}h {planMin % 60}m
-              </text>
-              <text x="170" y="166" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--dl-ink-3)">
-                {formatHHMM(state.sleepBedMin)} → {formatHHMM(state.sleepWakeMin)}
-              </text>
-              <g transform={`translate(${bedPt.x} ${bedPt.y})`} {...knobProps("bed", "Bedtime", state.sleepBedMin)}>
+              {nightSet ? (
+                <>
+                  <path
+                    d={`M${bedPt.x} ${bedPt.y} A 136 136 0 0 1 ${wakePt.x} ${wakePt.y}`}
+                    fill="none"
+                    stroke="url(#hl-sleep)"
+                    strokeWidth="14"
+                    strokeLinecap="round"
+                  />
+                  <text
+                    x="170"
+                    y="142"
+                    textAnchor="middle"
+                    fontSize="44"
+                    fill="var(--dl-ink)"
+                    style={{ fontFamily: "var(--font-dl-display)" }}
+                  >
+                    {Math.floor(planMin / 60)}h {planMin % 60}m
+                  </text>
+                  <text x="170" y="166" textAnchor="middle" fontSize="12" fontWeight="600" fill="var(--dl-ink-3)">
+                    {formatHHMM(bedMin)} → {formatHHMM(wakeMin)}
+                  </text>
+                </>
+              ) : (
+                <text
+                  x="170"
+                  y="150"
+                  textAnchor="middle"
+                  fontSize="26"
+                  fill="var(--dl-ink-2)"
+                  style={{ fontFamily: "var(--font-dl-display)" }}
+                >
+                  No night set
+                </text>
+              )}
+              <g transform={`translate(${bedPt.x} ${bedPt.y})`} {...knobProps("bed", "Bedtime", bedMin)}>
                 <circle r={knob === "bed" ? 21 : 18} fill="#6a4ae8" stroke="var(--dl-surface)" strokeWidth="4" style={{ transition: "r 0.2s" }} />
                 <circle r="8" fill="#fdf6d8" />
                 <circle cx="4" cy="-3" r="7" fill="#6a4ae8" />
               </g>
-              <g transform={`translate(${wakePt.x} ${wakePt.y})`} {...knobProps("wake", "Wake time", state.sleepWakeMin)}>
+              <g transform={`translate(${wakePt.x} ${wakePt.y})`} {...knobProps("wake", "Wake time", wakeMin)}>
                 <circle r={knob === "wake" ? 21 : 18} fill="#f5a700" stroke="var(--dl-surface)" strokeWidth="4" style={{ transition: "r 0.2s" }} />
                 <circle r="5" fill="var(--dl-surface)" />
                 {Array.from({ length: 8 }).map((_, i) => (
@@ -998,24 +1084,38 @@ export function HealthView() {
                 ))}
               </g>
             </svg>
-            <div className="mt-1 flex justify-center gap-2">
-              <span className="dl-chip" style={{ background: "var(--dl-soft-violet)", color: "var(--dl-tone-violet)" }}>
-                <Moon className="h-3 w-3" />
-                Bed {formatHHMM(state.sleepBedMin)}
-              </span>
-              <span className="dl-chip dl-chip-amber">
-                <Sun className="h-3 w-3" />
-                Wake {formatHHMM(state.sleepWakeMin)}
-              </span>
+            <div className="mt-1 flex flex-wrap justify-center gap-2">
+              {(nightSet || drafted) && (
+                <>
+                  <span className="dl-chip" style={{ background: "var(--dl-soft-violet)", color: "var(--dl-tone-violet)" }}>
+                    <Moon className="h-3 w-3" />
+                    Bed {formatHHMM(bedMin)}
+                  </span>
+                  <span className="dl-chip dl-chip-amber">
+                    <Sun className="h-3 w-3" />
+                    Wake {formatHHMM(wakeMin)}
+                  </span>
+                </>
+              )}
               {sleptToday ? (
                 <span className={`dl-chip ${planMin >= 420 ? "dl-chip-mint" : "dl-chip-coral"}`}>
                   {planMin >= 420 ? "On target" : "A bit short"}
                 </span>
+              ) : drafted ? (
+                <button
+                  type="button"
+                  onClick={() => setSleepTimes(bedMin, wakeMin)}
+                  className="dl-chip dl-chip-grey cursor-pointer pointer-coarse:min-h-[44px]"
+                >
+                  Save these times
+                </button>
+              ) : !nightSet ? (
+                <span className="dl-chip dl-chip-grey">Not set yet</span>
               ) : (
                 <button
                   type="button"
                   title="Tap to keep these times for tonight"
-                  onClick={() => setSleepTimes(state.sleepBedMin, state.sleepWakeMin)}
+                  onClick={() => setSleepTimes(bedMin, wakeMin)}
                   className="dl-chip dl-chip-grey cursor-pointer"
                 >
                   Not set yet
@@ -1210,7 +1310,7 @@ export function HealthView() {
           <CardHead
             icon={ShoppingBasket}
             tone="green"
-            title="This week's meals"
+            title={demo ? "This week's meals" : "Meal ideas"}
             sub={wrapped("Tap a meal to add it to the list")}
             right={
               <span className="dl-chip dl-chip-grey tabular-nums">
@@ -1235,12 +1335,15 @@ export function HealthView() {
                     background: on ? "var(--dl-mint-soft)" : "var(--dl-surface)",
                   }}
                 >
-                  <p
-                    className="text-[11px] font-bold tracking-wider uppercase"
-                    style={{ color: m.id === WEEK_MEALS[todayIdx].id ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
-                  >
-                    {m.d}
-                  </p>
+                  {/* A weekday would make it this person's own plan */}
+                  {demo && (
+                    <p
+                      className="text-[11px] font-bold tracking-wider uppercase"
+                      style={{ color: m.id === WEEK_MEALS[todayIdx].id ? "var(--dl-primary)" : "var(--dl-ink-3)" }}
+                    >
+                      {m.d}
+                    </p>
+                  )}
                   <p
                     className={`mt-0.5 line-clamp-2 text-[12.5px] leading-snug font-semibold ${
                       on ? "" : "text-[var(--dl-ink-3)]"

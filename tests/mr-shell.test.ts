@@ -318,7 +318,9 @@ describe("windows taller than the screen", () => {
   it("scrolls Close the day on a phone held sideways", () => {
     planner.now = { ...planner.now, closeDayOpen: true, setCloseDayOpen: nothing };
     show(CloseDayModal);
-    const save = find("button", /rest$/);
+    vi.advanceTimersByTime(3000); // past the winding down
+    draw();
+    const save = find("button", /^Good night$/);
     let card = save;
     while (!has(card, "max-w-[680px]")) card = card.parent!;
     expect([has(card, "overflow-y-auto"), has(card, "max-h-[calc(100dvh-24px)]")]).toEqual([true, true]);
@@ -394,6 +396,8 @@ describe("windows over the page", () => {
 
   it("reaches the text box with Tab, and stays inside", () => {
     windows[0][1]();
+    vi.advanceTimersByTime(3000); // the postcard, and its text box, follow the winding down
+    draw();
     const stops = Array.from({ length: 8 }, () => (press("Tab"), focused()));
     expect(stops.map((b) => b.tag)).toContain("textarea");
     expect(stops.every((b) => inside(dialog()).includes(b))).toBe(true);
@@ -467,7 +471,7 @@ describe("the first sign-in question", () => {
     draw();
   };
 
-  for (const button of [/^Bring what/, /^Start fresh$/]) {
+  for (const button of [/^Bring what/, /^Start empty$/]) {
     it(`says so inside the question when the account could not be reached: ${button}`, async () => {
       ask(async () => {});
       expect(page.querySelectorAll('[role="alert"]')).toHaveLength(0);

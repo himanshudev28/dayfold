@@ -46,7 +46,8 @@ export const NAV_ITEMS: NavItem[] = [
 /** Apart from the main views: the gear on the rail, More on a phone, and the command palette. */
 export const SETTINGS_ITEM: NavItem = { id: "settings", label: "Settings", icon: Settings };
 
-export function AppRail() {
+/** `held`: an account's planner is still loading, so nothing of the one behind it shows or takes input. */
+export function AppRail({ held = false }: { held?: boolean }) {
   const {
     state,
     activeView,
@@ -75,7 +76,7 @@ export function AppRail() {
   /** The browser's own tooltip, only where the rail's label cannot show. */
   const title = (label: string) => (short ? label : undefined);
   // Resetting to the demo would overwrite the online copy
-  const canReset = !account && syncStatus === "off";
+  const canReset = !held && !account && syncStatus === "off";
 
   const button =
     "group relative flex h-[var(--rail-btn)] w-[var(--rail-btn)] shrink-0 items-center justify-center rounded-2xl cursor-pointer";
@@ -108,8 +109,9 @@ export function AppRail() {
               type="button"
               aria-label="Quick add"
               title={title("Quick add (N)")}
+              disabled={held}
               onClick={() => setQuickAddOpen(true)}
-              className={`${button} mb-[18px] !rounded-full text-white shadow-md transition-transform hover:scale-110 active:scale-95 [@media(max-height:820px)]:mb-3`}
+              className={`${button} mb-[18px] !rounded-full text-white shadow-md transition-transform hover:scale-110 active:scale-95 disabled:cursor-default disabled:opacity-40 disabled:hover:scale-100 [@media(max-height:820px)]:mb-3`}
               style={{ background: "var(--dl-primary)" }}
             >
               <Plus
@@ -123,8 +125,9 @@ export function AppRail() {
               type="button"
               aria-label="Search and commands"
               title={title("Search and commands (⌘K)")}
+              disabled={held}
               onClick={() => setCommandOpen(true)}
-              className={`${button} mb-3.5 text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-primary)]`}
+              className={`${button} mb-3.5 text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-primary)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent`}
             >
               <Search className="h-[19px] w-[19px]" strokeWidth={1.9} />
               <RailTip>Search and commands (⌘K)</RailTip>
@@ -198,11 +201,12 @@ export function AppRail() {
               </button>
             )}
 
+          {/* The level is the planner's; its room is kept while that loads */}
           <div
             role="img"
             title={title(`Level ${state.level} · ${state.xp}/100 XP`)}
             aria-label={`Level ${state.level}, ${state.xp} of 100 XP`}
-            className="group relative mt-1 flex h-10 w-10 shrink-0 items-center justify-center"
+            className={`group relative mt-1 flex h-10 w-10 shrink-0 items-center justify-center ${held ? "invisible" : ""}`}
           >
             <RailTip>{`Level ${state.level} · ${state.xp}/100 XP`}</RailTip>
             <svg viewBox="0 0 40 40" className="h-10 w-10 -rotate-90">
@@ -236,7 +240,7 @@ export function AppRail() {
       </aside>
 
       {/* Below xl the Day notes panel opens from a dock */}
-      <div className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] md:bottom-5 right-[calc(16px+env(safe-area-inset-right))] z-30 flex xl:hidden rounded-full bg-[var(--dl-surface)] p-1.5 shadow-[0_14px_34px_-14px_rgba(14,21,48,0.45)]">
+      {!held && <div className="fixed bottom-[calc(72px+env(safe-area-inset-bottom))] md:bottom-5 right-[calc(16px+env(safe-area-inset-right))] z-30 flex xl:hidden rounded-full bg-[var(--dl-surface)] p-1.5 shadow-[0_14px_34px_-14px_rgba(14,21,48,0.45)]">
         <button
           type="button"
           onClick={() => setNotesDrawerOpen(true)}
@@ -246,14 +250,15 @@ export function AppRail() {
           <NotebookPen className="h-4 w-4" strokeWidth={2} />
           <span>Notes</span>
         </button>
-      </div>
+      </div>}
 
       {/* Mobile Floating Quick Add FAB */}
       <button
         type="button"
         aria-label="Quick add mobile"
+        disabled={held}
         onClick={() => setQuickAddOpen(true)}
-        className="fixed bottom-[calc(132px+env(safe-area-inset-bottom))] right-[calc(16px+env(safe-area-inset-right))] z-30 flex md:hidden h-12 w-12 items-center justify-center rounded-full text-white shadow-lg cursor-pointer"
+        className="disabled:opacity-40 fixed bottom-[calc(132px+env(safe-area-inset-bottom))] right-[calc(16px+env(safe-area-inset-right))] z-30 flex md:hidden h-12 w-12 items-center justify-center rounded-full text-white shadow-lg cursor-pointer"
         style={{ background: "var(--dl-primary)" }}
       >
         <Plus className="h-5 w-5" strokeWidth={2.3} />

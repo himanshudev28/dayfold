@@ -23,6 +23,14 @@ body {
   height: 100%;
 }
 
+/* Someone signed in: no demo day before their planner is read (darkStart.ts) */
+html[data-account] .dl {
+  visibility: hidden;
+}
+html[data-account] .dl * {
+  animation: none !important;
+}
+
 /* Someone who chose dark: no light demo day before their planner is read (darkStart.ts) */
 html[data-start="dark"] {
   color-scheme: dark;
@@ -1073,4 +1081,31 @@ button.dl-cal-glass:hover { background: rgba(11, 16, 48, 0.5); }
 @media (prefers-reduced-motion: reduce) {
   .dl .dl-btn-ghost:hover:not(:disabled), .dl .dl-btn-primary:hover:not(:disabled),
   .dl .dl-btn-ghost:active:not(:disabled), .dl .dl-btn-primary:active:not(:disabled) { transform: none; }
+}
+
+/*
+ * The ambient pop-up (LiveToast) gets a strip of its own below the page, so it
+ * never lies on a card. It is found by its layer: answers to something just done
+ * use another and stay where they are.
+ */
+.dl:has([aria-live="polite"] > .fixed.z-30) > main {
+  margin-bottom: 102px;
+}
+@media (max-width: 767px) {
+  /* Just above the tab bar, beside the Notes button */
+  .dl [aria-live="polite"] > .fixed.z-30 {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    width: min(290px, calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  /* Narrower beside that button, so the second line may wrap once */
+  .dl [aria-live="polite"] > .fixed.z-30 div > p:last-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    line-height: 15px;
+  }
+  .dl:has([aria-live="polite"] > .fixed.z-30) > main {
+    margin-bottom: calc(142px + env(safe-area-inset-bottom));
+  }
 }

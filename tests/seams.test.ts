@@ -92,7 +92,7 @@ describe("adding", () => {
   it("puts a task on today, or keeps it for its day", () => {
     const now = addTask(empty, { id: "a", title: "  Call Ma  " });
     expect(now.tasks).toEqual([{ id: "a", title: "Call Ma", category: "Work", duration: DEFAULT_TASK_LENGTH, done: false, starred: false }]);
-    expect(DEFAULT_TASK_LENGTH).toBe("15m");
+    expect(DEFAULT_TASK_LENGTH).toBe("30m");
     expect(addTask(empty, { id: "a", title: "x", date: "2026-12-31" }).tasks[0]).not.toHaveProperty("date");
     const later = addTask(addTask(empty, { id: "b", title: "B", date: "2027-01-09" }), { id: "c", title: "C", date: "2027-01-03" });
     expect(later.tasks).toEqual([]);
@@ -176,7 +176,8 @@ describe("one's own gym exercises", () => {
     expect(fresh).toContain("Add exercise");
     const edit = form({ kind: "exercise", id: "ex-own" });
     expect(edit).toContain('value="Squat"');
-    expect(edit).toContain('value="3 × 12 reps"');
+    // The Reps field holds the count out of "3 × 12 reps"
+    expect(edit).toContain('value="12"');
     expect(edit).toContain('aria-label="Delete exercise"');
   });
 });

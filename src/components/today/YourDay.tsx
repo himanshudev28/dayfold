@@ -1,128 +1,308 @@
 "use client";
 
-import React from "react";
-import { CalendarClock, CalendarRange, GripHorizontal, Plus } from "lucide-react";
-import { DAY_END_MIN, DAY_START_MIN, coveredMinutes, formatDuration, getDayStatus, todaysEvents } from "@/lib/schedule";
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CalendarClock, Plus } from "lucide-react";
+import { EmptyLine } from "@/components/shared/EmptyLine";
+import { toKey } from "@/lib/dates";
+import { freeStarts, moveBlockTo, moveToTomorrow, undoMove, undoTomorrow } from "@/lib/plan/actions";
+import { applyLate, undoLate, type Move } from "@/lib/plan/late";
+import { dayBlocks, removeBlock, restoreBlock } from "@/lib/plan/link";
+import { applyPlan, busyToday, planDay, toPlan, undoPlan } from "@/lib/plan/planDay";
+import { prefsOf } from "@/lib/planner-docs";
+import { formatDuration, getDayStatus, todaysEvents } from "@/lib/schedule";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
+import type { TaskItem } from "@/lib/types";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useNow } from "@/lib/useNow";
-import { BusyHours } from "./BusyHours";
-import { DayTimeline } from "./DayTimeline";
+import { DayBands } from "./DayBands";
+import { PlanBar, ResultLine, type PlanResult } from "./PlanBar";
+import { RunningLate } from "./RunningLate";
+import { flyChips, shootChips, type ChipShot } from "./flight";
+import "./yourDay.css";
 
-/** "Your day": the timeline, the busy hours and the four totals. */
+const unchanging = () => () => {};
+
+/** "Your day": the heading, Plan my day, Running late and the three bands. */
 export function YourDay() {
-  const { state, todayKey, setActiveView, moveBlock, setSelectedBlockId, setQuickAddOpen, setEditing } = usePlanner();
+  const { state, owner, todayKey, setActiveView, setSelectedBlockId, setQuickAddOpen, editing, setEditing, change, showToast } =
+    usePlanner();
 
   const now = useNow(60 * 1000);
   const liveNowMin = now.getHours() * 60 + now.getMinutes();
+  const blocks = dayBlocks(state);
   const events = todaysEvents(state.calendarEvents, todayKey);
-  const plan = [...state.blocks, ...events];
+  const plan = [...blocks, ...events];
+  const tasks = toPlan(state);
   const day = getDayStatus(plan, liveNowMin);
   // For the example in an empty day: an hour that is over would be read as tomorrow
   const nextHour = Math.min(23, now.getHours() + 1);
   const plannedMin = plan.reduce((sum, b) => sum + b.durationMin, 0);
-  const freeMin = DAY_END_MIN - DAY_START_MIN - coveredMinutes(plan, DAY_START_MIN, DAY_END_MIN);
+
+  const phone = useMediaQuery("(max-width: 767px)");
+  // The built page knows neither the width nor the hour: the rows wait, unseen, rather than jump
+  const ready = useSyncExternalStore(unchanging, () => true, () => false);
+
+  // A result or an open panel is about one planner on one day
+  const key = `${owner}|${state.currentDate}`;
+  const [stored, setResult] = useState<PlanResult | null>(null);
+  const result = stored?.key === key ? stored : null;
+  const [lateFor, setLateFor] = useState<string | null>(null);
+  const lateOpen = lateFor === key;
+
+  const sectionRef = useRef<HTMLElement>(null);
+  const planRef = useRef<HTMLButtonElement>(null);
+  const lateRef = useRef<HTMLButtonElement>(null);
+
+  const flight = useRef<{ shots: ChipShot[]; ids: Map<string, string> } | null>(null);
+  const stopFlight = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    const next = flight.current;
+    if (!next || !sectionRef.current) return;
+    flight.current = null;
+    stopFlight.current = flyChips(sectionRef.current, next.shots, next.ids);
+  }, [state.blocks]);
+  useEffect(() => () => stopFlight.current(), []);
+
+  /** The real day has moved on since this page drew its times: do nothing. */
+  const stale = () => toKey(new Date()) !== state.currentDate;
+
+  const planMyDay = () => {
+    if (stale()) return;
+    stopFlight.current();
+    const { dayFrom, dayTo } = prefsOf(state);
+    const { placed, noRoom } = planDay({
+      tasks,
+      busy: busyToday(state),
+      nowMin: liveNowMin,
+      window: { from: dayFrom, to: dayTo },
+    });
+    const { undo } = applyPlan(state, placed);
+    const shots = placed.length ? shootChips(sectionRef.current) : null;
+    if (shots) {
+      flight.current = { shots, ids: new Map(tasks.flatMap((t) => placed.filter((b) => b.id === `plan-${t.id}`).map((b) => [t.id, b.id]))) };
+    }
+    if (placed.length) change((s) => applyPlan(s, placed).state);
+    const done = placed.length ? `${placed.length} planned.` : "";
+    const left = noRoom.length ? `No room for ${noRoom.length}.` : "";
+    setResult({
+      key,
+      text: !tasks.length
+        ? "Nothing to plan: add a task first."
+        : !placed.length
+          ? "No room left today."
+          : [done, left].filter(Boolean).join(" "),
+      done,
+      noRoom: noRoom.map((t) => t.id),
+      undo: placed.length
+        ? () => {
+            stopFlight.current();
+            change((s) => undoPlan(s, undo));
+          }
+        : undefined,
+    });
+  };
+
+  // A task left over may since have been placed by hand: that one stays on today
+  const leftOver = result?.noRoom?.filter((id) => tasks.some((t) => t.id === id)) ?? [];
+
+  const tomorrow = (ids: string[]) => {
+    const { undo } = moveToTomorrow(state, ids);
+    change((s) => moveToTomorrow(s, ids).state);
+    const undoPlanned = result?.undo;
+    setResult({
+      key,
+      text: [result?.done, `${undo.tasks.length} moved to tomorrow.`].filter(Boolean).join(" "),
+      // One Undo takes back the move and the plan it followed
+      undo: () => {
+        change((s) => undoTomorrow(s, undo));
+        undoPlanned?.();
+      },
+    });
+    planRef.current?.focus({ preventScroll: true });
+  };
+
+  const closeLate = () => {
+    setLateFor(null);
+    lateRef.current?.focus({ preventScroll: true });
+  };
+  const applyRunningLate = (moves: Move[], by: number) => {
+    closeLate();
+    if (stale()) return;
+    const { undo } = applyLate(state, moves);
+    change((s) => applyLate(s, moves).state);
+    setResult({
+      key,
+      text: `${undo.moves.length} moved ${by}m later.`,
+      undo: () => change((s) => undoLate(s, undo)),
+    });
+  };
+
+  const moveTo = (id: string, startMin: number, toast: boolean) => {
+    const moved = moveBlockTo(state, id, startMin);
+    if (!moved) return false;
+    change((s) => moveBlockTo(s, id, startMin)?.state ?? null);
+    if (toast) {
+      showToast({
+        title: "Block moved",
+        subtitle: blocks.find((b) => b.id === id)?.title ?? "",
+        tone: "blue",
+        icon: "check",
+        action: { label: "Undo", run: () => change((s) => undoMove(s, moved.undo)) },
+      });
+    }
+    return true;
+  };
+
+  const place = (task: TaskItem, startMin: number) => {
+    if (stale()) return false;
+    const { placed } = planDay({
+      tasks: [task],
+      busy: [],
+      nowMin: startMin,
+      window: { from: startMin, to: 24 * 60 },
+    });
+    if (!placed.length) return false;
+    const { undo } = applyPlan(state, placed);
+    change((s) => applyPlan(s, placed).state);
+    showToast({
+      title: "Planned",
+      subtitle: task.title,
+      tone: "blue",
+      icon: "check",
+      action: { label: "Undo", run: () => change((s) => undoPlan(s, undo)) },
+    });
+    return true;
+  };
+
+  const remove = (id: string) => {
+    const gone = removeBlock(state, id);
+    if (!gone) return;
+    change((s) => removeBlock(s, id)?.state ?? null);
+    showToast({
+      title: "Block removed",
+      subtitle: blocks.find((b) => b.id === id)?.title ?? "",
+      tone: "coral",
+      icon: "check",
+      action: { label: "Undo", run: () => change((s) => restoreBlock(s, gone.removed)) },
+    });
+    planRef.current?.focus({ preventScroll: true });
+  };
+
+  // Saving the first block removes the empty line's button, the one the drawer would return to
+  const headerAddRef = useRef<HTMLButtonElement>(null);
+  const addedFromEmpty = useRef(false);
+  useEffect(() => {
+    if (editing || !addedFromEmpty.current) return;
+    addedFromEmpty.current = false;
+    headerAddRef.current?.focus({ preventScroll: true });
+  }, [editing]);
+
+  // Moves from a pointer get a toast with Undo; an arrow key is undone by the other arrow
+  const pointerDown = useRef(false);
+
   return (
-    <section id="today-timeline" className="dl-card p-5 md:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="dl-wiggle flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]">
-            <CalendarRange className="h-[18px] w-[18px]" />
-          </span>
-          <div>
-            <h2 className="dl-font-display text-[22px] leading-[1.1] tracking-[-0.015em] text-[var(--dl-ink)]">Your day</h2>
-            <p className="mt-0.5 text-[13px] text-[var(--dl-ink-2)]">
-              {state.blocks.length} {state.blocks.length === 1 ? "block" : "blocks"} ·{" "}
-              {events.length > 0 && `${events.length} ${events.length === 1 ? "event" : "events"} · `}
-              {formatDuration(plannedMin)} planned ·{" "}
-              {day.current ? (
-                <>
-                  now:{" "}
-                  <strong className="font-semibold text-[var(--dl-ink)]">{day.current.title}</strong>
-                </>
-              ) : day.next ? (
-                <>
-                  next:{" "}
-                  <strong className="font-semibold text-[var(--dl-ink)]">{day.next.title}</strong>{" "}
-                  in {formatDuration(day.next.startMin - liveNowMin)}
-                </>
-              ) : (
-                "nothing left today"
-              )}
-            </p>
-          </div>
+    <section
+      ref={sectionRef}
+      id="today-timeline"
+      className="dl-card p-5 md:p-6"
+      onPointerDownCapture={() => (pointerDown.current = true)}
+      onKeyDownCapture={() => (pointerDown.current = false)}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="dl-font-display text-[30px] leading-[1.05] tracking-[-0.015em] text-[var(--dl-ink)] md:text-[38px]">
+            Your day
+          </h2>
+          <p className="mt-2 text-[14.5px] text-[var(--dl-ink-2)]">
+            {formatDuration(plannedMin)} planned,{" "}
+            {day.current ? (
+              <>
+                now <strong className="font-semibold text-[var(--dl-ink)]">{day.current.title}</strong>
+              </>
+            ) : day.next ? (
+              <>
+                next <strong className="font-semibold text-[var(--dl-ink)]">{day.next.title}</strong> in{" "}
+                {formatDuration(day.next.startMin - liveNowMin)}
+              </>
+            ) : (
+              "nothing left today"
+            )}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {state.blocks.length > 0 && (
-            <div className="dl-chip dl-chip-grey">
-              <GripHorizontal className="h-3 w-3" />
-              <span className="pointer-coarse:hidden">Drag to move · tap to open</span>
-              <span className="hidden pointer-coarse:inline">Hold to move · tap to open</span>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={() => setQuickAddOpen(true)}
-            className="dl-btn dl-btn-ghost h-7 gap-1 px-3 text-[12px] font-semibold"
-          >
-            <Plus className="h-3 w-3" />
+          <PlanBar
+            onPlan={planMyDay}
+            lateOpen={lateOpen}
+            onLate={() => setLateFor(lateOpen || stale() ? null : key)}
+            planRef={planRef}
+            lateRef={lateRef}
+          />
+          <button type="button" onClick={() => setQuickAddOpen(true)} className="dl-btn dl-btn-ghost dl-headbtn">
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
             Add to today
           </button>
-          <button
-            type="button"
-            onClick={() => setEditing({ kind: "block" })}
-            className="dl-btn dl-btn-ghost h-7 gap-1 px-3 text-[12px] font-semibold"
-          >
-            <CalendarClock className="h-3 w-3" />
-            Add a time block
-          </button>
+          {/* An empty day offers it below, in its empty line */}
+          {plan.length > 0 && (
+            <button
+              ref={headerAddRef}
+              type="button"
+              onClick={() => setEditing({ kind: "block" })}
+              className="dl-btn dl-btn-ghost dl-headbtn"
+            >
+              <CalendarClock aria-hidden="true" className="h-3.5 w-3.5" />
+              Add a time block
+            </button>
+          )}
         </div>
       </div>
 
-      {plan.length === 0 && (
-        <p className="mt-4 rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-4 text-center text-[13px] text-[var(--dl-ink-3)]">
-          Nothing planned yet. Add something with a time, such as &ldquo;Deep work at {nextHour % 12 || 12}
-          {nextHour < 12 ? "am" : "pm"}&rdquo;.
-        </p>
+      {lateOpen && (
+        <RunningLate blocks={blocks} events={events} nowMin={liveNowMin} onApply={applyRunningLate} onClose={closeLate} />
       )}
 
-      <DayTimeline
-        blocks={state.blocks}
-        events={events}
-        nowMin={liveNowMin}
-        nowLabel={formatTimeHHMM(now)}
-        currentId={day.current?.id}
-        onMove={moveBlock}
-        onOpen={setSelectedBlockId}
-        onOpenEvent={() => setActiveView("calendar")}
+      <ResultLine
+        result={result && { ...result, noRoom: leftOver }}
+        onTomorrow={tomorrow}
+        onUndo={(undo) => {
+          undo();
+          setResult(null);
+          planRef.current?.focus({ preventScroll: true });
+        }}
       />
 
-      <BusyHours blocks={plan} nowMin={liveNowMin} />
+      {plan.length === 0 && (
+        <EmptyLine
+          className="mt-4"
+          action={{
+            label: "Add a time block",
+            onClick: () => {
+              addedFromEmpty.current = true;
+              setEditing({ kind: "block" });
+            },
+          }}
+        >
+          Nothing planned yet. Add something with a time, such as &ldquo;Deep work at {nextHour % 12 || 12}
+          {nextHour < 12 ? "am" : "pm"}&rdquo;.
+        </EmptyLine>
+      )}
 
-      {/* Bottom 4 summary cards */}
-      <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {[
-          { label: "Planned", value: formatDuration(plannedMin), tone: "blue" },
-          { label: "Free time", value: formatDuration(freeMin), tone: "green" },
-          { label: "Done so far", value: formatDuration(day.doneMin), tone: "violet" },
-          {
-            label: "Left today",
-            value: `${day.ahead.length} ${events.length > 0 ? "thing" : "block"}${day.ahead.length === 1 ? "" : "s"}`,
-            tone: "coral",
-          },
-        ].map((s) => (
-          <div
-            key={s.label}
-            className="rounded-2xl p-3"
-            style={{ background: `var(--dl-soft-${s.tone})` }}
-          >
-            <div className="text-[11.5px] font-semibold" style={{ color: `var(--dl-tone-${s.tone})` }}>
-              {s.label}
-            </div>
-            <div className="dl-font-display text-[24px] leading-none text-[var(--dl-ink)] mt-0.5">
-              {s.value}
-            </div>
-          </div>
-        ))}
+      <div style={ready ? undefined : { visibility: "hidden" }}>
+        <DayBands
+          layout={phone ? "phone" : "desktop"}
+          blocks={blocks}
+          events={events}
+          tasks={tasks}
+          nowMin={liveNowMin}
+          nowLabel={formatTimeHHMM(now)}
+          currentId={day.current?.id}
+          onMove={(id, startMin) => moveTo(id, startMin, pointerDown.current)}
+          onPlace={place}
+          // A time already gone by is not offered
+          startsFor={(minutes) => freeStarts(busyToday(state), minutes, Math.max(liveNowMin, 6 * 60))}
+          onRemove={remove}
+          onOpen={setSelectedBlockId}
+          onOpenEvent={() => setActiveView("calendar")}
+        />
       </div>
     </section>
   );

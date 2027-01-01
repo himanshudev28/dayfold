@@ -10,7 +10,7 @@ test("a visitor is wished well without a name, on every page", async ({ page }) 
   }
   await goTo(page, "Today");
   await page.getByRole("button", { name: "Close the day" }).first().click();
-  await expect(page.getByRole("heading", { name: /^Good night/ })).toHaveText("Good night.", { timeout: 10_000 });
+  await expect(page.getByRole("heading", { name: /^Rest well/ })).toHaveText("Rest well.", { timeout: 10_000 });
 });
 
 test("every letter can be typed in a window, n included", async ({ page }) => {
@@ -26,7 +26,7 @@ test("every letter can be typed in a window, n included", async ({ page }) => {
 test("the visitor is spoken to as you on the Family page", async ({ page }) => {
   await open(page);
   await goTo(page, "Family");
-  await expect(page.getByText(/You\s+are leading so far/)).toBeVisible();
+  await expect(page.getByText(/You\s+are leading this week/)).toBeVisible();
   expect(await pageWords(page)).not.toMatch(/You is|You's/);
   await page.getByRole("button", { name: "School run done. Pass to You" }).click();
   await expect(page.getByText("Your turn")).toBeVisible();

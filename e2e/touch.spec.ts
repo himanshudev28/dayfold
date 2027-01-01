@@ -8,39 +8,43 @@ const touch = (cdp: CDPSession, type: "touchStart" | "touchMove" | "touchEnd", x
   cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
 
 async function setUp(page: Page) {
+  await page.clock.setFixedTime(new Date(2027, 2, 10, 8, 0));
   await open(page);
   const block = (await saved(page)).blocks.find((b: { title: string }) => b.title === "Deep work: pitch deck");
   const target = page.getByRole("button", { name: new RegExp(`^${block.title},`) });
-  await target.evaluate((el) => el.scrollIntoView({ block: "center", inline: "center" }));
-  await page.waitForTimeout(700); // the card's entrance
+  await target.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(1400); // the card's entrance
   const box = (await target.boundingBox())!;
   const cdp = await page.context().newCDPSession(page);
-  const scroll = () => target.evaluate((el) => el.closest(".dl-hscroll")!.scrollLeft);
+  const scroll = () => page.evaluate(() => document.querySelector("main")!.scrollTop);
   const start = async () => (await saved(page)).blocks.find((b: { id: string }) => b.id === block.id).startMin;
   return { block, cdp, scroll, start, x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
-test("a swipe over a block scrolls the timeline and moves nothing", async ({ page }) => {
+test("a swipe over a block scrolls the page and moves nothing", async ({ page }) => {
   const { block, cdp, scroll, start, x, y } = await setUp(page);
   const before = await scroll();
   await touch(cdp, "touchStart", x, y);
-  for (let i = 1; i <= 10; i++) await touch(cdp, "touchMove", x - i * 14, y);
+  for (let i = 1; i <= 10; i++) await touch(cdp, "touchMove", x, y - i * 14);
   await touch(cdp, "touchEnd");
   await expect.poll(scroll).toBeGreaterThan(before + 40);
   await settle(page);
   expect(await start()).toBe(block.startMin);
 });
 
-test("press and hold lifts a block, then dragging moves it", async ({ page }) => {
+test("press and hold lifts a block, then dragging moves it to another row", async ({ page }) => {
   const { block, cdp, scroll, start, x, y } = await setUp(page);
   const before = await scroll();
+  const rowTop = async (from: number) => (await page.locator(`[data-row="${from}"]`).boundingBox())!.y;
+  const down = (await rowTop(720)) - (await rowTop(540));
   await touch(cdp, "touchStart", x, y);
   await page.waitForTimeout(400);
   await expect(page.getByTestId("drag-time")).toBeVisible();
-  for (let i = 1; i <= 10; i++) await touch(cdp, "touchMove", x + i * 8, y);
+  for (let i = 1; i <= 10; i++) await touch(cdp, "touchMove", x, y + (down * i) / 10);
+  // Held, so the page has not scrolled under the finger; dropping may change a row's height
+  expect(Math.abs((await scroll()) - before)).toBeLessThan(2);
   await touch(cdp, "touchEnd");
-  await expect.poll(start).toBeGreaterThan(block.startMin);
-  expect(await scroll()).toBe(before);
+  await expect.poll(start).toBe(block.startMin + 180);
 });
 
 test("a tap opens a block; holding it still does not", async ({ page }) => {

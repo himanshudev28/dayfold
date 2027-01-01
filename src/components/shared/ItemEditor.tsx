@@ -4,11 +4,12 @@ import React, { useRef, useState } from "react";
 import { Trash2, X } from "lucide-react";
 import { DEFAULT_TASK_LENGTH } from "@/lib/add";
 import { addDays, daysInMonth, fromKey, isDateKey } from "@/lib/dates";
+import { exerciseDetail, exerciseReps } from "@/lib/exercises";
 import {
   billLook, callEvery, CATEGORY_TONE, eventLength, freeStart, itemExists, longestMonth, readTags,
   type Editing, type ItemEdit, type ItemKind, type ItemValues,
 } from "@/lib/items";
-import { CURRENCY, formatMoney, monthBudget, parseAmount } from "@/lib/money";
+import { CURRENCY, budgetOf, formatMoney, parseAmount } from "@/lib/money";
 import { canDeleteEvent, canDeleteMember } from "@/lib/remove";
 import { DAY_END_MIN, DAY_START_MIN, formatClock, formatDuration, todaysEvents } from "@/lib/schedule";
 import { usePlanner } from "@/lib/store";
@@ -52,7 +53,7 @@ const amountText = (n: number) => (n ? String(Math.round(n * 100) / 100) : "");
 const isRealDay = (day: string) => isDateKey(day) && day >= "2020-01-01" && day <= "2099-12-31";
 
 /** What the fields start with. Every field is text, as inputs give it. */
-function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Record<string, string> {
+function start(state: PlannerState, { kind, id }: Editing, nowMin: number, demo: boolean): Record<string, string> {
   const today = state.currentDate;
   if (kind === "bill") {
     const b = state.bills.find((x) => x.id === id);
@@ -84,7 +85,11 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Reco
     const { title, durationMin } = e ? eventLength(e) : { title: "", durationMin: 60 };
     return { name: title, category: e?.category ?? "Me", date: e?.date ?? today, time: e?.time ?? "", durationMin: String(durationMin) };
   }
-  if (kind === "budget") return { name: "", month: amountText(monthBudget(state)), day: amountText(state.dailyBudget) };
+  if (kind === "budget") {
+    // Empty until a budget is set: only the demo has figures of its own
+    const budget = budgetOf(state, demo);
+    return { name: "", month: amountText(budget?.month ?? 0), day: amountText(budget?.day ?? 0) };
+  }
   if (kind === "member") {
     const m = state.family.find((x) => x.id === id);
     return { name: m?.name ?? "", role: m?.role ?? "" };
@@ -110,7 +115,7 @@ function start(state: PlannerState, { kind, id }: Editing, nowMin: number): Reco
   }
   if (kind === "exercise") {
     const e = state.exercises.find((x) => x.id === id);
-    return { name: e?.name ?? "", detail: e?.detail ?? "", sets: String(e?.sets.length ?? 3) };
+    return { name: e?.name ?? "", reps: exerciseReps(e?.detail ?? ""), sets: String(e?.sets.length ?? 3) };
   }
   const at = freeStart([...state.blocks, ...todaysEvents(state.calendarEvents, today)], nowMin);
   return { name: "", category: "Work", time: formatClock(at), durationMin: "60", place: "" };
@@ -134,7 +139,10 @@ function read({ kind, id }: Editing, f: Record<string, string>, today: string): 
   }
   if (!name) return "Give it a name first.";
   if (kind === "member") return { kind, id, values: { name, role: f.role.trim() } };
-  if (kind === "exercise") return { kind, id, values: { name, detail: f.detail.trim(), sets: Number(f.sets) } };
+  if (kind === "exercise") {
+    const sets = Number(f.sets);
+    return { kind, id, values: { name, detail: exerciseDetail(sets, f.reps), sets } };
+  }
   if (kind === "goal") {
     return { kind, id, values: { title: name, tagline: f.tagline.trim(), tone: f.tone as ToneKey } };
   }
@@ -212,11 +220,11 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
-  const { state, saveItem, deleteOwn, deleteTask, deleteCalendarEvent, deleteJournalEntry, todayKey } = usePlanner();
+  const { state, demo, saveItem, deleteOwn, deleteTask, deleteCalendarEvent, deleteJournalEntry, todayKey } = usePlanner();
   const { kind, id } = editing;
   const [first] = useState(() => {
     const now = new Date();
-    return start(state, editing, now.getHours() * 60 + now.getMinutes());
+    return start(state, editing, now.getHours() * 60 + now.getMinutes(), demo);
   });
   const [fields, setFields] = useState(first);
   /** The form stays on screen while it slides away: a second click must not add a second one. */
@@ -280,7 +288,7 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
         e.preventDefault();
         if (sent.current) return;
         // Fields left alone take what is there now: another tab or device may have changed it meanwhile
-        const now = !isNew && itemExists(state, editing) ? start(state, editing, 0) : first;
+        const now = !isNew && itemExists(state, editing) ? start(state, editing, 0, demo) : first;
         const latest = Object.fromEntries(
           Object.entries(fields).map(([key, value]) => [key, value === first[key] ? (now[key] ?? value) : value]),
         );
@@ -326,13 +334,13 @@ function Form({ editing, onClose }: { editing: Editing; onClose: () => void }) {
 
         {kind === "exercise" && (
           <div className="grid grid-cols-2 gap-3">
-            <Field label="How much">
-              <input className="dl-input" maxLength={60} autoComplete="off" placeholder="3 × 12 reps" {...bind("detail")} />
-            </Field>
             <Field label="Sets">
               <select className="dl-input cursor-pointer" {...bind("sets")}>
                 {withOwn(SET_COUNTS, Number(fields.sets)).map((n) => <option key={n}>{n}</option>)}
               </select>
+            </Field>
+            <Field label="Reps" hint="Or a time, such as 45 sec.">
+              <input className="dl-input" maxLength={60} autoComplete="off" placeholder="12" {...bind("reps")} />
             </Field>
           </div>
         )}

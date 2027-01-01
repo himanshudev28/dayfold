@@ -109,10 +109,12 @@ export const hasReadDay = (b: BookItem & Dated) => typeof b.finishedOn === "stri
  * The day to name on a finished book's sheet. For the demo's seeded ones it is
  * only shown, never saved: a month apart, back from the day the demo was made.
  * They count towards that year's goal, so one that would fall before it is left unnamed.
+ * `demo` is the store's flag. It is off unless asked for, so that a caller which
+ * forgets it can never give a signed-in planner a made-up day.
  */
-export function finishedDay(state: PlannerState, book: BookItem & Dated): string | undefined {
+export function finishedDay(state: PlannerState, book: BookItem & Dated, demo = false): string | undefined {
   if (typeof book.finishedOn === "string") return book.finishedOn;
-  const made = demoDay(state);
+  const made = demo ? demoDay(state) : null;
   const at = SEEDED_READ.indexOf(book.id);
   if (!made || at < 0) return undefined;
   const day = addDays(made, -30 * (at + 1));

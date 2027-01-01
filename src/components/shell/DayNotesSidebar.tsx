@@ -6,6 +6,7 @@ import { ArrowUp, Clock, NotebookPen, PanelRightClose, X } from "lucide-react";
 import { addDays, formatTimeOfDay, weekdayIndex } from "@/lib/dates";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
+import { saveWording } from "@/lib/saveStatus";
 import { INITIAL_STATE, TONE_HEX } from "@/lib/seed";
 import { formatClock, formatDuration, getDayStatus, isBlockActive, todaysEvents } from "@/lib/schedule";
 import { MiniRing } from "@/components/shared/MiniRing";
@@ -22,7 +23,7 @@ export function DayNotesSidebar() {
     setSelectedBlockId,
     setActiveView,
     todayKey,
-    account,
+    mode,
     syncStatus,
     lastSyncedAt,
     notice,
@@ -94,21 +95,8 @@ export function DayNotesSidebar() {
     .slice(0, 4);
 
   // What is really true about where the latest edits are
-  const syncLine = notice
-    ? "Changes are not being saved"
-    : !account
-    ? `Synced locally · ${formatTimeOfDay(now)}`
-    : syncStatus === "saved"
-    ? lastSyncedAt
-      ? `Synced · ${formatTimeOfDay(new Date(lastSyncedAt))}`
-      : "Synced"
-    : syncStatus === "saving" || syncStatus === "starting"
-    ? "Saving online…"
-    : syncStatus === "offline"
-    ? "Offline · saved on this device"
-    : syncStatus === "paused"
-    ? "Sync paused · saved on this device"
-    : "Not synced · saved on this device";
+  const saved = saveWording(mode, syncStatus, Boolean(notice));
+  const syncedAt = !notice && mode === "own" && syncStatus === "saved" ? lastSyncedAt : null;
 
   const submitNote = (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,8 +120,8 @@ export function DayNotesSidebar() {
             <h2 className="dl-font-display text-[19px] leading-tight text-[var(--dl-ink)] truncate">
               Day notes
             </h2>
-            <p className="text-[11px] text-[var(--dl-ink-3)] truncate">
-              Up next · thoughts · saved on this device
+            <p role="status" className="text-[11px] leading-snug text-[var(--dl-ink-3)]">
+              Up next · thoughts · {saved}
             </p>
           </div>
         </div>
@@ -331,9 +319,11 @@ export function DayNotesSidebar() {
               </div>
             ))}
           </div>
-          <div className="mt-3 text-[10px] text-[var(--dl-ink-3)]" suppressHydrationWarning>
-            {syncLine}
-          </div>
+          {syncedAt && (
+            <div className="mt-3 text-[10px] text-[var(--dl-ink-3)]">
+              Last synced {formatTimeOfDay(new Date(syncedAt))}
+            </div>
+          )}
         </section>
       </div>
 

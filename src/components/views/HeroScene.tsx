@@ -2,16 +2,21 @@
 
 import { scrollBehavior } from "@/components/shared/announce";
 import React, { useEffect, useRef, useState } from "react";
-import { Cloud, CloudMoon, CloudMoonRain, CloudRain, Moon, MoonStar, Sun, Sunrise, Sunset } from "lucide-react";
-import { formatTimeHHMMSS, usePlanner } from "@/lib/store";
+import { Cloud, CloudMoon, CloudMoonRain, CloudRain, Moon, MoonStar, Sun, Sunrise, Sunset, UserRound } from "lucide-react";
+import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { formatDayMonth, formatMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
-import { greetingAt, heroLines, sceneAt, sunSpot } from "@/lib/scene";
+import { greetingAt, heroLines, sunSpot } from "@/lib/scene";
 import { formatClock, formatDuration, getDayStatus, todaysEvents } from "@/lib/schedule";
 import { SceneMode, ScheduleBlock } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { PALETTES, type ScenePalette } from "@/components/scene/palettes";
+import { useScene } from "@/components/scene/useScene";
+import { HeroCapture } from "@/components/today/HeroCapture";
+import { SceneMenu } from "@/components/today/SceneMenu";
+import { dayBlocks } from "@/lib/plan/link";
+import "@/components/today/HeroCapture.css";
 
 const SCENE_CONFIG: Record<SceneMode, ScenePalette & { weatherLabel: string; activeBlockId: string; dialHour: number }> = {
   dawn: { ...PALETTES.dawn, weatherLabel: "crisp", activeBlockId: "b1", dialHour: 7.25 },
@@ -158,17 +163,6 @@ function Tree({ t }: { t: (typeof TREES)[number] }) {
 }
 
 
-/* These two tick by themselves, so the rest of the scene does not have to */
-function HeroClock() {
-  const time = formatTimeHHMMSS(useNow(1000));
-  return (
-    <span suppressHydrationWarning>
-      {time.slice(0, 5)}
-      <span className="opacity-60">{time.slice(5)}</span>
-    </span>
-  );
-}
-
 /** A line under the greeting that takes turns every nine seconds. */
 function CalmLine({ lines }: { lines: string[] }) {
   const now = useNow(9000);
@@ -181,6 +175,29 @@ function CalmLine({ lines }: { lines: string[] }) {
         {line}
       </span>
     </p>
+  );
+}
+
+/** A full cream moon: a halo of two paper rings and a few craters. */
+function FullMoon() {
+  return (
+    <g data-testid="full-moon">
+      <circle r="92" fill="#fff4d6" opacity="0.1" />
+      <circle r="72" fill="#fff4d6" opacity="0.18" />
+      <circle r="54" fill="#fdf0cf" filter="url(#dlLift)" />
+      <g fill="#ead9ac">
+        <circle cx="-19" cy="-17" r="12" />
+        <circle cx="21" cy="4" r="8.5" />
+        <circle cx="-8" cy="25" r="7" />
+        <circle cx="14" cy="-27" r="4.5" />
+        <circle cx="29" cy="28" r="4" />
+      </g>
+      <g fill="#dcc78f">
+        <circle cx="-17" cy="-15" r="7" />
+        <circle cx="22.5" cy="5.5" r="4.5" />
+        <circle cx="-7" cy="26" r="3.5" />
+      </g>
+    </g>
   );
 }
 
@@ -211,22 +228,20 @@ function Greeting({ words }: { words: { text: string; italic?: boolean }[] }) {
 export function HeroScene() {
   const {
     state,
-    cycleWeather,
     setCloseDayOpen,
     setSelectedBlockId,
     setActiveView,
+    account,
     todayKey,
     greetName,
+    demo,
   } = usePlanner();
   const now = useNow(60 * 1000);
   const sectionRef = useRef<HTMLElement>(null);
   const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
   const liveNowMin = now.getHours() * 60 + now.getMinutes();
-  // The scene follows the clock. Picking another one is a preview, until the
-  // clock moves on to the next scene or the live one is picked again.
-  const liveScene = sceneAt(liveNowMin);
-  const [preview, setPreview] = useState<{ scene: SceneMode; during: SceneMode } | null>(null);
-  const scene = preview?.during === liveScene ? preview.scene : liveScene;
+  // The scene follows the clock. Picking another one is a preview, shared with the banners
+  const { scene, liveScene, isLive, setPreview } = useScene();
   const cfg = SCENE_CONFIG[scene];
 
   // Its scenery keeps the browser busy, so it holds still while scrolled away
@@ -246,13 +261,13 @@ export function HeroScene() {
   const dialCx = 150;
   const dialCy = 150;
   const dialR = 112;
-  const isLive = scene === liveScene;
   const effectiveHour = isLive ? liveNowMin / 60 : cfg.dialHour;
   const nowMin = Math.round(effectiveHour * 60);
   const nowDot = arcPoint(dialCx, dialCy, dialR, effectiveHour);
 
   const events = todaysEvents(state.calendarEvents, todayKey);
-  const plan = [...state.blocks, ...events];
+  const blocks = dayBlocks(state);
+  const plan = [...blocks, ...events];
   const live = getDayStatus(plan, liveNowMin);
   const blocksLeft = live.ahead.length;
   const noun = events.length > 0 ? "thing" : "block";
@@ -260,12 +275,12 @@ export function HeroScene() {
   const openItem = (id: string) =>
     events.some((e) => e.id === id) ? setActiveView("calendar") : setSelectedBlockId(id);
 
-  // A previewed scene is staged, so it always pins a block; the live one is
-  // allowed to have no active block (free time).
+  // A previewed scene of the demo is staged, so it always pins one of the demo's
+  // blocks; the live one, and anyone's own day, may have none (free time).
   const dial = getDayStatus(plan, nowMin);
   const activeBlock =
     dial.current ||
-    (isLive ? undefined : state.blocks.find((b) => b.id === cfg.activeBlockId));
+    (isLive || !demo ? undefined : blocks.find((b) => b.id === cfg.activeBlockId));
   const hoveredBlock = plan.find((b) => b.id === hoveredBlockId);
   const readoutBlock = hoveredBlock || activeBlock;
   const readout = readoutBlock
@@ -447,10 +462,15 @@ export function HeroScene() {
                     ))}
                   </g>
                 )}
-                <circle r="62" fill={cfg.sunLayers[0]} filter="url(#dlLift)" />
-                <circle r="48" fill={cfg.sunLayers[1]} filter="url(#dlLift)" />
-                <circle r="34" fill={cfg.sunLayers[2]} filter="url(#dlLift)" />
-                {night && <circle cx="14" cy="-10" r="30" fill="#1b2860" />}
+                {night ? (
+                  <FullMoon />
+                ) : (
+                  <>
+                    <circle r="62" fill={cfg.sunLayers[0]} filter="url(#dlLift)" />
+                    <circle r="48" fill={cfg.sunLayers[1]} filter="url(#dlLift)" />
+                    <circle r="34" fill={cfg.sunLayers[2]} filter="url(#dlLift)" />
+                  </>
+                )}
               </g>
             </g>
           </g>
@@ -659,8 +679,8 @@ export function HeroScene() {
       {/* Shade on the left, so white text stays readable on a pale sky */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0b1030]/35 via-[#0b1030]/10 to-transparent" />
 
-      {/* On a narrow card the dial sits between the greeting and the buttons */}
-      <div className="relative z-10 grid flex-1 grid-cols-[minmax(0,1fr)] content-between gap-x-6 gap-y-5 px-5 py-6 sm:py-7 sm:pl-9 sm:pr-7 @min-[720px]:grid-cols-[minmax(0,1fr)_276px] @min-[720px]:grid-rows-[auto_1fr]">
+      {/* On a narrow card the dial sits between the greeting and the box */}
+      <div className="dl-hero-grid relative z-10 grid flex-1 grid-cols-[minmax(0,1fr)] content-between gap-x-6 gap-y-5 px-5 py-6 sm:py-7 sm:pl-9 sm:pr-7 @min-[600px]:grid-cols-[minmax(0,1fr)_220px] @min-[600px]:grid-rows-[1fr_auto] @min-[720px]:grid-cols-[minmax(0,1fr)_276px]">
         <div className="min-w-0">
           <div className="flex items-center justify-between gap-2 sm:justify-start sm:gap-4">
             <span className="whitespace-nowrap text-[15px] font-semibold text-white">
@@ -672,16 +692,32 @@ export function HeroScene() {
               </span>
             </span>
 
-            <button
-              type="button"
-              onClick={cycleWeather}
-              title="Tap to change the weather"
-              className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3.5 text-[13px] font-semibold tabular-nums text-white backdrop-blur-md transition hover:bg-white/25 active:scale-95 sm:h-10"
-            >
-              <WeatherIcon className="h-4 w-4" />
-              <HeroClock />
-              <span className="whitespace-nowrap text-[12px] opacity-85">· {weatherText}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <SceneMenu
+                scene={scene}
+                liveScene={liveScene}
+                onScene={setPreview}
+                icon={WeatherIcon}
+                weatherText={weatherText}
+              />
+              <button
+                type="button"
+                aria-label="Settings"
+                title="Settings"
+                onClick={() => setActiveView("settings")}
+                className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full"
+              >
+                <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-white/15 text-[15px] font-bold text-white backdrop-blur-md">
+                  {account?.photo ? (
+                    <img src={account.photo} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                  ) : greetName ? (
+                    greetName.charAt(0).toUpperCase()
+                  ) : (
+                    <UserRound className="h-[18px] w-[18px]" />
+                  )}
+                </span>
+              </button>
+            </div>
           </div>
 
           <Greeting words={words} />
@@ -691,7 +727,7 @@ export function HeroScene() {
         {/* Interactive 24-hour day dial */}
         <div
           data-no-burst
-          className="relative aspect-square w-full max-w-[276px] cursor-default self-start justify-self-center @min-[720px]:col-start-2 @min-[720px]:row-span-2 @min-[720px]:row-start-1 @min-[720px]:mt-3"
+          className="dl-dial relative aspect-square w-full max-w-[220px] cursor-default self-start justify-self-center @min-[600px]:col-start-2 @min-[600px]:row-start-1 @min-[720px]:mt-1 @min-[720px]:max-w-[276px]"
           onMouseLeave={() => setHoveredBlockId(null)}
         >
           <div className="pointer-events-none absolute inset-[6%] rounded-full bg-[#0b1030]/30 backdrop-blur-xl" />
@@ -843,7 +879,7 @@ export function HeroScene() {
               if (readout.block) openItem(readout.block.id);
               else scrollToSection("today-timeline");
             }}
-            className="absolute inset-[21%] flex cursor-pointer flex-col items-center justify-center rounded-full bg-white px-3 text-center shadow-[0_10px_30px_-12px_rgba(10,16,48,0.5)]"
+            className="dl-dial-centre absolute inset-[21%] flex cursor-pointer flex-col items-center justify-center rounded-full bg-white px-3 text-center shadow-[0_10px_30px_-12px_rgba(10,16,48,0.5)]"
           >
             <span className="dl-hero-centre flex flex-col items-center">
               <span className="text-[12px] font-semibold" style={{ color: readout.color }}>
@@ -852,7 +888,7 @@ export function HeroScene() {
               <span className="mt-0.5 line-clamp-2 text-[12.5px] font-semibold leading-tight text-[#0e1530]">
                 {readout.title}
               </span>
-              <span className="dl-font-display mt-1 whitespace-nowrap text-[30px] leading-none tabular-nums text-[#0e1530]">
+              <span className="dl-dial-main dl-font-display mt-1 whitespace-nowrap text-[30px] leading-none tabular-nums text-[#0e1530]">
                 {readout.main}
               </span>
               <span className="mt-1 text-[12px] text-[#4a5272]">{readout.sub}</span>
@@ -871,98 +907,18 @@ export function HeroScene() {
           </button>
         </div>
 
-        <div className="min-w-0 self-end @min-[720px]:col-start-1">
-          {/* 3 Clickable Glassmorphic Stat Tiles */}
-          <div className="grid max-w-[492px] grid-cols-3 gap-3">
-            {[
-              {
-                label: "LEFT",
-                num: blocksLeft,
-                total: plan.length,
-                pct: (blocksLeft / Math.max(1, plan.length)) * 100,
-                targetId: "today-timeline",
-              },
-              {
-                label: "FOCUS",
-                num: state.focusSessionsDone,
-                total: state.focusSessionsTotal,
-                pct: (state.focusSessionsDone / state.focusSessionsTotal) * 100,
-                targetId: "today-focus",
-              },
-              {
-                label: "HABITS",
-                num: habitsDone,
-                total: state.habits.length,
-                pct: (habitsDone / Math.max(1, state.habits.length)) * 100,
-                targetId: "today-habits",
-              },
-            ].map((tile) => (
-              <button
-                key={tile.label}
-                type="button"
-                onClick={() => scrollToSection(tile.targetId)}
-                className="rounded-2xl border border-white/28 bg-[#0b1030]/25 px-3.5 py-2.5 text-left backdrop-blur-md transition-all hover:bg-[#0b1030]/40 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer"
-              >
-                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/82">
-                  {tile.label}
-                </div>
-                <div className="mt-0.5 flex items-baseline gap-1 text-white">
-                  <span className="dl-font-display text-[28px] leading-none">{tile.num}</span>
-                  <span className="text-[13px] text-white/75">/ {tile.total}</span>
-                </div>
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/25">
-                  <div
-                    className="h-full rounded-full bg-white transition-all duration-500"
-                    style={{ width: `${Math.min(100, tile.pct)}%` }}
-                  />
-                </div>
-              </button>
-            ))}
-          </div>
-
-          {/* Action Row */}
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setCloseDayOpen(true)}
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-white px-4 sm:h-10 text-[13px] font-semibold text-[#0e1530] shadow-md transition-transform hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-            >
-              <MoonStar className="h-4 w-4" />
-              Close the day
-            </button>
-
-            <div className="inline-flex items-center gap-1 rounded-full border border-white/28 bg-[#0b1030]/30 p-1 backdrop-blur-md">
-              {(
-                [
-                  { id: "dawn", label: "Dawn", icon: Sunrise },
-                  { id: "day", label: "Day", icon: Sun },
-                  { id: "dusk", label: "Dusk", icon: Sunset },
-                  { id: "night", label: "Night", icon: Moon },
-                ] as const
-              ).map((sc) => {
-                const Icon = sc.icon;
-                const active = scene === sc.id;
-                const label = sc.id === liveScene ? `${sc.label} (now)` : sc.label;
-                return (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    aria-label={label}
-                    aria-pressed={active}
-                    title={label}
-                    onClick={() => setPreview({ scene: sc.id, during: liveScene })}
-                    className={`flex h-11 w-11 items-center sm:h-8 sm:w-9 justify-center rounded-full transition-all cursor-pointer ${
-                      active
-                        ? "bg-white text-[#0e1530] shadow-xs"
-                        : "text-white/85 hover:bg-white/18"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        {/* The bottom edge: the box, and closing the day beside it */}
+        <div className="flex min-w-0 items-end gap-[10px] @min-[600px]:col-span-2">
+          <HeroCapture />
+          <button
+            type="button"
+            aria-label="Close the day"
+            onClick={() => setCloseDayOpen(true)}
+            className="dl-close-day"
+          >
+            <MoonStar className="h-5 w-5" />
+            <span className="hidden sm:inline">Close the day</span>
+          </button>
         </div>
       </div>
     </section>

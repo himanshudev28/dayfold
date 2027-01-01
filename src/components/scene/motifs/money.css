@@ -1,0 +1,44 @@
+/* A bazaar street. Moving: 5 awnings, 2 garlands, 4 coins and the pig = 12. */
+.dl-scene[data-scene="dawn"] { --mo-wall-1: #e59a8c; --mo-wall-2: #b97aa8; --mo-wall-3: #f2bc8f; --mo-wall-4: #8f6aa6; --mo-trim: #ffe0c8; --mo-street: #5c3a68; --mo-inside: #4e2a52; --mo-window: #6a3a68; --mo-lit: var(--mo-window); --mo-cord: #3a2246; }
+.dl-scene[data-scene="day"] { --mo-wall-1: #f4a259; --mo-wall-2: #5bbfae; --mo-wall-3: #f6d06f; --mo-wall-4: #e97a6b; --mo-trim: #fff0d2; --mo-street: #7a5560; --mo-inside: #6a2f3c; --mo-window: #7c3543; --mo-lit: var(--mo-window); --mo-cord: #3a2b3f; }
+.dl-scene[data-scene="dusk"] { --mo-wall-1: #9c4f80; --mo-wall-2: #5d4a8c; --mo-wall-3: #b8647c; --mo-wall-4: #713c7c; --mo-trim: #ffab8e; --mo-street: #2a1a48; --mo-inside: #3a1a44; --mo-window: #2e1a4c; --mo-lit: #ffc768; --mo-cord: #ffdccb; }
+.dl-scene[data-scene="night"] { --mo-wall-1: #2d3c78; --mo-wall-2: #22476a; --mo-wall-3: #3a3f7c; --mo-wall-4: #2a2f66; --mo-trim: #6372b8; --mo-street: #0e1434; --mo-inside: #4a3358; --mo-window: #0d1233; --mo-lit: #ffcf6b; --mo-cord: #aebbee; }
+
+.dl-money-inside { fill: var(--mo-inside); }
+.dl-money-window { fill: var(--mo-window); }
+.dl-money-lit { fill: var(--mo-lit); }
+.dl-money-garland-cord,
+.dl-money-rope { fill: none; stroke: var(--mo-cord); stroke-width: 1; }
+.dl-money-tail { fill: none; stroke: #f06a93; stroke-width: 2.5; stroke-linecap: round; }
+
+.dl-money-awning,
+.dl-money-garland,
+.dl-money-coin,
+.dl-money-pig { position: absolute; }
+.dl-money-awning { animation: dl-money-flap ease-in-out infinite alternate; }
+.dl-money-garland { animation: dl-money-swing ease-in-out infinite alternate; }
+.dl-money-coin { animation: dl-money-drift ease-in-out infinite alternate; }
+.dl-money-pig { animation: dl-money-float ease-in-out infinite alternate; }
+
+/* Each ends either side of rest, so the still drawing is the middle of the move */
+@keyframes dl-money-flap { from { transform: skewX(-2.5deg); } to { transform: skewX(2.5deg); } }
+@keyframes dl-money-swing { from { transform: skewX(-7deg); } to { transform: skewX(7deg); } }
+/* turning like a leaf: the coin narrows as it tips */
+@keyframes dl-money-drift {
+  from { transform: translate(-9px, -12px) rotate(-30deg) scaleX(1); }
+  50% { transform: translate(0, 0) rotate(0deg) scaleX(0.55); }
+  to { transform: translate(9px, 12px) rotate(30deg) scaleX(1); }
+}
+@keyframes dl-money-float { from { transform: translateY(-2px) rotate(-3deg); } to { transform: translateY(8px) rotate(3deg); } }
+
+/* On a phone the frame's spot for the sun or moon is behind this drawing: hang it higher */
+@container (width < 640px) {
+  .dl-scene:has(.dl-money-pig) .dl-scene-orb { right: 68px !important; top: 4px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-money-awning,
+  .dl-money-garland,
+  .dl-money-coin,
+  .dl-money-pig { animation: none; }
+}

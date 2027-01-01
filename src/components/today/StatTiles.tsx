@@ -6,7 +6,7 @@ import { useLocalFile } from "@/components/books/useLocalFile";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { CountUp } from "@/components/shared/Drawers";
 import { billDue } from "@/components/views/billDue";
-import { formatMoney } from "@/lib/money";
+import { budgetOf, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
 import type { ToneKey } from "@/lib/types";
 
@@ -67,14 +67,18 @@ const KPI_LINE = "relative mt-1 mb-2 truncate text-[12px] leading-[18px] text-[v
 
 /** The five tiles under the hero. */
 export function StatTiles() {
-  const { state, addWater, setActiveView, updateBookPage, todayKey } = usePlanner();
+  const { state, addWater, setActiveView, updateBookPage, todayKey, demo, setEditing } = usePlanner();
 
   const totalSpentToday = state.expenses.reduce((s, e) => s + e.amount, 0);
-  const leftToday = Math.max(0, state.dailyBudget - totalSpentToday);
-  const currentBook = state.books.find((b) => b.status === "reading") ??
-    state.books[0] ?? { id: "", title: "No book yet", status: "want" as const, cover: undefined, fileHash: undefined, pages: 1, currentPage: 0 };
-  const localCover = useLocalFile(currentBook.fileHash)?.cover;
-  const bookPct = Math.round((currentBook.currentPage / currentBook.pages) * 100);
+  // Without a budget of their own there is nothing to take the spending from
+  const budget = budgetOf(state, demo);
+  const leftToday = budget ? Math.max(0, budget.day - totalSpentToday) : 0;
+  const currentBook = state.books.find((b) => b.status === "reading") ?? state.books[0];
+  const localCover = useLocalFile(currentBook?.fileHash)?.cover;
+  const bookPct = currentBook?.pages ? Math.round((currentBook.currentPage / currentBook.pages) * 100) : 0;
+  // The stock cover stands in only in the demo, for one of its books that has no picture
+  const bookCover =
+    localCover || currentBook?.cover || (demo && currentBook && !currentBook.fileHash ? "/covers/lantern-keeper.webp" : undefined);
 
   const nextBill = state.bills
     .filter((b) => !b.paid)
@@ -129,7 +133,9 @@ export function StatTiles() {
           <span className={KPI_UNIT}>/ {state.stepsGoal % 1000 === 0 ? `${state.stepsGoal / 1000}k` : stepsGoal}</span>
         </div>
         <div className={`${KPI_LINE} @container w-full`}>
-          {state.steps >= state.stepsGoal ? (
+          {!demo && state.steps === 0 ? (
+            "No steps logged yet"
+          ) : state.steps >= state.stepsGoal ? (
             "Goal reached"
           ) : (
             <>
@@ -151,54 +157,67 @@ export function StatTiles() {
           <KpiHead
             tone="violet"
             label="Reading"
-            icon={
-              // An added book, or none, has no stock picture to stand in for it
-              localCover || currentBook.cover || (currentBook.id && !currentBook.fileHash) ? (
-                <img
-                  src={localCover || currentBook.cover || "/covers/lantern-keeper.webp"}
-                  alt=""
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <BookOpen className="h-4 w-4" />
-              )
-            }
+            icon={bookCover ? <img src={bookCover} alt="" className="h-full w-full object-cover" /> : <BookOpen className="h-4 w-4" />}
           />
-          <button
-            type="button"
-            disabled={currentBook.status !== "reading"}
-            onClick={(e) => {
-              e.stopPropagation();
-              updateBookPage(currentBook.id, currentBook.currentPage + 10);
-              triggerBurst(e, "+10 pages!", 700);
-            }}
-            className="relative shrink-0 cursor-pointer rounded-full bg-[var(--dl-surface)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--dl-tone-violet)] shadow-xs transition-transform hover:scale-105 active:scale-95 disabled:cursor-default disabled:opacity-40 disabled:hover:scale-100"
-          >
-            +10
-          </button>
+          {currentBook && (
+            <button
+              type="button"
+              disabled={currentBook.status !== "reading"}
+              onClick={(e) => {
+                e.stopPropagation();
+                updateBookPage(currentBook.id, currentBook.currentPage + 10);
+                triggerBurst(e, "+10 pages!", 700);
+              }}
+              className="relative shrink-0 cursor-pointer rounded-full bg-[var(--dl-surface)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--dl-tone-violet)] shadow-xs transition-transform hover:scale-105 active:scale-95 disabled:cursor-default disabled:opacity-40 disabled:hover:scale-100"
+            >
+              +10
+            </button>
+          )}
         </div>
         <div className={KPI_VALUE}>
-          <span className={KPI_NUMBER}><CountUp value={bookPct} />%</span>
-          <span className={KPI_UNIT}>
-            p. {currentBook.currentPage}/{currentBook.pages}
-          </span>
+          {currentBook ? (
+            <>
+              <span className={KPI_NUMBER}><CountUp value={bookPct} />%</span>
+              <span className={KPI_UNIT}>
+                p. {currentBook.currentPage}/{currentBook.pages}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className={KPI_NUMBER}>–</span>
+              <span className={KPI_UNIT}>add a book</span>
+            </>
+          )}
         </div>
-        <div className={KPI_LINE}>{currentBook.title}</div>
+        <div className={KPI_LINE}>{currentBook?.title ?? "No book yet"}</div>
         <KpiBar tone="violet" pct={bookPct} />
       </div>
 
-      {/* Left today */}
-      <button type="button" onClick={() => setActiveView("money")} className={KPI_TILE} style={kpiStyle("sun", 3)}>
+      {/* Left today: with no budget set, it asks for one */}
+      <button
+        type="button"
+        onClick={() => (budget ? setActiveView("money") : setEditing({ kind: "budget" }))}
+        className={KPI_TILE}
+        style={kpiStyle("sun", 3)}
+      >
         <KpiCircles tone="sun" />
         <span className="relative flex h-8 items-center">
           <KpiHead tone="sun" label="Left today" icon={<Wallet className="h-4 w-4" />} />
         </span>
         <div className={`${KPI_VALUE} w-full`}>
-          <span className={KPI_NUMBER}><CountUp value={leftToday} format={(n) => formatMoney(n, { round: true })} /></span>
-          <span className={KPI_UNIT}>of {formatMoney(state.dailyBudget)}</span>
+          {budget ? (
+            <>
+              <span className={KPI_NUMBER}><CountUp value={leftToday} format={(n) => formatMoney(n, { round: true })} /></span>
+              <span className={KPI_UNIT}>of {formatMoney(budget.day)}</span>
+            </>
+          ) : (
+            <span className="dl-font-display truncate text-[22px] leading-none">Set a budget</span>
+          )}
         </div>
         <div className={`${KPI_LINE} w-full`}>
-          {!nextBill
+          {!budget
+            ? `${formatMoney(totalSpentToday)} spent today`
+            : !nextBill
             ? "No bills waiting"
             : nextBill.days < 0
             ? `${nextBill.name} is overdue`
@@ -206,7 +225,7 @@ export function StatTiles() {
             ? `${nextBill.name} due today`
             : `${nextBill.name} due in ${nextBill.days}d`}
         </div>
-        <KpiBar tone="sun" pct={(totalSpentToday / state.dailyBudget) * 100} />
+        <KpiBar tone="sun" pct={budget?.day ? (totalSpentToday / budget.day) * 100 : 0} />
       </button>
 
       {/* Coming up: takes the row's spare cell until all five sit in one row */}

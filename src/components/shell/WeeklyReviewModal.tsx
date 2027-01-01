@@ -20,6 +20,7 @@ import { WEEKDAY_SHORT, addDays, diffDays, fromKey, weekKeys, weekStart, weekday
 import { recordFor, weekRecords } from "@/lib/day";
 import { formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
+import type { WeeklyReview } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { useDialog } from "./useDialog";
 
@@ -32,7 +33,7 @@ const STEPS = ["Numbers", "Habits", "Highlights", "Goals", "Next week"];
 const TITLES = ["Your week in numbers", "Habits", "Highlights", "Goals", "Plan next week"];
 
 export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
-  const { state, todayKey, toggleMilestone, saveWeeklyReview, syncStatus } = usePlanner();
+  const { state, todayKey, toggleMilestone, saveWeeklyReview, mode } = usePlanner();
   const [step, setStep] = useState(0);
   const [mounted, setMounted] = useState(false);
   const [done, setDone] = useState(false);
@@ -64,8 +65,11 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
   // ISO week number: the week belongs to the year that holds its Thursday
   const thursday = addDays(monday, 3);
   const weekNo = Math.floor(diffDays(`${thursday.slice(0, 4)}-01-01`, thursday) / 7) + 1;
-  const review = state.weeklyReviews[monday] ?? { highlight: "", nextFocus: "" };
-  const patchReview = (p: Partial<typeof review>) => saveWeeklyReview(monday, { ...review, ...p });
+  const written: Partial<WeeklyReview> | undefined = state.weeklyReviews[monday];
+  const review = { highlight: written?.highlight ?? "", nextFocus: written?.nextFocus ?? "" };
+  // Only what was typed is written. A blank for the other line would replace, at the next
+  // sync, what another device wrote there
+  const patchReview = (p: Partial<WeeklyReview>) => saveWeeklyReview(monday, { ...written, ...p } as WeeklyReview);
 
   const records = weekRecords(state).filter((r) => r !== null);
   const lastWeek = weekKeys(addDays(monday, -7))
@@ -108,11 +112,11 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
   ];
 
   const finish = (e: React.MouseEvent) => {
-    // Kept even when nothing was written, so the week counts as reviewed. Not while this device
-    // may be behind the account: blanks would then replace what another device wrote
-    const behind = ["starting", "offline", "paused", "error"].includes(syncStatus);
-    if (!state.weeklyReviews[monday] && !behind) saveWeeklyReview(monday, review);
-    triggerBurst(e, "Week reviewed!", 880, 30);
+    // Nothing typed: a guest's week still counts as reviewed. An account's is left alone,
+    // since another device may have written this week and not been heard from yet
+    if (!written && mode === "guest") saveWeeklyReview(monday, review);
+    // An account's untouched week is not saved, so it is not called reviewed either
+    triggerBurst(e, written || mode === "guest" ? "Week reviewed!" : "Week wrapped!", 880, 30);
     setDone(true);
   };
 
@@ -153,7 +157,7 @@ export function WeeklyReviewModal({ open, onClose }: WeeklyReviewModalProps) {
               <h2 tabIndex={-1} data-autofocus className="dl-font-display text-[36px] sm:text-[42px] leading-tight mt-1 outline-none">
                 {done ? `Week ${weekNo}, wrapped.` : TITLES[step]}
               </h2>
-              <p className="text-[13px] text-white/85">{done ? (state.weeklyReviews[monday] ? "Saved." : "Nothing written this time.") : subtitles[step]}</p>
+              <p className="text-[13px] text-white/85">{done ? (state.weeklyReviews[monday] ? "Saved." : `Nothing written this time. Week ${weekNo} isn't marked as reviewed.`) : subtitles[step]}</p>
             </div>
             <button
               type="button"

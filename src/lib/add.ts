@@ -7,7 +7,7 @@ import { CATEGORY_TONE } from "./items";
 import type { CalendarEvent, ExpenseItem, QuickNote, PlannerState } from "./types";
 
 /** The length of a task that was not given one. */
-export const DEFAULT_TASK_LENGTH = "15m";
+export const DEFAULT_TASK_LENGTH = "30m";
 
 /** A task for a later day waits in `laterTasks` until then. */
 export function addTask(

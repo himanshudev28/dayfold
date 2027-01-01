@@ -896,8 +896,8 @@ export function createInitialState(todayKey: string): PlannerState {
 export const INITIAL_STATE: PlannerState = createInitialState(SEED_ANCHOR);
 
 /**
- * A planner with nothing in it, for "Start fresh". Habit and exercise
- * definitions and goals stay, and the owner is the only family member.
+ * A planner with nothing in it, for "Start fresh". Habit definitions stay, and
+ * the owner is the only family member, with no picture of the demo's.
  */
 export function createEmptyState(todayKey: string): PlannerState {
   const demo = structuredClone(DEMO);
@@ -926,7 +926,7 @@ export function createEmptyState(todayKey: string): PlannerState {
     steps: 0,
     plate: { vegetables: 0, protein: 0, grains: 0, fruit: 0 },
     groceries: [],
-    exercises: demo.exercises.map((e) => ({ ...e, sets: e.sets.map(() => false) })),
+    exercises: [],
     goals: [],
     selectedGoalId: "",
     trips: [],
@@ -935,7 +935,7 @@ export function createEmptyState(todayKey: string): PlannerState {
     expenses: [],
     bills: [],
     savingsJars: [],
-    family: [{ ...demo.family[0], helpedCount: 0 }],
+    family: [{ ...demo.family[0], avatar: "", helpedCount: 0 }],
     turnChores: [],
     birthdays: [],
     sharedLists: [],

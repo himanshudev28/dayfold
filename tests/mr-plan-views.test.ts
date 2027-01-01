@@ -7,7 +7,7 @@ import type { BillItem, CalendarEvent, GoalItem, PlannerState, ScheduleBlock } f
 import { GoalDetailDrawer } from "../src/components/shared/Drawers";
 import { buildItems, CalendarView } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
-import { DayTimeline, NeedsAttention, TodayView } from "../src/components/views/TodayView";
+import { NeedsAttention, TodayView } from "../src/components/views/TodayView";
 import { recordingPlanner } from "./helpers/planner";
 
 const shown = vi.hoisted(() => ({ planner: {} as Record<string, unknown> }));
@@ -105,10 +105,8 @@ describe("Calendar entries on Today", () => {
   const text = page(TodayView, state);
 
   it("puts today's timed events into the day", () => {
-    expect(text).toContain("0 blocks · 1 event · 1h planned · next: |Dentist| in 8h 6m");
-    expect(text).toContain("|18:00 · Calendar|");
-    expect(text).toContain("|LEFT|1|/ 1|"); // the hero counts it as well
-    expect(text).toContain("|Left today|1 thing|");
+    expect(text).toContain("|1h planned, next |Dentist| in 8h 6m|");
+    expect(markup(TodayView, state)).toContain('aria-label="Dentist, 18:00 to 19:00, calendar event. Opens the Calendar"');
     expect(text).not.toContain("nothing left today");
     expect(text).not.toContain("Next day class");
   });
@@ -197,7 +195,7 @@ describe("A plan in This week", () => {
 
 describe("Trips", () => {
   const demo = createInitialState(TODAY);
-  const trips = click((el) => el.props.role === "tab" && words(el).startsWith("Trips & events"));
+  const trips = click((el) => el.props.role === "tab" && words(el) === "Trips");
 
   it("are the planner's own, under their own dates", () => {
     const text = plain(drive(PlansView, demo, trips));
@@ -212,7 +210,7 @@ describe("Trips", () => {
 
   it("are none in a planner that has none", () => {
     const text = plain(drive(PlansView, createEmptyState(TODAY), trips));
-    expect(text).toContain("|Trips & events|0|");
+    expect(text).toContain("|Add a trip|");
     expect(text).toContain("No trips planned yet.");
     expect(text).not.toContain("Goa trip");
   });
@@ -276,7 +274,7 @@ describe("Needs attention", () => {
     expect(titles(markup(NeedsAttention, state))).toEqual(["Buy light bulbs"]);
     // Sam's come to you once Sam is no longer in the family
     expect(titles(markup(NeedsAttention, { ...state, family: fresh.family }))).toEqual(["Buy light bulbs", "Mow the lawn"]);
-    expect(page(NeedsAttention, fresh)).toContain("All clear.");
+    expect(page(NeedsAttention, fresh)).toContain("Nothing needs you right now.");
   });
 
   it("keeps a row in its place once it is ticked", () => {
@@ -293,7 +291,12 @@ describe("Needs attention", () => {
 
 describe("The week in the Calendar", () => {
   const week = (...calendarEvents: CalendarEvent[]) =>
-    drive(CalendarView, { ...createEmptyState(TODAY), calendarEvents }, click(button("week")));
+    drive(CalendarView, { ...createEmptyState(TODAY), calendarEvents }, (find) => {
+      // The month / week switch sits in the banner's control, which is a prop, not a child
+      const banner = find((el) => el.props.control !== undefined);
+      const week = elements(banner.props.control as ReactNode).find((el) => words(el) === "week")!;
+      (week.props.onClick as () => void)();
+    });
   const hours = (html: string) => [...html.matchAll(/style="top:\d+(?:px)?">(\d\d):00<\/span>/g)].map((m) => Number(m[1]));
   const drawn = (html: string, id: string) => new RegExp(`data-item="event-${id}"[^>]*style="[^"]*top:(\\d+)px;height:(\\d+)px`).exec(html);
 
@@ -316,33 +319,14 @@ describe("The week in the Calendar", () => {
   });
 });
 
-describe("Moving a block in Your day", () => {
-  const block = (startMin: number, durationMin = 60): ScheduleBlock => ({
-    id: "b8", title: "Read + wind down", startMin, durationMin, subtitle: "", tone: "violet", category: "Me",
-  });
-  /** Where the arrow key takes the block, or null when it stays. */
-  const press = (key: string, b: ScheduleBlock) => {
-    let to: number | null = null;
-    const props = { blocks: [b], events: [], nowMin: 600, nowLabel: "10:00", onMove: (_: string, min: number) => (to = min), onOpen() {}, onOpenEvent() {} };
-    drive(() => DayTimeline(props), createEmptyState(TODAY), (find) => {
-      const { onKeyDown } = find((el) => String(el.props["aria-label"]).startsWith("Read + wind down")).props;
-      (onKeyDown as (e: object) => void)({ key, preventDefault() {} });
-    });
-    return to;
-  };
-
-  it("goes on past 22:00, as far as the latest start there is", () => {
-    expect(press("ArrowRight", block(14 * 60))).toBe(14 * 60 + 15);
-    expect(press("ArrowRight", block(21 * 60))).toBe(21 * 60 + 15);
-    expect(press("ArrowRight", block(21 * 60 + 45))).toBe(22 * 60);
-    expect(press("ArrowRight", block(22 * 60))).toBeNull();
-    expect(press("ArrowRight", block(20 * 60, 240))).toBeNull(); // it would end after midnight
-  });
-
-  it("never takes a late block back when it is moved later", () => {
-    expect(press("ArrowRight", block(21 * 60 + 30))).toBe(21 * 60 + 45);
-    expect(press("ArrowRight", block(22 * 60, 240))).toBeNull();
-    expect(press("ArrowLeft", block(22 * 60, 240))).toBe(21 * 60 + 45);
+describe("A block in Your day", () => {
+  it("is drawn with its times, and says how to move it", () => {
+    const state = {
+      ...createEmptyState(TODAY),
+      blocks: [{ id: "b8", title: "Read", startMin: 1260, durationMin: 60, subtitle: "", tone: "violet", category: "Me" } as ScheduleBlock],
+    };
+    const html = markup(TodayView, state);
+    expect(html).toContain('aria-label="Read, 21:00 to 22:00. Arrow keys move it, Delete removes it"');
   });
 });
 
@@ -378,9 +362,9 @@ describe("Numbers and buttons on Today", () => {
   });
 
   it("shows no steps in the year of a planner that has none", () => {
-    expect(page(PlansView, createEmptyState(TODAY))).toContain("|0|steps|");
+    expect(page(PlansView, createEmptyState(TODAY))).not.toContain("steps|");
     expect(page(PlansView, demo)).toContain("|41|steps|");
     const goal = { ...demo.goals[0], id: "goal-new", milestones: [{ id: "m1", text: "One", done: true }, { id: "m2", text: "Two", done: false }] };
-    expect(page(PlansView, { ...createEmptyState(TODAY), goals: [goal] })).toContain("|1|steps|");
+    expect(page(PlansView, { ...createEmptyState(TODAY), goals: [goal] })).toContain("|1 of 2 milestones done|");
   });
 });

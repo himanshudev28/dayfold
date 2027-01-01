@@ -4,6 +4,7 @@
  * different items never collide. Pure: no Firebase, no storage.
  */
 import { addDays, diffDays } from "../dates";
+import { mergeFocusByTask, mergePagesRead } from "../extras";
 import type { Run } from "../types";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -132,6 +133,24 @@ function mergeRun(a: Run, b: Run): Doc {
 }
 
 /**
+ * A family member's helps in a week: the count belongs to the week beside it, so
+ * the two are taken together. The later week wins; within one week what each
+ * device added counts, from nothing if the agreed copy was of an earlier week.
+ */
+function mergeWeek(base: Doc, local: Doc, server: Doc): Doc | undefined {
+  const [l, s] = [local.weekStart, server.weekStart];
+  if (typeof l !== "string" || typeof s !== "string") return undefined;
+  if (l !== s) {
+    const { weekStart, weekHelped } = l > s ? local : server;
+    return weekHelped === undefined ? { weekStart } : { weekStart, weekHelped };
+  }
+  const [mine, theirs] = [local.weekHelped, server.weekHelped];
+  if (typeof mine !== "number" || typeof theirs !== "number") return undefined;
+  const was = base.weekStart === l && typeof base.weekHelped === "number" ? base.weekHelped : 0;
+  return { weekStart: l, weekHelped: mergeTotal(was, mine, theirs) };
+}
+
+/**
  * Where this device changed something it keeps its value; otherwise the server's
  * is taken. `key` is the name of the field the three are in.
  */
@@ -150,6 +169,9 @@ export function merge3(
     if (most !== undefined) return Math.min(most, mergeTotal(b ?? 0, l ?? 0, s ?? 0)) || undefined;
     if (TOTALS.has(key) && l !== undefined && s !== undefined) return mergeTotal(b, l, s);
   }
+  // In data/extras, by date: equal amounts added on two devices are still two additions
+  if (key === "pagesRead") return mergePagesRead(base, local, server);
+  if (key === "focusByTask") return mergeFocusByTask(base, local, server);
   // Two equal documents can still hold two additions to one total
   if (equal(local, server) && !isMap(local)) return local;
   if (all.some(isCollection) && all.every(isMap)) {
@@ -166,6 +188,7 @@ export function merge3(
       const value = merge3(b[name], l[name], s[name], name);
       if (value !== undefined) out[name] = value;
     }
+    Object.assign(out, mergeWeek(b, l, s));
     const [mine, theirs] = [points(l), points(s)];
     if (mine !== undefined && theirs !== undefined) {
       // Never below the start of level 1

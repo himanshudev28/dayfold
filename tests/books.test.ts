@@ -126,7 +126,7 @@ describe("progress", () => {
 describe("the day named on a seeded finished book", () => {
   const named = (today: string) => {
     const state = createInitialState(today);
-    return state.books.filter((b) => b.status === "read").map((b) => finishedDay(state, b));
+    return state.books.filter((b) => b.status === "read").map((b) => finishedDay(state, b, true));
   };
   it("is never in a year before the demo's, where it would not count", () => {
     expect(named("2027-01-01").filter(Boolean)).toEqual([]);

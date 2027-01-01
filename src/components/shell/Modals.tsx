@@ -30,7 +30,8 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
-import { weekdayIndex } from "@/lib/dates";
+import { formatMonth, formatWeekday, fromKey, weekdayIndex } from "@/lib/dates";
+import { formatMoney } from "@/lib/money";
 import { allows, useNotifyPrefs } from "@/lib/notify";
 import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
 import { destination, parseQuickAdd as readQuickAdd, receipt } from "@/lib/quickAdd";
@@ -38,6 +39,7 @@ import { usePlanner } from "@/lib/store";
 import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
 import { cardMotion, LEAVING, Scrim } from "./dialogMotion";
 import { useDialog } from "./useDialog";
+import "./closeDay.css";
 
 const QUICK_MODES = [
   { id: "Auto", icon: Sparkles },
@@ -70,7 +72,7 @@ export function QuickAddModal() {
 }
 
 function QuickAddWindow() {
-  const { quickAddOpen, setQuickAddOpen, parseQuickAdd, todayKey, state, setActiveView, setNotesDrawerOpen } =
+  const { quickAddOpen, setQuickAddOpen, parseQuickAdd, dismissToast, todayKey, state, setActiveView, setNotesDrawerOpen } =
     usePlanner();
   const [problem, setProblem] = useState("");
   const [mode, setMode] = useState("Auto");
@@ -96,6 +98,8 @@ function QuickAddWindow() {
       })
     );
     parseQuickAdd(input, mode, true);
+    // The band below confirms it: the pop-up the add raised would say it twice
+    dismissToast();
     // Ready for the next one
     setInput("");
     field.current?.focus();
@@ -532,11 +536,34 @@ function PaletteWindow() {
   );
 }
 
+/** Counts up to `to` once it is on screen. It reads `to` wherever frames never come. */
+function CountUp({ to, delay, format }: { to: number; delay: number; format: (n: number) => string }) {
+  const [shown, setShown] = useState(to);
+  useEffect(() => {
+    setShown(to);
+    if (typeof requestAnimationFrame !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+      return;
+    let frame = 0;
+    let from: number | null = null;
+    const step = (at: number) => {
+      from ??= at;
+      const part = Math.min(1, Math.max(0, (at - from - delay) / 700));
+      setShown(Math.round(to * (1 - (1 - part) ** 3)));
+      if (part < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [to, delay]);
+  return <>{format(shown)}</>;
+}
+
+const plain = (n: number) => String(n);
+
 export function CloseDayModal() {
-  const { closeDayOpen, setCloseDayOpen, state, addJournalEntry, setActiveView, todayKey, greetName } =
-    usePlanner();
+  const { closeDayOpen, setCloseDayOpen, state, addJournalEntry, todayKey, greetName } = usePlanner();
   const [reflection, setReflection] = useState("");
   const [stage, setStage] = useState<"winding" | "summary">("winding");
+  const heading = useRef<HTMLHeadingElement>(null);
   const ref = useDialog<HTMLDivElement>(closeDayOpen, () => setCloseDayOpen(false));
 
   useEffect(() => {
@@ -544,13 +571,42 @@ export function CloseDayModal() {
       setStage("winding");
       return;
     }
-    const timer = setTimeout(() => setStage("summary"), 1700);
+    // Nothing winds down for someone who asked for less motion
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const timer = setTimeout(() => setStage("summary"), still ? 0 : 2400);
     return () => clearTimeout(timer);
   }, [closeDayOpen]);
 
-  const doneTasks = state.tasks.filter((t) => t.done).length;
+  // The timer takes "Skip" away too: a keyboard that was on it would be left on the page behind
+  useEffect(() => {
+    if (stage === "summary" && !ref.current?.contains(document.activeElement)) heading.current?.focus();
+  }, [stage, ref]);
+
   const todayIdx = weekdayIndex(todayKey);
-  const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
+  const ratio = (value: number, goal: number) => (goal > 0 ? Math.min(1, value / goal) : 0);
+  /** One figure on the postcard; `goal` gives it "/goal" and a bar. */
+  const stat = (label: string, tone: string, value: number, goal?: number, unit?: string, format = plain) => ({
+    label,
+    tone,
+    value,
+    goal,
+    unit,
+    format,
+    part: goal === undefined ? null : ratio(value, goal),
+  });
+  const stats = [
+    stat("Tasks ticked", "--dl-tone-violet", state.tasks.filter((t) => t.done).length, state.tasks.length),
+    stat("Habits", "--dl-coral", state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length, state.habits.length),
+    stat("Focus sessions", "--dl-mint", state.focusSessionsDone, state.focusSessionsTotal),
+    stat("Blocks done", "--dl-primary", state.blocks.filter((b) => b.done).length, state.blocks.length),
+    stat("Water", "--dl-sky", state.waterGlasses, state.waterGoal, "glasses"),
+    stat("Steps", "--dl-mint", state.steps, state.stepsGoal),
+    stat("Focus time", "--dl-tone-violet", state.focusMinutesToday, undefined, "min"),
+    stat("Spent", "--dl-amber", state.expenses.reduce((sum, e) => sum + e.amount, 0), undefined, undefined, (n) =>
+      formatMoney(n, { round: true }),
+    ),
+    stat("Grateful for", "--dl-tone-pink", state.gratitude.filter((line) => line.trim()).length, 3),
+  ];
 
   const saveAndClose = () => {
     if (reflection.trim()) {
@@ -558,7 +614,6 @@ export function CloseDayModal() {
     }
     setReflection("");
     setCloseDayOpen(false);
-    setActiveView("journal");
   };
 
   const card = (
@@ -570,10 +625,11 @@ export function CloseDayModal() {
         aria-modal="true"
         aria-label="Close the day"
         {...cardMotion({ y: 20, scale: 0.94, leaveScale: 0.96, leave: 0.34 })}
-        className="relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-y-auto rounded-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] shadow-2xl"
+        // No card of its own: the scene and the postcard over it are the two pieces
+        className="dl-scroll relative z-10 max-h-[calc(100dvh-24px)] w-full max-w-[680px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-[28px]"
       >
         {/* Landscape Winding-down header */}
-        <div className="dl-light relative h-[220px] sm:h-[260px] overflow-hidden">
+        <div className="dl-light relative h-[220px] sm:h-[280px] overflow-hidden rounded-[28px]">
           <svg viewBox="0 0 900 320" preserveAspectRatio="xMidYMax slice" className="h-full w-full block">
             <defs>
               <linearGradient id="cdSky" x1="0" y1="0" x2="0" y2="1">
@@ -612,11 +668,12 @@ export function CloseDayModal() {
                 </div>
                 {/* Focus starts here, not on a button: a space typed early would press it */}
                 <h2
+                  ref={heading}
                   tabIndex={-1}
                   data-autofocus
                   className="dl-font-display text-[40px] sm:text-[48px] leading-none text-white mt-1 drop-shadow-sm outline-none"
                 >
-                  {stage === "winding" ? "Winding down…" : greetName ? `Good night, ${greetName}.` : "Good night."}
+                  {stage === "winding" ? "Winding down…" : greetName ? `Rest well, ${greetName}.` : "Rest well."}
                 </h2>
               </div>
               <button
@@ -631,7 +688,10 @@ export function CloseDayModal() {
             {stage === "winding" && (
               <button
                 type="button"
-                onClick={() => setStage("summary")}
+                onClick={() => {
+                  setStage("summary");
+                  heading.current?.focus(); // this button is about to go
+                }}
                 className="self-end rounded-full bg-white/90 px-3.5 py-1.5 text-[11.5px] font-semibold text-[#0e1530] shadow-sm cursor-pointer"
               >
                 Skip →
@@ -640,54 +700,94 @@ export function CloseDayModal() {
           </div>
         </div>
 
-        {/* Summary & reflection */}
-        <div className="p-6">
-          <div className="grid grid-cols-3 gap-3">
-            {[
-              { label: "Tasks done", value: `${doneTasks}/${state.tasks.length}` },
-              { label: "Focus", value: `${state.focusSessionsDone}/${state.focusSessionsTotal}` },
-              { label: "Habits", value: `${habitsDone}/${state.habits.length}` },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="rounded-2xl bg-[var(--dl-surface-2)] p-3.5 text-center"
-              >
-                <div className="dl-font-display text-[28px] leading-none text-[var(--dl-ink)]">
-                  {stat.value}
+        {stage === "summary" && (
+          <div className="cd-postcard relative z-10 mx-3 -mt-[72px] mb-3 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4 shadow-[0_8px_20px_-12px_rgba(14,21,48,0.55)] sm:mx-6 sm:-mt-[104px] sm:p-6">
+            <div className="flex items-start justify-between gap-3 border-b border-[var(--dl-line)] pb-3">
+              <div>
+                <div className="dl-eyebrow">Postcard from today</div>
+                <div className="dl-font-display mt-1 text-[27px] leading-tight text-[var(--dl-ink)]">
+                  {formatWeekday(todayKey)} {fromKey(todayKey).getDate()} {formatMonth(todayKey)}
                 </div>
-                <div className="text-[11px] text-[var(--dl-ink-3)] mt-1">{stat.label}</div>
               </div>
-            ))}
-          </div>
+              {/* The stamp */}
+              <span
+                aria-hidden="true"
+                className="flex h-12 w-12 shrink-0 rotate-6 items-center justify-center rounded-lg border-2 border-dashed border-[var(--dl-primary)] text-[var(--dl-primary)]"
+              >
+                <MoonStar className="h-5 w-5" />
+              </span>
+            </div>
 
-          <label className="block mt-5">
-            <span className="dl-eyebrow">ONE LINE FOR TOMORROW</span>
-            <textarea
-              rows={3}
-              value={reflection}
-              onChange={(e) => setReflection(e.target.value)}
-              placeholder="What felt easy today? What can wait until Monday?"
-              className="mt-2 w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-3 text-[13.5px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)]"
-            />
-          </label>
+            <dl className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
+              {stats.map((item, i) => (
+                <div
+                  key={item.label}
+                  className="cd-stat flex min-w-0 flex-col rounded-2xl bg-[var(--dl-surface-2)] p-2.5 sm:p-3"
+                  style={{ "--i": i } as React.CSSProperties}
+                >
+                  {/* Toned towards the ink, so the small words stay readable in both themes */}
+                  <dt
+                    className="text-[11px] font-semibold leading-tight"
+                    style={{ color: `color-mix(in srgb, var(${item.tone}) 65%, var(--dl-ink))` }}
+                  >
+                    {item.label}
+                  </dt>
+                  <dd className="dl-font-display mt-1 text-[21px] leading-tight text-[var(--dl-ink)] tabular-nums [overflow-wrap:anywhere] sm:text-[26px]">
+                    <CountUp to={item.value} delay={i * 55 + 150} format={item.format} />
+                    {item.goal !== undefined && <span className="text-[13px] text-[var(--dl-ink-3)]">/{item.goal}</span>}
+                    {item.unit && <span className="text-[13px] text-[var(--dl-ink-3)]"> {item.unit}</span>}
+                  </dd>
+                  {item.part !== null && (
+                    <span aria-hidden="true" className="mt-auto block pt-2">
+                      <span className="block h-1.5 overflow-hidden rounded-full bg-[var(--dl-line)]">
+                        <span
+                          className="cd-bar block h-full rounded-full"
+                          style={
+                            {
+                              "--i": i,
+                              width: `${item.part * 100}%`,
+                              background: `var(${item.tone})`,
+                            } as React.CSSProperties
+                          }
+                        />
+                      </span>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </dl>
 
-          <div className="mt-5 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => setCloseDayOpen(false)}
-              className="dl-btn-ghost rounded-full px-4 py-2 text-[13px] font-medium cursor-pointer"
-            >
-              Not yet
-            </button>
-            <button
-              type="button"
-              onClick={saveAndClose}
-              className="dl-btn-primary rounded-full px-5 py-2 text-[13px] font-semibold cursor-pointer"
-            >
-              Save &amp; rest
-            </button>
+            <label className="mt-4 block">
+              <span className="dl-eyebrow">ONE LINE FOR TOMORROW</span>
+              <textarea
+                rows={2}
+                value={reflection}
+                onChange={(e) => setReflection(e.target.value)}
+                placeholder="What felt easy today? What can wait until Monday?"
+                className="mt-2 w-full rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface-2)] p-3 text-[16px] text-[var(--dl-ink)] outline-none focus:border-[var(--dl-primary)] sm:text-[13.5px]"
+              />
+            </label>
+
+            <div className="mt-3 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCloseDayOpen(false)}
+                className="dl-btn-ghost min-h-11 rounded-full px-4 py-2 text-[13px] font-medium cursor-pointer"
+              >
+                Not yet
+              </button>
+              <button
+                type="button"
+                onClick={saveAndClose}
+                className="min-h-11 rounded-full px-6 py-2 text-[13px] font-semibold text-white shadow-md cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.97]"
+                // Darker than --dl-ai at its light end, for white words
+                style={{ background: "linear-gradient(135deg, #3451e8 0%, #6d4aff 60%, #9b3fd1 100%)" }}
+              >
+                Good night
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </motion.div>
     </motion.div>
   );

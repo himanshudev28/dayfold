@@ -2,8 +2,10 @@
 
 import React, { useState } from "react";
 import { ChevronDown, Pause, Play, RotateCcw, Timer } from "lucide-react";
+import { EmptyLine } from "@/components/shared/EmptyLine";
 import { usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
+import { NEW_TASK_ID } from "./TodayList";
 
 const DIAL_R = 84;
 const DIAL_LENGTH = 2 * Math.PI * DIAL_R;
@@ -138,6 +140,7 @@ export function FocusTimer() {
               onChange={(e) => setPickedTaskId(e.target.value)}
               className="dl-input h-[35px] cursor-pointer appearance-none pr-9"
             >
+              {state.tasks.length === 0 && <option value="">Just focus (no task)</option>}
               {state.tasks.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.starred ? "★ " : ""}
@@ -147,6 +150,14 @@ export function FocusTimer() {
             </select>
             <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 text-[var(--dl-ink-3)]" />
           </div>
+          {state.tasks.length === 0 && (
+            <EmptyLine
+              className="mt-2"
+              action={{ label: "Add a task", onClick: () => document.getElementById(NEW_TASK_ID)?.focus() }}
+            >
+              No tasks yet.
+            </EmptyLine>
+          )}
         </div>
 
         <div className="flex gap-1.5">

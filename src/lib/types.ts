@@ -1,3 +1,5 @@
+import type { KeptDoc } from "./prefs";
+
 export type ViewId =
   | "today"
   | "calendar"
@@ -109,6 +111,8 @@ export interface GoalItem {
   tagline: string;
   tone: ToneKey;
   milestones: GoalMilestone[];
+  /** The savings jar this goal is paid into. */
+  jarId?: string;
 }
 
 export interface TripItem {
@@ -121,6 +125,7 @@ export interface TripItem {
   packing: { id: string; text: string; done: boolean }[];
   budget: number;
   saved: number;
+  nights?: number;
 }
 
 export interface CalendarEvent {
@@ -194,6 +199,10 @@ export interface FamilyMember {
   helpedCount: number;
   /** Changed in its form, so the name is one somebody chose. */
   edited?: boolean;
+  /** The Monday (YYYY-MM-DD) of the week `weekHelped` counts. */
+  weekStart?: string;
+  /** Times helped in that week. */
+  weekHelped?: number;
 }
 
 export interface TurnChore {
@@ -331,6 +340,8 @@ export interface GoalExtras {
 export interface WeeklyReview {
   highlight: string;
   nextFocus: string;
+  priorities?: string[];
+  word?: string;
 }
 
 /** While running, `endsAt` is the truth; while paused, `secondsLeft` is. */
@@ -405,6 +416,9 @@ export interface PlannerState {
   sticky?: StickyItem[];
   /** Deleted sticky items, so another device cannot bring one back. */
   removedStickyIds?: string[];
+  /** data/prefs and data/extras as stored; not there until something is set. See planner-docs.ts. */
+  prefs?: KeptDoc;
+  extras?: KeptDoc;
   spanishStreak: number;
   spanishXp: number;
   flashcardIndex: number;

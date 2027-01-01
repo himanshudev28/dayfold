@@ -1,0 +1,49 @@
+/* A quiet workbench. Moving: pendulum, second hand, one dial needle, one lamp = 4. */
+.dl-scene[data-scene="dawn"] { --st-board: #a96e8e; --st-hole: #7a476c; --st-top: #d08a6e; --st-front: #8a4a5e; --st-case: #6e3457; --st-panel: #5a4a80; }
+.dl-scene[data-scene="day"] { --st-board: #d9a566; --st-hole: #a67341; --st-top: #b87648; --st-front: #80492f; --st-case: #8c4a36; --st-panel: #3d5a86; }
+.dl-scene[data-scene="dusk"] { --st-board: #80507e; --st-hole: #57305c; --st-top: #8a4a68; --st-front: #4c2749; --st-case: #47224a; --st-panel: #3c316c; }
+.dl-scene[data-scene="night"] { --st-board: #34407a; --st-hole: #1c2454; --st-top: #4a3a68; --st-front: #231b44; --st-case: #2a1f4c; --st-panel: #25306a; }
+
+.dl-settings-set { position: absolute; right: 0; bottom: 0; display: block; }
+.dl-settings-board { fill: var(--st-board); }
+.dl-settings-hole { fill: var(--st-hole); }
+.dl-settings-top { fill: var(--st-top); }
+.dl-settings-front { fill: var(--st-front); }
+.dl-settings-case { fill: var(--st-case); }
+.dl-settings-panel { fill: var(--st-panel); }
+.dl-settings-steel { fill: #dfe6f2; }
+.dl-settings-iron { fill: #7f8bab; }
+.dl-settings-handle { fill: #c9553f; }
+.dl-settings-accent { fill: #2fb39c; }
+.dl-settings-brass { fill: #e6b54a; }
+.dl-settings-face { fill: #fff5df; }
+.dl-settings-ink { fill: #3a2a4c; }
+.dl-settings-slot { fill: #1b1438; opacity: 0.55; }
+.dl-settings-mark { fill: none; stroke: #6a4a52; stroke-width: 1.5; stroke-linecap: round; }
+.dl-settings-hand { fill: none; stroke: #3a2a4c; stroke-width: 2.5; stroke-linecap: round; }
+.dl-settings-needle { fill: none; stroke: #d9435f; stroke-width: 1.8; stroke-linecap: round; }
+.dl-settings-rod { fill: none; stroke: #e6b54a; stroke-width: 2.5; stroke-linecap: round; }
+
+.dl-settings-pendulum { animation: dl-settings-swing ease-in-out infinite alternate; }
+.dl-settings-second { animation: dl-settings-turn steps(60) infinite; }
+.dl-settings-needle-swing { animation: dl-settings-needle ease-in-out infinite alternate; }
+.dl-settings-lamp { animation: dl-settings-lamp ease-in-out infinite alternate; }
+
+@keyframes dl-settings-swing { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+@keyframes dl-settings-turn { to { transform: rotate(360deg); } }
+@keyframes dl-settings-needle { from { transform: rotate(-8deg); } to { transform: rotate(62deg); } }
+@keyframes dl-settings-lamp { from { opacity: 0.35; } to { opacity: 1; } }
+
+.dl-settings-table { display: none; }
+@container (width < 640px) {
+  .dl-settings-table { display: block; right: 10px !important; bottom: 24px !important; scale: 0.75; transform-origin: 100% 100%; }
+  /* the second hand moves to the table clock's dial */
+  .dl-settings-second { right: 16px !important; bottom: 22px !important; scale: 0.65; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-settings-pendulum,
+  .dl-settings-second,
+  .dl-settings-needle-swing,
+  .dl-settings-lamp { animation: none; }
+}

@@ -33,7 +33,9 @@ import { addDays, diffDays, formatDayMonth, fromKey, isDateKey, weekdayIndex } f
 import { newId, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { BookItem, GoalItem, ScheduleBlock, ToneKey } from "@/lib/types";
-import type { GoalExtras } from "@/lib/types";
+import type { GoalExtras, SavingsJar } from "@/lib/types";
+import { formatMoney } from "@/lib/money";
+import { jarOfGoal, jarPercent, setGoalJar } from "@/lib/plans/goalJar";
 import { triggerBurst } from "./ConfettiBurst";
 import { BookFile } from "@/components/books/BookFile";
 import { useLocalFile } from "@/components/books/useLocalFile";
@@ -793,14 +795,67 @@ function GrowingName({
   );
 }
 
+/** Which savings jar the goal follows, and how full that jar is. A deleted jar reads as none. */
+function SavingsGoal({
+  goal,
+  jars,
+  jar,
+  onPick,
+}: {
+  goal: GoalItem;
+  jars: SavingsJar[];
+  jar: SavingsJar | undefined;
+  onPick: (jarId: string) => void;
+}) {
+  const pct = jar ? jarPercent(jar) : 0;
+  return (
+    <section>
+      <label className="block">
+        <span className="dl-eyebrow">Savings goal</span>
+        <select className="dl-input mt-2 cursor-pointer pointer-coarse:!h-11" value={jar?.id ?? ""} onChange={(e) => onPick(e.target.value)}>
+          <option value="">Not about saving</option>
+          {jars.map((j) => (
+            <option key={j.id} value={j.id}>
+              Follow {j.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {jar ? (
+        <div className="mt-3">
+          <p className="flex items-baseline justify-between gap-3 text-[13px] font-semibold tabular-nums">
+            <span>
+              {formatMoney(jar.saved)} of {formatMoney(jar.target)}
+            </span>
+            <span className="text-[var(--dl-ink-3)]">{pct}%</span>
+          </p>
+          <div
+            role="progressbar"
+            aria-label={`${jar.name}, saved for ${goal.title}`}
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="mt-1.5 h-2 overflow-hidden rounded-full bg-[var(--dl-track)]"
+          >
+            <div className="h-full rounded-full" style={{ width: `${pct}%`, background: `var(--dl-tone-${goal.tone})` }} />
+          </div>
+        </div>
+      ) : (
+        !jars.length && <p className="mt-1.5 text-[12px] text-[var(--dl-ink-3)]">Add a savings jar in Money to follow it here.</p>
+      )}
+    </section>
+  );
+}
+
 function GoalDrawerBody({ goal, onEdit, onDelete }: { goal: GoalItem; onEdit: () => void; onDelete: () => void }) {
-  const { state, todayKey, saveGoalExtras, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday, renameGoal, renameMilestone } =
+  const { state, demo, todayKey, saveGoalExtras, toggleMilestone, addMilestone, deleteMilestone, toggleHabitToday, renameGoal, renameMilestone, change } =
     usePlanner();
   const [draft, setDraft] = useState("");
   // The reason while it is being typed
   const [whyDraft, setWhyDraft] = useState<string | null>(null);
   const extras: GoalExtras = {
-    target: addDays(todayKey, 180),
+    // The demo's goals are half a year out; one's own has no day until it is picked
+    target: demo ? addDays(todayKey, 180) : "",
     notes: "",
     order: [],
     habitIds: null,
@@ -842,7 +897,7 @@ function GoalDrawerBody({ goal, onEdit, onDelete }: { goal: GoalItem; onEdit: ()
 
   const linked =
     extras.habitIds ??
-    state.habits.filter((h) => (GOAL_HABITS[live.id] ?? []).includes(h.name)).map((h) => h.id);
+    state.habits.filter((h) => demo && (GOAL_HABITS[live.id] ?? []).includes(h.name)).map((h) => h.id);
   const linkedHabits = state.habits.filter((h) => linked.includes(h.id));
   const habitTone = (t: ToneKey) => (t === "ink" ? "var(--dl-slate)" : `var(--dl-tone-${t})`);
 
@@ -1021,48 +1076,55 @@ function GoalDrawerBody({ goal, onEdit, onDelete }: { goal: GoalItem; onEdit: ()
         </section>
 
         <section>
-          <p className="dl-eyebrow">Progress this year</p>
-          <div className="mt-2 rounded-2xl border p-2" style={{ borderColor: "var(--dl-line)" }}>
-            <svg viewBox="0 0 360 120" className="h-[120px] w-full" role="img" aria-label="Milestones over the year">
-              <line x1="16" x2="344" y1="102" y2="102" stroke="var(--dl-track)" />
-              <line x1="16" x2="344" y1="60" y2="60" stroke="var(--dl-track)" strokeDasharray="3 4" />
-              <line x1="16" x2="344" y1="18" y2="18" stroke="var(--dl-track)" strokeDasharray="3 4" />
-              <motion.path
-                d={`${linePath} L${chart[thisMonth].x} 102 L16 102 Z`}
-                fill={soft}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: 0.3, duration: 0.5 }}
-              />
-              <motion.path
-                d={linePath}
-                fill="none"
-                stroke={tone}
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                initial={{ pathLength: 0 }}
-                animate={{ pathLength: 1 }}
-                transition={{ duration: 1, ease: EASE_OUT }}
-              />
-              {sofar.map((p, i) => (
-                <circle
-                  key={i}
-                  cx={p.x}
-                  cy={p.y}
-                  r={i === thisMonth ? 4.5 : 2.5}
-                  fill={i === thisMonth ? tone : "var(--dl-surface)"}
-                  stroke={tone}
-                  strokeWidth="2"
+          <p className="dl-eyebrow">{demo ? "Progress this year" : "Progress"}</p>
+          {/* The day a milestone was ticked is not stored, so only the demo has a year to draw */}
+          {demo ? (
+            <div className="mt-2 rounded-2xl border p-2" style={{ borderColor: "var(--dl-line)" }}>
+              <svg viewBox="0 0 360 120" className="h-[120px] w-full" role="img" aria-label="Milestones over the year">
+                <line x1="16" x2="344" y1="102" y2="102" stroke="var(--dl-track)" />
+                <line x1="16" x2="344" y1="60" y2="60" stroke="var(--dl-track)" strokeDasharray="3 4" />
+                <line x1="16" x2="344" y1="18" y2="18" stroke="var(--dl-track)" strokeDasharray="3 4" />
+                <motion.path
+                  d={`${linePath} L${chart[thisMonth].x} 102 L16 102 Z`}
+                  fill={soft}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: 0.3, duration: 0.5 }}
                 />
-              ))}
-              {MONTH_LETTERS.map((l, i) => (
-                <text key={i} x={chart[i].x} y="118" textAnchor="middle" fontSize="10" fill="var(--dl-ink-3)">
-                  {l}
-                </text>
-              ))}
-            </svg>
-          </div>
+                <motion.path
+                  d={linePath}
+                  fill="none"
+                  stroke={tone}
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 1, ease: EASE_OUT }}
+                />
+                {sofar.map((p, i) => (
+                  <circle
+                    key={i}
+                    cx={p.x}
+                    cy={p.y}
+                    r={i === thisMonth ? 4.5 : 2.5}
+                    fill={i === thisMonth ? tone : "var(--dl-surface)"}
+                    stroke={tone}
+                    strokeWidth="2"
+                  />
+                ))}
+                {MONTH_LETTERS.map((l, i) => (
+                  <text key={i} x={chart[i].x} y="118" textAnchor="middle" fontSize="10" fill="var(--dl-ink-3)">
+                    {l}
+                  </text>
+                ))}
+              </svg>
+            </div>
+          ) : (
+            <p className="mt-2 text-[13.5px] font-medium text-[var(--dl-ink-2)] tabular-nums">
+              {total ? `${done} of ${total} milestones done` : "No milestones yet"}
+            </p>
+          )}
         </section>
 
         <section>
@@ -1135,6 +1197,8 @@ function GoalDrawerBody({ goal, onEdit, onDelete }: { goal: GoalItem; onEdit: ()
             </div>
           )}
         </section>
+
+        <SavingsGoal goal={live} jars={state.savingsJars} jar={jarOfGoal(state, live)} onPick={(jarId) => change((s) => setGoalJar(s, live.id, jarId))} />
 
         <label className="block">
           <span className="dl-eyebrow">Notes</span>

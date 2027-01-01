@@ -32,6 +32,21 @@ export function fakePlanner(state: PlannerState, more: Record<string, unknown> =
   };
 }
 
+/**
+ * A planner whose `change` really applies the pure function, as the store's does,
+ * so a test can click through a view and read the planner afterwards.
+ */
+export function livePlanner(state: PlannerState, more: Record<string, unknown> = {}): FakePlanner {
+  const planner: FakePlanner = fakePlanner(state, {
+    change: (fn: (s: PlannerState) => PlannerState | null) => {
+      planner.state = fn(planner.state) ?? planner.state;
+    },
+    showToast: () => {},
+    ...more,
+  });
+  return planner;
+}
+
 /** The same, where any action the view asks for is handed to `record` as [name, ...arguments]. */
 export function recordingPlanner(
   state: PlannerState,

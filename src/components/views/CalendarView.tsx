@@ -4,32 +4,45 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "framer-motion";
 import {
-  ArrowUpRight,
-  CalendarDays,
   CalendarPlus,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Ellipsis,
-  MapPin,
   Plus,
-  Sparkles,
   SquareCheck,
   X,
 } from "lucide-react";
 import { eventMinutes, formatClock } from "@/lib/schedule";
-import { usePlanner } from "@/lib/store";
+import { newId, usePlanner } from "@/lib/store";
 import { useNow } from "@/lib/useNow";
 import { dueIn, paidUpTo, tapMonth } from "@/lib/bills";
 import { formatMoney } from "@/lib/money";
 import { CalendarEvent, PlannerState, ToneKey } from "@/lib/types";
+import { CATEGORY_TONE } from "@/lib/items";
+import { prefsOf } from "@/lib/planner-docs";
+import { gridMonth, gridWeek } from "@/lib/calendar/grid";
+import * as ev from "@/lib/calendar/events";
+import type { ImportedEvent } from "@/lib/ics";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { CalendarMotif } from "@/components/scene/motifs/calendar";
+import { DayDrawer, type DayActions, type NewEntry } from "@/components/calendar/DayDrawer";
+import { ComingList, ComingUpCard, ReviewCard, Sheet, UndatedCard, UndatedList } from "@/components/calendar/SummaryCards";
+import { ImportDrawer } from "@/components/calendar/ImportDrawer";
+import { useWeekDrag, type WeekDrag } from "@/components/calendar/useWeekDrag";
+import {
+  CATEGORIES,
+  describeDate,
+  timeChoices,
+  type CalItem,
+  type Category,
+  type DayItem,
+} from "@/components/calendar/shared";
 import { eventLength } from "@/lib/items";
 import { useDialog } from "@/components/shell/useDialog";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { announce } from "@/components/shared/announce";
-import { DeleteButton } from "@/components/shared/DeleteButton";
 import { canDeleteEvent, mirrorsBill, mirrorsBirthday } from "@/lib/remove";
 import { birthdayIn } from "@/lib/day";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -40,24 +53,9 @@ import {
   formatDayMonth,
   formatMonth,
   formatWeekday,
-  fromKey,
   monthKey,
-  weekdayIndex,
-  weekKeys,
-  weekStart,
 } from "@/lib/dates";
 import { useFollowToday } from "./useFollowToday";
-
-type Category = CalendarEvent["category"];
-
-const CATEGORIES: { key: Category; tone: ToneKey }[] = [
-  { key: "Work", tone: "blue" },
-  { key: "Me", tone: "violet" },
-  { key: "Family", tone: "pink" },
-  { key: "Health", tone: "green" },
-  { key: "Money", tone: "sun" },
-  { key: "Trips", tone: "coral" },
-];
 
 const MAX_PILLS = 3;
 // Calendar events carry a start time but no length, so count each timed one as an hour
@@ -66,12 +64,6 @@ const MAX_PILLS = 3;
 const WEEK_FIRST_HOUR = 7;
 const WEEK_LAST_HOUR = 23;
 const HOUR_PX = 46;
-
-/** What the add forms offer: every quarter hour from 06:00 to 23:00. */
-const TIMES = Array.from({ length: 69 }, (_, i) => formatClock(6 * 60 + i * 15));
-/** Keeps a time from outside that range (a slot on a grown grid) choosable. */
-const timeChoices = (time: string) =>
-  ["All day", ...(time === "All day" || TIMES.includes(time) ? TIMES : [...TIMES, time].sort())];
 
 /** Solid fills for week blocks, the same in both themes so the white text stays readable. */
 const FILL: Record<ToneKey, string> = {
@@ -88,36 +80,13 @@ const barFill = (tone: ToneKey) =>
   `linear-gradient(180deg, color-mix(in srgb, var(--dl-tone-${tone}) 65%, white), var(--dl-tone-${tone}))`;
 
 const pad = (n: number) => String(n).padStart(2, "0");
-function describeDate(dateStr: string) {
-  const day = fromKey(dateStr).getDate();
-  const weekday = formatWeekday(dateStr);
-  const month = formatMonth(dateStr);
-  return { day, weekday, dayMonth: `${day} ${month}`, long: `${weekday} ${day} ${month}` };
-}
 
 const shiftMonth = (key: string, by: number) => {
   const first = `${monthKey(key)}-01`;
   return `${monthKey(addDays(first, by > 0 ? daysInMonth(first) : -1))}-01`;
 };
-
-/** One shape for everything a date can hold: calendar events, today's tasks and today's blocks. */
-interface CalItem {
-  key: string;
-  id: string;
-  /** "record" = from a past day, "marker" = worked out from a bill or birthday */
-  source: "event" | "task" | "block" | "record" | "marker";
-  title: string;
-  category: Category;
-  tone: ToneKey;
-  startMin?: number; // undefined = all day
-  durationMin: number;
-  tickable: boolean; // bills and tasks get a checkbox
-  done: boolean;
-  meta: string;
-  location?: string;
-  link?: string;
-  billId?: string;
-}
+/** The first day of the month this many months after the one holding `key`. */
+const monthsOn = (key: string, count: number) => Array.from({ length: count }).reduce<string>((k) => shiftMonth(k, 1), `${monthKey(key)}-01`);
 
 const TASK_TONE: Record<string, ToneKey> = {
   Work: "blue",
@@ -332,18 +301,35 @@ function layoutLanes(items: CalItem[]) {
 
 const ARROW_DAYS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
 
-/** Lets the arrow keys move an event: a day sideways, a week up or down. */
-function moveKeys(item: CalItem, onStep: (item: CalItem, days: number) => void) {
+/**
+ * Lets the keys move an event: arrows go a day sideways and a week up or down.
+ * On the hour grid up and down are a quarter hour, and Page Up and Down a week.
+ * Enter opens its day.
+ */
+function moveKeys(
+  item: CalItem,
+  onStep: (item: CalItem, days: number) => void,
+  onOpen: (item: CalItem) => void,
+  onNudge?: (item: CalItem, minutes: number) => void
+) {
+  const time = item.startMin !== undefined ? `${formatClock(item.startMin)} ` : "";
   return {
     role: "button",
     tabIndex: 0,
-    "aria-label": `${item.startMin !== undefined ? `${formatClock(item.startMin)} ` : ""}${item.title}. Arrow keys move it to another day`,
+    "aria-label": `${time}${item.title}. ${
+      onNudge
+        ? "Left and right move it a day, up and down 15 minutes, Page Up and Page Down a week"
+        : "Arrow keys move it to another day"
+    }, Enter opens its day`,
     onKeyDown: (e: React.KeyboardEvent) => {
-      const days = ARROW_DAYS[e.key];
-      if (!days) return;
+      const minutes = onNudge && (e.key === "ArrowUp" ? -15 : e.key === "ArrowDown" ? 15 : 0);
+      const days = onNudge ? { ArrowLeft: -1, ArrowRight: 1, PageUp: -7, PageDown: 7 }[e.key] : ARROW_DAYS[e.key];
+      if (!minutes && !days && e.key !== "Enter") return;
       e.preventDefault();
       e.stopPropagation();
-      onStep(item, days);
+      if (minutes) onNudge?.(item, minutes);
+      else if (days) onStep(item, days);
+      else onOpen(item);
     },
   };
 }
@@ -356,12 +342,14 @@ function ItemPill({
   onDragEnd,
   onStep,
   onTick,
+  onOpen,
 }: {
   item: CalItem;
   dragging: boolean;
   onStep: (item: CalItem, days: number) => void;
   onDragStart: (item: CalItem) => void;
   onDragEnd: () => void;
+  onOpen: (item: CalItem) => void;
   /** Given in the week's all-day row, which is tinted and has real checkboxes. */
   onTick?: (e: React.MouseEvent, item: CalItem) => void;
 }) {
@@ -377,6 +365,11 @@ function ItemPill({
       onDragStart(item);
     },
     onDragEnd,
+    onClick: (e: React.MouseEvent) => {
+      e.stopPropagation();
+      onOpen(item);
+    },
+    onDoubleClick: (e: React.MouseEvent) => e.stopPropagation(),
   };
   const grab = movable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer";
 
@@ -409,7 +402,7 @@ function ItemPill({
         )}
         <span
           data-item={item.key}
-          {...(movable && moveKeys(item, onStep))}
+          {...(movable && moveKeys(item, onStep, onOpen))}
           className={`min-w-0 flex-1 truncate ${grab} ${
             item.done ? "text-[var(--dl-ink-3)] line-through" : "text-[var(--dl-ink)]"
           }`}
@@ -424,7 +417,7 @@ function ItemPill({
     <div
       {...drag}
       data-item={item.key}
-      {...(movable && moveKeys(item, onStep))}
+      {...(movable && moveKeys(item, onStep, onOpen))}
       className={`flex w-full min-w-0 items-stretch gap-1.5 rounded-sm text-[12.5px] font-medium leading-[16px] transition-opacity ${grab} ${
         dragging ? "opacity-40" : ""
       }`}
@@ -493,7 +486,7 @@ function MoreMenu({ items }: { items: { label: string; onSelect: () => void }[] 
         aria-expanded={open}
         aria-label="More calendar actions"
         onClick={() => setOpen(!open)}
-        className="dl-cal-glass h-11 gap-1.5 px-3.5"
+        className="dl-scene-glass"
       >
         <Ellipsis className="h-4 w-4 sm:hidden" />
         <span className="hidden sm:inline">More</span>
@@ -532,7 +525,7 @@ function MoreMenu({ items }: { items: { label: string; onSelect: () => void }[] 
 }
 
 const POPOVER_WIDTH = 320;
-const POPOVER_HEIGHT = 306;
+const POPOVER_HEIGHT = 340;
 
 /** Where a new entry is being added from, and where its small window goes. */
 interface QuickAt {
@@ -551,7 +544,7 @@ function QuickAdd({
 }: {
   at: QuickAt;
   onClose: () => void;
-  onAdd: (title: string, category: Category, kind: "event" | "task", time?: string, durationMin?: number) => void;
+  onAdd: (entry: NewEntry, durationMin?: number) => void;
 }) {
   const present = useIsPresent();
   const ref = useDialog<HTMLFormElement>(present, onClose);
@@ -559,6 +552,7 @@ function QuickAdd({
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<Category>("Me");
   const [time, setTime] = useState(at.time);
+  const [weekly, setWeekly] = useState(false);
   const heading = describeDate(at.date).long;
   const until = time !== "All day" && at.durationMin && at.durationMin !== 60 ? clockMin(time) + at.durationMin : null;
 
@@ -583,7 +577,16 @@ function QuickAdd({
       onSubmit={(e) => {
         e.preventDefault();
         if (!title.trim() || !present) return;
-        onAdd(title.trim(), category, kind, time === "All day" ? undefined : time, at.durationMin);
+        onAdd(
+          {
+            title: title.trim(),
+            category,
+            kind,
+            time: time === "All day" ? undefined : time,
+            weekly: kind === "event" && weekly,
+          },
+          at.durationMin
+        );
         onClose();
       }}
       className="absolute space-y-3 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4 shadow-2xl"
@@ -665,55 +668,21 @@ function QuickAdd({
           Add {kind}
         </button>
       </div>
+      {kind === "event" && (
+        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] font-medium text-[var(--dl-ink)] pointer-coarse:min-h-[44px]">
+          <input
+            type="checkbox"
+            checked={weekly}
+            onChange={(e) => setWeekly(e.target.checked)}
+            className="h-4 w-4 accent-[var(--dl-primary)]"
+          />
+          Every week, for 26 weeks
+        </label>
+      )}
       {until !== null && <p className="text-[11.5px] text-[var(--dl-ink-3)]">Until {formatClock(until)}</p>}
     </motion.form>
   );
 }
-
-/** Tap alternative to dragging: a button that opens a date field. */
-function MoveDate({ item, date, onMove }: { item: CalItem; date: string; onMove: (item: CalItem, date: string) => void }) {
-  const [open, setOpen] = useState(false);
-  if (!open) {
-    return (
-      <button
-        type="button"
-        aria-label={`Move ${item.title} to another day`}
-        title="Move to another day"
-        onClick={() => setOpen(true)}
-        className="shrink-0 cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
-      >
-        <CalendarDays className="h-3.5 w-3.5" />
-      </button>
-    );
-  }
-  return (
-    <form
-      className="flex shrink-0 items-center gap-1.5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const to = new FormData(e.currentTarget).get("to");
-        setOpen(false);
-        if (typeof to === "string" && to && to !== date) onMove(item, to);
-      }}
-      onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
-    >
-      <input
-        type="date"
-        name="to"
-        autoFocus
-        required
-        aria-label={`New date for ${item.title}`}
-        defaultValue={date}
-        className="dl-input h-8 w-[140px] text-[12px]"
-      />
-      <button type="submit" className="dl-btn dl-btn-primary h-8 cursor-pointer px-2.5 text-[12px]">
-        Move
-      </button>
-    </form>
-  );
-}
-
-const dayTitle = () => document.getElementById("cal-day");
 
 type DragItem = { type: "event"; item: CalItem } | { type: "unscheduled"; title: string };
 
@@ -721,56 +690,51 @@ export function CalendarView() {
   const {
     state,
     saveItem,
-    scheduleUnscheduled,
+    change,
     addCalendarEvent,
-    moveCalendarEvent,
     deleteCalendarEvent,
     toggleCalendarEvent,
     toggleTask,
     deleteTask,
     payBill,
     setActiveView,
+    toast,
     showToast,
+    dismissToast,
     setEditing,
     todayKey,
   } = usePlanner();
   const now = useNow(60 * 1000);
   const [viewMode, setViewMode] = useState<"month" | "week">("month");
-  const [activeCat, setActiveCat] = useState<Category | null>(null);
+  const [hidden, setHidden] = useState<Category[]>([]);
   const [selectedDate, setSelectedDate] = useFollowToday(todayKey);
   // Which month (or week) is on screen
   const [cursor, setCursor] = useFollowToday(todayKey);
-  const [addKind, setAddKind] = useState<"event" | "task">("event");
-  const [addTitle, setAddTitle] = useState("");
-  const [addCategory, setAddCategory] = useState<Category>("Me");
-  const [addTime, setAddTime] = useState("All day");
   const [dragItem, setDragItem] = useState<DragItem | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [day, setDay] = useState<{ expanded: string | null; focusAdd: boolean } | null>(null);
+  const [sheet, setSheet] = useState<"coming" | "undated" | "import" | null>(null);
+  const firstDay = prefsOf(state).weekStart;
 
   const shownMonth = monthKey(cursor);
-  // As many weeks as the month touches: four, five or six
-  const monthCells = useMemo(() => {
-    const first = `${shownMonth}-01`;
-    const start = weekStart(first);
-    const length = Math.ceil((weekdayIndex(first) + daysInMonth(first)) / 7) * 7;
-    return Array.from({ length }, (_, i) => addDays(start, i));
-  }, [shownMonth]);
-  const weekDates = weekKeys(cursor);
+  const monthCells = useMemo(() => gridMonth(`${shownMonth}-01`, firstDay), [shownMonth, firstDay]);
+  const weekDates = gridWeek(cursor, firstDay);
 
   // `now` moves every minute, so only rebuild when the planner data changes
   const itemsByDate = useMemo(
     () =>
       buildItems(state, todayKey, [
         ...new Set(
-          [...monthCells, ...weekKeys(cursor), todayKey, shiftMonth(todayKey, 1)].map(monthKey)
+          // A year ahead, so "Coming up" has every bill and birthday whatever month is on screen
+          [...monthCells, ...gridWeek(cursor, firstDay), ...Array.from({ length: 13 }, (_, i) => monthsOn(todayKey, i))].map(monthKey)
         ),
       ]),
-    [state, todayKey, monthCells, cursor]
+    [state, todayKey, monthCells, cursor, firstDay]
   );
   const itemsOn = (date: string) =>
-    (itemsByDate.get(date) ?? []).filter((i) => !activeCat || i.category === activeCat);
+    (itemsByDate.get(date) ?? []).filter((i) => !hidden.includes(i.category));
 
   const monthItems = [...itemsByDate].filter(([date]) => monthKey(date) === shownMonth);
   const countFor = (cat: Category) =>
@@ -789,39 +753,28 @@ export function CalendarView() {
         (i) => i.startMin !== undefined && i.startMin + i.durationMin > 18 * 60
       )
   ).length;
-  const comingUp = [...itemsByDate]
+  const coming: DayItem[] = [...itemsByDate]
     .filter(([date]) => date > todayKey)
     .sort(([a], [b]) => a.localeCompare(b))
-    .flatMap(([date, items]) => items.map((item) => ({ date, item })))
-    .slice(0, 8);
+    .flatMap(([date, items]) => items.filter((i) => !hidden.includes(i.category)).map((item) => ({ date, item })));
 
-  const isTodaySelected = selectedDate === todayKey;
+  /** Opens a day, with one of its rows unfolded if asked. */
+  const openDay = (date: string, expanded: string | null = null, focusAdd = false) => {
+    setSheet(null);
+    setSelectedDate(date);
+    setDay({ expanded, focusAdd });
+  };
+  const addUpcoming = () => {
+    const date = selectedDate <= todayKey ? addDays(todayKey, 1) : selectedDate;
+    setCursor(date);
+    openDay(date, null, true);
+  };
+
   const selected = describeDate(selectedDate);
-  const addTarget = isTodaySelected ? "today" : selected.long;
-  const selectedItems = itemsOn(selectedDate);
-  const agenda = selectedItems.filter((i) => !i.tickable);
-  const todos = selectedItems.filter((i) => i.tickable);
   const deletable = (item: CalItem) =>
     item.source === "task" ||
     (item.source === "event" && state.calendarEvents.some((e) => e.id === item.id && canDeleteEvent(e)));
   const deleteItem = (item: CalItem) => (item.source === "task" ? deleteTask(item.id) : deleteCalendarEvent(item.id));
-  /** The title opens the form for the things that can be deleted here, which are the user's own. */
-  const titleOf = (item: CalItem) =>
-    deletable(item) ? (
-      <button
-        type="button"
-        aria-label={`Edit: ${item.title}`}
-        title="Edit"
-        onClick={() => setEditing({ kind: item.source === "task" ? "task" : "event", id: item.id })}
-        className="cursor-pointer text-left hover:text-[var(--dl-primary)] hover:underline"
-      >
-        {item.title}
-      </button>
-    ) : (
-      item.title
-    );
-  const bookedHours = selectedItems.reduce((sum, i) => sum + i.durationMin, 0) / 60;
-  const bookedLabel = `${bookedHours.toFixed(1).replace(/\.0$/, "")}h booked`;
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const { firstHour, lastHour } = weekHours(weekDates.flatMap((date) => itemsByDate.get(date) ?? []));
@@ -910,7 +863,6 @@ export function CalendarView() {
       break;
     }
   }
-  const periodKey = viewMode === "month" ? shownMonth : weekDates[0];
   /** The week of a month view is the one that holds the picked day, if it is in the month on screen. */
   const showPickedWeek = () => {
     if (viewMode === "month" && monthKey(selectedDate) === shownMonth) setCursor(selectedDate);
@@ -940,35 +892,148 @@ export function CalendarView() {
     refocus.current = null;
   });
 
-  const moveTo = (item: CalItem, date: string) => {
-    moveCalendarEvent(item.id, date);
-    announce(`${item.title} moved to ${describeDate(date).long}`);
+  /** The Undo of a pop-up: takes the change back and puts the pop-up away. */
+  const undoes = (fn: (s: PlannerState) => PlannerState | null) => ({
+    label: "Undo",
+    run: () => {
+      change(fn);
+      dismissToast();
+    },
+  });
+
+  const said = (slot: ev.Slot) => `${describeDate(slot.date).long}${slot.time ? `, ${slot.time}` : ""}`;
+  /** A run of key presses on one event is undone in one step, to where it began. */
+  const run = useRef<{ id: string; from: ev.Slot; last: ev.Slot } | null>(null);
+
+  /** Moves an event to a day and time, with one Undo. */
+  const move = (id: string, to: ev.Slot, byKeys = false) => {
+    const event = state.calendarEvents.find((e) => e.id === id);
+    if (!event || (event.date === to.date && event.time === to.time)) return;
+    const here = { date: event.date, time: event.time };
+    const going =
+      byKeys && run.current?.id === id && run.current.last.date === here.date && run.current.last.time === here.time;
+    const from = going ? run.current!.from : here;
+    run.current = byKeys ? { id, from, last: to } : null;
+    change((s) => ev.moveEvent(s, id, to));
+    announce(`${event.title} moved to ${said(to)}`);
+    showToast({
+      title: "Event moved",
+      subtitle: `${event.title} → ${said(to)}`,
+      tone: event.tone,
+      icon: "check",
+      action: undoes((s) => ev.undoMove(s, id, from, to)),
+    });
   };
 
   const stepItem = (item: CalItem, days: number) => {
-    const from = [...itemsByDate].find(([, items]) => items.some((i) => i.key === item.key))?.[0];
-    if (!from) return;
-    const to = addDays(from, days);
+    const event = state.calendarEvents.find((e) => e.id === item.id);
+    if (!event) return;
+    const to = addDays(event.date, days);
     refocus.current = { key: item.key, old: document.activeElement };
     // Follow the event when it leaves the month or week on screen
     if (viewMode === "month" ? monthKey(to) !== shownMonth : !weekDates.includes(to)) setCursor(to);
     setSelectedDate(to);
     setExpandedDate(to);
-    moveTo(item, to);
+    move(item.id, { date: to, time: event.time }, true);
+  };
+
+  const nudgeItem = (item: CalItem, minutes: number) => {
+    const event = state.calendarEvents.find((e) => e.id === item.id);
+    if (!event || item.startMin === undefined) return;
+    const time = formatClock(Math.max(0, Math.min(24 * 60 - 15, item.startMin + minutes)));
+    refocus.current = { key: item.key, old: null };
+    move(item.id, { date: event.date, time }, true);
+  };
+
+  const weekDrag = useWeekDrag({
+    hourPx: HOUR_PX,
+    firstHour,
+    lastHour,
+    onDrop: (d: WeekDrag) => move(d.item.id, { date: d.date, time: formatClock(d.startMin) }),
+  });
+
+  const schedule = (title: string, date: string) => {
+    const id = newId("ce");
+    const index = state.unscheduled.indexOf(title);
+    change((s) => ev.scheduleTitle(s, title, date, id));
+    announce(`${title} scheduled on ${describeDate(date).long}`);
+    showToast({
+      title: "Scheduled",
+      subtitle: `${title} → ${describeDate(date).long}`,
+      tone: "blue",
+      icon: "check",
+      action: undoes((s) => ev.undoSchedule(s, title, id, index)),
+    });
+  };
+
+  /** Adds several events as one change, with one Undo. */
+  const addMany = (events: ImportedEvent[], title: string, subtitle: string) => {
+    const added = ev.withIds(events, newId("ce"));
+    change((s) => ev.addEvents(s, added));
+    showToast({
+      title,
+      subtitle,
+      tone: "blue",
+      icon: "check",
+      action: undoes((s) => ev.removeEvents(s, added.map((e) => e.id))),
+    });
+  };
+
+  const addOn = (date: string, { title, category, kind, time, weekly }: NewEntry, durationMin?: number) => {
+    if (!weekly) return addCalendarEvent(title, date, category, kind, time, durationMin);
+    const first: ImportedEvent = {
+      title,
+      date,
+      category,
+      tone: CATEGORY_TONE[category],
+      kind,
+      ...(time ? { time } : {}),
+      ...(time && durationMin && durationMin !== 60 ? { durationMin } : {}),
+    };
+    addMany(ev.weeklySeries(first), "Weekly event added", `${title} · every week for 26 weeks`);
+  };
+
+  const setWeekly = (item: CalItem, on: boolean) => {
+    const id = item.id;
+    const result = on ? ev.startWeekly(state, id) : ev.stopWeekly(state, id);
+    if (!result) return;
+    const undo =
+      "added" in result
+        ? (s: PlannerState) => ev.undoStartWeekly(s, id, result.added)
+        : (s: PlannerState) => ev.undoStopWeekly(s, id, result.removed);
+    change((s) => (on ? ev.startWeekly(s, id) : ev.stopWeekly(s, id))?.state ?? null);
+    showToast({
+      title: on ? "Repeats every week" : "No longer repeats",
+      subtitle: on ? `${item.title} · for the next 26 weeks` : `${item.title} · later weeks removed`,
+      tone: item.tone,
+      icon: "check",
+      action: undoes(undo),
+    });
+  };
+
+  const dayActions: DayActions = {
+    eventOf: (item) =>
+      item.source === "event"
+        ? state.calendarEvents.find((e) => e.id === item.id && canDeleteEvent(e))
+        : undefined,
+    deletable,
+    onDelete: deleteItem,
+    onToggle: toggleItem,
+    onEdit: (item) => setEditing({ kind: item.source === "task" ? "task" : "event", id: item.id }),
+    onMove: (item, date, time) => {
+      move(item.id, { date, time });
+      setSelectedDate(date);
+      setCursor(date);
+    },
+    onWeekly: setWeekly,
+    onOpenToday: () => setActiveView("today"),
   };
 
   const dropOn = (date: string) => {
-    if (dragItem?.type === "unscheduled") {
-      scheduleUnscheduled(dragItem.title, date);
-      announce(`${dragItem.title} scheduled on ${describeDate(date).long}`);
-    } else if (dragItem && !itemsByDate.get(date)?.some((i) => i.key === dragItem.item.key)) {
-      moveCalendarEvent(dragItem.item.id, date);
-      showToast({
-        title: "Event moved",
-        subtitle: `${dragItem.item.title} → ${describeDate(date).long}`,
-        tone: dragItem.item.tone,
-        icon: "check",
-      });
+    if (dragItem?.type === "unscheduled") schedule(dragItem.title, date);
+    else if (dragItem && !itemsByDate.get(date)?.some((i) => i.key === dragItem.item.key)) {
+      const event = state.calendarEvents.find((e) => e.id === dragItem.item.id);
+      if (event) move(event.id, { date, time: event.time });
     }
     endDrag();
   };
@@ -998,113 +1063,91 @@ export function CalendarView() {
     onDragStart: (it: CalItem) => setDragItem({ type: "event", item: it }),
     onDragEnd: endDrag,
     onStep: stepItem,
+    onOpen: (it: CalItem) => openDay(dateOf(it) ?? selectedDate, it.key),
   });
-
-  const handleAdd = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!addTitle.trim()) return;
-    addCalendarEvent(
-      addTitle.trim(),
-      selectedDate,
-      addCategory,
-      addKind,
-      addTime === "All day" ? undefined : addTime
-    );
-    setAddTitle("");
-  };
+  const dateOf = (item: CalItem) =>
+    [...itemsByDate].find(([, items]) => items.some((i) => i.key === item.key))?.[0];
 
   return (
     <div ref={root} className="relative space-y-5 max-w-[1040px] mx-auto anim-in">
-      <header className="dl-cal-hero relative z-20 flex flex-col justify-between gap-4 rounded-[28px] px-5 py-6 text-white sm:min-h-[230px] sm:flex-row sm:flex-wrap sm:items-start sm:px-8 sm:py-8">
-        <div key={periodKey} className="dl-cal-title-in">
-          <h1 className="dl-font-display text-[48px] leading-none tracking-[-0.02em] sm:text-[68px]">
-            {viewMode === "month" ? (
-              <>
-                {formatMonth(cursor)}{" "}
-                <span className="text-[30px] sm:text-[38px]">{cursor.slice(0, 4)}</span>
-              </>
-            ) : (
-              `${formatDayMonth(weekDates[0])} – ${formatDayMonth(weekDates[6])}`
-            )}
-          </h1>
-          <p className="mt-3 text-[15px] font-medium sm:text-[16px]">
-            {next ? `${next.item.title}, ${whenLabel(todayKey, next.date, next.item.startMin)}` : "Nothing coming up"}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="dl-cal-glass h-11 p-1">
-            {(["month", "week"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={viewMode === m}
-                onClick={() => {
+      <SceneBanner
+        title={
+          viewMode === "month" ? (
+            <>
+              {formatMonth(cursor)} <span className="text-[0.56em]">{cursor.slice(0, 4)}</span>
+            </>
+          ) : (
+            <span className="text-[0.7em]">{`${formatDayMonth(weekDates[0])} – ${formatDayMonth(weekDates[6])}`}</span>
+          )
+        }
+        line={next ? `${next.item.title}, ${whenLabel(todayKey, next.date, next.item.startMin)}` : "Nothing coming up"}
+        motif={CalendarMotif}
+        control={
+          <>
+            <div className="dl-scene-glass">
+              {(["month", "week"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={viewMode === m}
+                  onClick={() => {
                     if (m === "week") showPickedWeek();
                     setViewMode(m);
                   }}
-                className={`relative h-9 cursor-pointer rounded-full px-3.5 text-[13px] font-semibold capitalize transition-colors sm:px-4 ${
-                  viewMode === m ? "text-[#0e1530]" : "text-white"
-                }`}
-              >
-                {viewMode === m && (
-                  <motion.span
-                    layoutId="dl-cal-mode"
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-full"
-                    style={{ background: "#fff" }}
-                  />
-                )}
-                <span className="relative">{m}</span>
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            aria-label={`Previous ${viewMode}`}
-            onClick={() => setCursor(viewMode === "month" ? shiftMonth(cursor, -1) : addDays(cursor, -7))}
-            className="dl-cal-glass h-11 w-11"
-          >
-            <ChevronLeft className="h-[18px] w-[18px]" />
-          </button>
-          <button
-            type="button"
-            aria-label={`Next ${viewMode}`}
-            onClick={() => setCursor(viewMode === "month" ? shiftMonth(cursor, 1) : addDays(cursor, 7))}
-            className="dl-cal-glass h-11 w-11"
-          >
-            <ChevronRight className="h-[18px] w-[18px]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedDate(todayKey);
-              setCursor(todayKey);
-            }}
-            className="dl-cal-glass h-11 px-4"
-          >
-            Today
-          </button>
-          <MoreMenu
-            items={[
-              { label: "Weekly review", onSelect: () => setReviewOpen(true) },
-              {
-                label: "Print this week",
-                onSelect: () => {
-                  showPickedWeek();
-                  setPrintRun((n) => n + 1);
+                  className="capitalize"
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-label={`Previous ${viewMode}`}
+              onClick={() => setCursor(viewMode === "month" ? shiftMonth(cursor, -1) : addDays(cursor, -7))}
+              className="dl-scene-glass !px-0"
+            >
+              <ChevronLeft className="h-[18px] w-[18px]" />
+            </button>
+            <button
+              type="button"
+              aria-label={`Next ${viewMode}`}
+              onClick={() => setCursor(viewMode === "month" ? shiftMonth(cursor, 1) : addDays(cursor, 7))}
+              className="dl-scene-glass !px-0"
+            >
+              <ChevronRight className="h-[18px] w-[18px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDate(todayKey);
+                setCursor(todayKey);
+              }}
+              className="dl-scene-glass"
+            >
+              Today
+            </button>
+            <MoreMenu
+              items={[
+                { label: "Weekly review", onSelect: () => setReviewOpen(true) },
+                { label: "Bring in a calendar file", onSelect: () => setSheet("import") },
+                {
+                  label: "Print this week",
+                  onSelect: () => {
+                    showPickedWeek();
+                    setPrintRun((n) => n + 1);
+                  },
                 },
-              },
-            ]}
-          />
-        </div>
-      </header>
+              ]}
+            />
+          </>
+        }
+      />
 
       <section className="dl-card !rounded-[28px] px-2 py-4 sm:px-4">
         {viewMode === "month" ? (
           <div key={shownMonth} className="dl-cal-grid-in">
             <div aria-hidden="true" className="grid grid-cols-7 pb-2 pt-1 text-[13px] font-medium text-[var(--dl-ink-2)]">
-              {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+              {monthCells.slice(0, 7).map((date) => formatWeekday(date).slice(0, 3)).map((d) => (
                 <div key={d} className="text-center sm:px-2.5 sm:text-left">
                   <span className="sm:hidden">{d[0]}</span>
                   <span className="hidden sm:inline">{d}</span>
@@ -1134,12 +1177,11 @@ export function CalendarView() {
                     data-date={date}
                     aria-pressed={isSel}
                     aria-label={`${long}, ${items.length} ${items.length === 1 ? "item" : "items"}`}
-                    onClick={() => setSelectedDate(date)}
-                    onDoubleClick={(e) => openQuickAt(date, e.currentTarget)}
+                    onClick={() => openDay(date)}
                     onKeyDown={(e) => {
                       if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                         e.preventDefault();
-                        setSelectedDate(date);
+                        openDay(date);
                       }
                     }}
                     {...dropZone(date)}
@@ -1173,7 +1215,6 @@ export function CalendarView() {
                           e.stopPropagation();
                           openQuickAt(date, e.currentTarget);
                         }}
-                        onDoubleClick={(e) => e.stopPropagation()}
                         className="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--dl-primary)] opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover:opacity-100 sm:flex"
                       >
                         <Plus className="h-4 w-4" />
@@ -1207,7 +1248,6 @@ export function CalendarView() {
                             setSelectedDate(date);
                             setExpandedDate(expandedDate === date ? null : date);
                           }}
-                          onDoubleClick={(e) => e.stopPropagation()}
                           className="block cursor-pointer pl-[9px] text-[11px] font-semibold leading-[14px] text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
                         >
                           {expandedDate === date ? "Show less" : `+${items.length - room} more`}
@@ -1221,7 +1261,7 @@ export function CalendarView() {
           </div>
         ) : (
           /* Week view: all-day row on top, timed items on an hour grid */
-          <div key={weekDates[0]} className="dl-cal-grid-in dl-hscroll overflow-x-auto">
+          <div key={weekDates[0]} ref={weekDrag.holdStill} className="dl-cal-grid-in dl-hscroll overflow-x-auto">
             <div className="grid min-w-[700px] grid-cols-[54px_repeat(7,minmax(0,1fr))] gap-x-1.5">
               <div />
               {weekDates.map((date) => {
@@ -1232,7 +1272,7 @@ export function CalendarView() {
                   <button
                     key={date}
                     type="button"
-                    onClick={() => setSelectedDate(date)}
+                    onClick={() => openDay(date)}
                     aria-pressed={isSel}
                     className="mb-1.5 flex cursor-pointer flex-col items-center gap-1 rounded-xl py-1.5 transition-colors hover:bg-[var(--dl-surface-2)]"
                   >
@@ -1306,6 +1346,7 @@ export function CalendarView() {
               {weekDates.map((date, column) => (
                 <div
                   key={date}
+                  data-week-col={date}
                   {...dropZone(date)}
                   onPointerDown={(e) => {
                     // A finger scrolls here, so drawing is for a mouse or pen; a tap is a click
@@ -1351,24 +1392,22 @@ export function CalendarView() {
                     if (bottom <= top) return null;
                     const movable = item.source === "event";
                     const resizing = movable && resize?.id === item.id;
+                    const lifted = weekDrag.drag?.item.key === item.key;
+                    const dragProps = movable && !resizing ? weekDrag.handlers(item, date, start) : undefined;
                     return (
                       <div
                         key={item.key}
                         data-item={item.key}
-                        {...(movable && moveKeys(item, stepItem))}
-                        draggable={movable && !resizing}
-                        onDragStart={(e) => {
-                          e.dataTransfer.effectAllowed = "move";
-                          e.dataTransfer.setData("text/plain", item.title);
-                          setDragItem({ type: "event", item });
-                        }}
-                        onDragEnd={endDrag}
+                        {...(movable && moveKeys(item, stepItem, (it) => openDay(date, it.key), nudgeItem))}
+                        {...dragProps}
+                        onClick={() => !weekDrag.wasDragged() && openDay(date, item.key)}
+                        onContextMenu={(e) => movable && e.preventDefault()}
                         title={`${formatClock(start)} ${item.title}`}
                         className={`dl-cal-ev absolute overflow-hidden rounded-xl px-2 text-[12px] text-white ${
                           bottom - top < 38 ? "py-px leading-[14px]" : "py-1 leading-[15px]"
                         } ${
-                          movable ? "cursor-grab active:cursor-grabbing" : "cursor-default"
-                        } ${item.done ? "opacity-60" : ""} ${resizing ? "z-10 shadow-lg" : ""}`}
+                          movable ? "cursor-grab select-none active:cursor-grabbing" : "cursor-pointer"
+                        } ${lifted ? "opacity-40" : item.done ? "opacity-60" : ""} ${resizing ? "z-10 shadow-lg" : ""}`}
                         style={{
                           left: `calc(${(lane / lanes) * 100}% + 2px)`,
                           width: `calc(${100 / lanes}% - 4px)`,
@@ -1387,6 +1426,8 @@ export function CalendarView() {
                           <div
                             aria-hidden="true"
                             data-resize
+                            // The click that ends a resize must not open the day
+                            onClick={(e) => e.stopPropagation()}
                             onPointerDown={(e) => {
                               if (e.button !== 0) return;
                               e.preventDefault();
@@ -1408,6 +1449,24 @@ export function CalendarView() {
                       </div>
                     );
                   })}
+                  {weekDrag.drag?.date === date && (
+                    <div
+                      aria-hidden="true"
+                      data-drag-preview
+                      className="pointer-events-none absolute inset-x-0.5 z-20 rounded-xl px-2 py-1 text-[12px] text-white shadow-xl"
+                      style={{
+                        top: weekTop(weekDrag.drag.startMin) + 1,
+                        height: Math.max(22, (weekDrag.drag.item.durationMin / 60) * HOUR_PX - 2),
+                        background: FILL[weekDrag.drag.item.tone],
+                      }}
+                    >
+                      <span className="block w-fit rounded-full bg-white px-1.5 text-[11px] font-bold tabular-nums text-[#0e1530]">
+                        {formatClock(weekDrag.drag.startMin)}–
+                        {formatClock(weekDrag.drag.startMin + weekDrag.drag.item.durationMin)}
+                      </span>
+                      <span className="block truncate font-semibold">{weekDrag.drag.item.title}</span>
+                    </div>
+                  )}
                   {draw?.date === date && (
                     <div
                       aria-hidden="true"
@@ -1435,352 +1494,103 @@ export function CalendarView() {
           </div>
         )}
 
-        {/* The colours, which also narrow the calendar to one of them */}
+        {/* The colours: each one can be switched off */}
         <div className="mt-2 border-t border-[var(--dl-line)] px-2 pt-3">
-          <div className="flex flex-wrap gap-1.5">
+          <div role="group" aria-label="Categories shown" className="flex flex-wrap gap-1.5">
             {CATEGORIES.map((c) => {
-              const active = activeCat === c.key;
+              const off = hidden.includes(c.key);
               return (
                 <button
                   key={c.key}
                   type="button"
-                  onClick={() => setActiveCat(active ? null : c.key)}
-                  aria-pressed={active}
-                  className={`inline-flex cursor-pointer items-center gap-2 rounded-full px-2.5 py-1.5 text-[13px] font-medium text-[var(--dl-ink)] transition-opacity ${
-                    active
-                      ? "bg-[var(--dl-surface-2)] ring-2 ring-[var(--dl-primary)]"
-                      : activeCat
-                      ? "opacity-50 hover:opacity-100"
-                      : "hover:bg-[var(--dl-surface-2)]"
+                  onClick={() => setHidden(off ? hidden.filter((x) => x !== c.key) : [...hidden, c.key])}
+                  aria-pressed={!off}
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded-full px-2.5 py-1.5 text-[13px] font-medium hover:bg-[var(--dl-surface-2)] pointer-coarse:min-h-[44px] ${
+                    off ? "text-[var(--dl-ink-3)] line-through" : "text-[var(--dl-ink)]"
                   }`}
                 >
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: `var(--dl-tone-${c.tone})` }} />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ background: off ? "var(--dl-ink-3)" : `var(--dl-tone-${c.tone})` }}
+                  />
                   {c.key}
                   <span className="text-[var(--dl-ink-3)]">{countFor(c.key)}</span>
                 </button>
               );
             })}
           </div>
-          <p className="mt-2 hidden px-2.5 text-[11.5px] text-[var(--dl-ink-3)] sm:block">
+          <p className="mt-2 px-2.5 text-[12px] text-[var(--dl-ink-2)]">
+            {formatMonth(cursor)}: {monthTotal} {monthTotal === 1 ? "entry" : "entries"}
+            {busiest[0] && ` · busiest on the ${describeDate(busiest[0]).day} (${busiest[1]})`} · {freeEvenings} free evenings
+          </p>
+          <p className="mt-1 hidden px-2.5 text-[11.5px] text-[var(--dl-ink-3)] sm:block">
             {viewMode === "month"
-              ? "Drag your events to another day · double-click a day, or its +, to add"
-              : "Click or draw on the hours to add · pull an event's lower edge to change its length"}
+              ? "Click a day to open it, or its + to add · drag your events to another day"
+              : "Drag an event to another day or time · click or draw on the hours to add · pull a lower edge to change its length"}
           </p>
         </div>
       </section>
 
-      {/* Draggable unscheduled tray */}
-      <section className="dl-card !rounded-[28px] p-5">
-        <h2 className="dl-label">Needs a date</h2>
-        <p className="mb-3 mt-0.5 text-[12px] text-[var(--dl-ink-2)]">
-          {state.unscheduled.length
-            ? `Drag onto a day, or tap to add to ${selected.long}`
-            : "Everything has a date."}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          {state.unscheduled.map((item) => (
-            <button
-              key={item}
-              type="button"
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", item);
-                setDragItem({ type: "unscheduled", title: item });
-              }}
-              onDragEnd={endDrag}
-              onClick={() => {
-                scheduleUnscheduled(item, selectedDate);
-                announce(`${item} scheduled on ${selected.long}`);
-              }}
-              className="inline-flex cursor-grab items-center gap-2 rounded-2xl bg-[var(--dl-surface-2)] px-3.5 py-2.5 text-[13px] font-medium text-[var(--dl-ink)] transition-shadow hover:ring-1 hover:ring-[var(--dl-primary)] active:cursor-grabbing"
-            >
-              <span className="h-2 w-2 rounded-full bg-[var(--dl-primary)]" />
-              {item}
-            </button>
-          ))}
-        </div>
+      <section aria-label="At a glance" className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-3">
+        <ComingUpCard today={todayKey} coming={coming} onOpen={() => setSheet("coming")} onAdd={addUpcoming} />
+        <UndatedCard
+          titles={state.unscheduled}
+          onOpen={() => setSheet("undated")}
+          onDragStart={(e, title) => {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", title);
+            setDragItem({ type: "unscheduled", title });
+          }}
+          onDragEnd={endDrag}
+        />
+        <ReviewCard onOpen={() => setReviewOpen(true)} />
       </section>
 
-      {/* Lower Split */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div data-rows className="dl-card !rounded-[28px] p-5 md:p-6 lg:col-span-6 space-y-5">
-          <div>
-            <h3 id="cal-day" tabIndex={-1} className="dl-label flex items-center gap-2 outline-none">
-              <Clock className="h-4 w-4 text-[var(--dl-primary)]" />
-              {isTodaySelected ? "Today" : selected.weekday}
-            </h3>
-            <p className="text-[12px] text-[var(--dl-ink-2)] mt-0.5">
-              {selected.dayMonth} · {selectedItems.length}{" "}
-              {selectedItems.length === 1 ? "thing" : "things"} · {bookedLabel}
-              {activeCat && ` · ${activeCat} only`}
-            </p>
-          </div>
-
-          {selectedItems.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-6 text-center text-[13px] text-[var(--dl-ink-3)]">
-              {activeCat
-                ? `No ${activeCat} items on ${selected.long}.`
-                : `Nothing scheduled yet for ${selected.long}. Add an event or task to fill it.`}
-            </div>
-          )}
-
-          {agenda.length > 0 && (
-            <div>
-              <div className="flex items-center justify-between">
-                <span className="dl-eyebrow">SCHEDULE</span>
-                <span className="text-[11px] text-[var(--dl-ink-3)]">{agenda.length}</span>
-              </div>
-              <div className="mt-1 divide-y divide-[var(--dl-line)]">
-                {agenda.map((item) => (
-                  <div key={item.key} className="flex items-start gap-3 py-2.5">
-                    <span className="w-11 shrink-0 pt-0.5 text-[11.5px] font-medium tabular-nums text-[var(--dl-ink-2)]">
-                      {item.startMin === undefined ? "All day" : formatClock(item.startMin)}
-                    </span>
-                    <span
-                      className="mt-0.5 h-9 w-[3px] rounded-full shrink-0"
-                      style={{ background: `var(--dl-tone-${item.tone})` }}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-semibold text-[var(--dl-ink)]">{titleOf(item)}</div>
-                      <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] text-[var(--dl-ink-3)]">
-                        {item.location && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3 w-3" />
-                            {item.location} ·
-                          </span>
-                        )}
-                        {item.link ? (
-                          <button
-                            type="button"
-                            onClick={() => setActiveView("today")}
-                            className="inline-flex items-center gap-0.5 font-medium text-[var(--dl-primary)] hover:underline cursor-pointer"
-                          >
-                            {item.link} <ArrowUpRight className="h-3 w-3" />
-                          </button>
-                        ) : (
-                          item.meta.split(" · ").slice(1).join(" · ")
-                        )}
-                      </div>
-                    </div>
-                    {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
-                    {deletable(item) && <DeleteButton small name={item.title} last={dayTitle} onDelete={() => deleteItem(item)} />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {todos.length > 0 && (
-            <div>
-              <div className="flex items-center justify-between">
-                <span className="dl-eyebrow">TO DO</span>
-                <span className="text-[11px] text-[var(--dl-ink-3)]">
-                  {todos.filter((t) => !t.done).length} left
-                </span>
-              </div>
-              <div className="mt-1 divide-y divide-[var(--dl-line)]">
-                {todos.map((item) => (
-                  <div key={item.key} className="flex items-start gap-3 py-2.5 dl-row">
-                    <span
-                      className="h-9 w-[3px] shrink-0 rounded-full"
-                      style={{ background: `var(--dl-tone-${item.tone})` }}
-                    />
-                    <button
-                      type="button"
-                      data-on={item.done}
-                      aria-pressed={item.done}
-                      aria-label={`Toggle ${item.title}`}
-                      onClick={(e) => toggleItem(e, item)}
-                      className="dl-check"
-                    >
-                      {item.done && <Check className="h-3 w-3" strokeWidth={3} />}
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`text-[13px] ${
-                          item.done
-                            ? "line-through text-[var(--dl-ink-3)]"
-                            : "text-[var(--dl-ink)] font-medium"
-                        }`}
-                      >
-                        {titleOf(item)}
-                      </div>
-                      {item.link ? (
-                        <button
-                          type="button"
-                          onClick={() => setActiveView("today")}
-                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--dl-primary)] hover:underline cursor-pointer"
-                        >
-                          {item.link} <ArrowUpRight className="h-3 w-3" />
-                        </button>
-                      ) : (
-                        <div className="text-[11px] text-[var(--dl-ink-3)]">{item.meta}</div>
-                      )}
-                    </div>
-                    {item.source === "event" && <MoveDate item={item} date={selectedDate} onMove={moveTo} />}
-                    {deletable(item) && <DeleteButton small name={item.title} last={dayTitle} onDelete={() => deleteItem(item)} />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-5 lg:col-span-6">
-          <form onSubmit={handleAdd} className="dl-card !rounded-[28px] p-5 md:p-6 space-y-4">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
-                <CalendarPlus className="h-[18px] w-[18px]" />
-              </span>
-              <div>
-                <h3 className="dl-label">Add to {addTarget}</h3>
-                <p className="text-[12px] text-[var(--dl-ink-2)]">
-                  Pick a day above · press N to add from anywhere
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 rounded-full bg-[var(--dl-surface-2)] p-1 border border-[var(--dl-line)]">
-              {(["event", "task"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setAddKind(k)}
-                  className={`relative rounded-full py-1.5 text-[12.5px] font-semibold capitalize cursor-pointer transition-colors ${
-                    addKind === k ? "text-[var(--dl-ink)]" : "text-[var(--dl-ink-2)]"
-                  }`}
-                >
-                  {addKind === k && (
-                    <motion.span
-                      layoutId="dl-cal-add-kind"
-                      transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                      className="absolute inset-0 rounded-full bg-[var(--dl-raised)] shadow-sm"
-                    />
-                  )}
-                  <span className="relative">{k}</span>
-                </button>
-              ))}
-            </div>
-
-            <input
-              id="cal-add-input"
-              type="text"
-              aria-label={`New ${addKind} title`}
-              placeholder={`Add to ${addTarget}…`}
-              value={addTitle}
-              onChange={(e) => setAddTitle(e.target.value)}
-              className="dl-input"
-            />
-
-            <div className="grid grid-cols-1 min-[420px]:grid-cols-[minmax(0,1fr)_116px] gap-2.5">
-              <select
-                aria-label="Category"
-                value={addCategory}
-                onChange={(e) => setAddCategory(e.target.value as Category)}
-                className="dl-input cursor-pointer"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c.key} value={c.key}>
-                    {c.key}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Time"
-                value={addTime}
-                onChange={(e) => setAddTime(e.target.value)}
-                className="dl-input cursor-pointer"
-              >
-                {timeChoices("All day").map((tm) => (
-                  <option key={tm} value={tm}>
-                    {tm}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              disabled={!addTitle.trim()}
-              className="w-full h-11 rounded-full text-[13.5px] font-semibold text-white cursor-pointer transition-all hover:opacity-95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-              style={{ background: "var(--dl-primary)" }}
-            >
-              + Add {addKind}
-            </button>
-          </form>
-
-          <div className="dl-card !rounded-[28px] p-5 md:p-6">
-            <h3 className="dl-label">Coming up</h3>
-            <p className="text-[12px] text-[var(--dl-ink-2)] mb-4">
-              The next eight, from every page
-            </p>
-            <div className="space-y-2.5">
-              {comingUp.map(({ date, item }) => {
-                const days = diffDays(todayKey, date);
-                return (
-                  <div key={item.key} className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl leading-none font-bold"
-                        style={{
-                          background: `var(--dl-soft-${item.tone})`,
-                          color: `var(--dl-tone-${item.tone})`,
-                        }}
-                      >
-                        <span className="text-[8.5px] uppercase">
-                          {formatDayMonth(date).split(" ")[1]}
-                        </span>
-                        <span className="text-[14px]">{describeDate(date).day}</span>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-[var(--dl-ink)] truncate">
-                          {item.title}
-                        </div>
-                        <div className="text-[11px] text-[var(--dl-ink-3)]">{item.meta}</div>
-                      </div>
-                    </div>
-                    <span className="rounded-full bg-[var(--dl-surface-2)] px-2.5 py-1 text-[11px] font-semibold text-[var(--dl-ink-2)] shrink-0">
-                      {days === 1 ? "Tomorrow" : `${days}d`}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 pt-4 border-t border-[var(--dl-line)]">
-              <div className="dl-eyebrow mb-3">{formatMonth(cursor).toUpperCase()} AT A GLANCE</div>
-              <div className="grid grid-cols-3 gap-2.5">
-                {[
-                  { label: "Events", value: String(monthTotal), bg: "var(--dl-soft-blue)" },
-                  { label: "Busiest", value: String(busiest[0] ? describeDate(busiest[0]).day : "–"), sub: `${busiest[1]} things`, bg: "var(--dl-soft-violet)" },
-                  { label: "Free eves", value: String(freeEvenings), bg: "var(--dl-soft-green)" },
-                ].map((st) => (
-                  <div key={st.label} className="rounded-2xl p-3" style={{ background: st.bg }}>
-                    <div className="text-[10.5px] font-medium text-[var(--dl-ink-2)]">{st.label}</div>
-                    <div className="dl-font-display text-[26px] leading-tight text-[var(--dl-ink)]">
-                      {st.value}
-                    </div>
-                    {st.sub && <div className="text-[10px] text-[var(--dl-ink-3)]">{st.sub}</div>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <button
-        type="button"
-        onClick={() => setReviewOpen(true)}
-        className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-[28px] bg-gradient-to-br from-[#4a63f0] to-[#5b36c4] p-6 text-left text-white transition-transform hover:-translate-y-0.5"
+      <DayDrawer
+        open={day !== null}
+        date={selectedDate}
+        today={todayKey}
+        items={day ? itemsOn(selectedDate) : []}
+        hidden={hidden}
+        expanded={day?.expanded ?? null}
+        focusAdd={day?.focusAdd ?? false}
+        onDate={(date) => {
+          setSelectedDate(date);
+          setCursor(date);
+        }}
+        onExpand={(expanded) => setDay((d) => d && { ...d, expanded })}
+        onAdd={(entry) => addOn(selectedDate, entry)}
+        onClose={() => setDay(null)}
+        actions={dayActions}
+        undo={toast?.action && { title: toast.title, run: toast.action.run }}
+      />
+      <Sheet open={sheet === "coming"} title="Coming up" note="The next 30 days, from every page" onClose={() => setSheet(null)}>
+        <ComingList
+          today={todayKey}
+          coming={coming}
+          onDay={(date, key) => {
+            setCursor(date);
+            openDay(date, key);
+          }}
+        />
+      </Sheet>
+      <Sheet
+        open={sheet === "undated"}
+        title="Needs a date"
+        note={`Pick a day for each. ${selected.long} is the day picked on the calendar.`}
+        onClose={() => setSheet(null)}
       >
-        <span>
-          <span className="block text-[13px] font-semibold">Weekly review</span>
-          <span className="dl-font-display mt-1 block text-[26px] leading-tight">See how the week went</span>
-        </span>
-        <Sparkles className="h-5 w-5 shrink-0" />
-      </button>
+        <UndatedList titles={state.unscheduled} date={selectedDate} onPick={schedule} />
+      </Sheet>
+      <ImportDrawer
+        open={sheet === "import"}
+        today={todayKey}
+        existing={state.calendarEvents}
+        onAdd={(events) =>
+          addMany(events, "Calendar file added", `${events.length} ${events.length === 1 ? "event" : "events"}`)
+        }
+        onClose={() => setSheet(null)}
+      />
 
       <WeeklyReviewModal open={reviewOpen} onClose={() => setReviewOpen(false)} />
 
@@ -1792,9 +1602,7 @@ export function CalendarView() {
               key={`${quick.date}-${quick.left}-${quick.top}`}
               at={quick}
               onClose={closeQuick}
-              onAdd={(title, category, kind, time, durationMin) =>
-                addCalendarEvent(title, quick.date, category, kind, time, durationMin)
-              }
+              onAdd={(entry, durationMin) => addOn(quick.date, entry, durationMin)}
             />
           )}
         </AnimatePresence>
@@ -1805,7 +1613,7 @@ export function CalendarView() {
           <div className="dl-cal-print">
             <h1>
               {formatDayMonth(weekDates[0])} – {formatDayMonth(weekDates[6])}
-              {activeCat && ` · ${activeCat} only`}
+              {hidden.length > 0 && ` · without ${hidden.join(", ")}`}
             </h1>
             {weekDates.map((date) => (
               <section key={date}>

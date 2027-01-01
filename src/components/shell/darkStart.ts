@@ -13,6 +13,18 @@ const DARK_KEY = "dayfold_theme";
  */
 export const DARK_START = `try{if(localStorage.getItem("${DARK_KEY}")==="dark"){var d=document.documentElement.dataset;d.start="dark";setTimeout(function(){delete d.start},4000)}}catch(e){}`;
 
+/**
+ * The same for someone signed in: the page arrives as the demo, which is not
+ * theirs, so it stays hidden until their planner, or the loading view, is there.
+ * The key is the signed-in hint of `wasSignedIn` (cloud/auth.ts).
+ */
+export const ACCOUNT_START = `try{if(localStorage.getItem("dayfold_signed_in")==="1"){var h=document.documentElement.dataset;h.account="";setTimeout(function(){delete h.account},4000)}}catch(e){}`;
+
+/** The stored planner has been read, so the app knows what may be shown. */
+export function endAccountStart() {
+  delete document.documentElement.dataset.account;
+}
+
 /** The saved planner is on screen: shows the page, and remembers its theme for the next start. */
 export function endDarkStart(theme: "light" | "dark") {
   delete document.documentElement.dataset.start;
