@@ -2,7 +2,7 @@
 
 # Dayfold
 
-**Your day on one calm screen — an interactive daily planner with 60fps drag-and-drop, live time-sync, and 8 calm views.**
+**Your day on one calm screen: a day planner that brings your schedule, to-dos, goals, health, practice, money, family, books and journal together, on ten calm pages.**
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-dayfold--nine.vercel.app-3451e8?style=for-the-badge&logo=vercel&logoColor=white)](https://dayfold-nine.vercel.app)
 [![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
@@ -11,77 +11,105 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Framer Motion](https://img.shields.io/badge/Framer_Motion-0055FF?style=for-the-badge&logo=framer&logoColor=white)](https://www.framer.com/motion/)
 
-[Live Demo](https://dayfold-nine.vercel.app) · [Preview](#preview) · [All 8 Views](#screenshots-across-all-8-views) · [Features](#key-features) · [Architecture](#architecture) · [Getting Started](#getting-started)
+[Live Demo](https://dayfold-nine.vercel.app) · [Preview](#preview) · [Pages](#pages) · [Your data](#your-data) · [Architecture](#architecture) · [Getting Started](#getting-started)
 
 </div>
 
 ---
 
+It opens with a sample day. No account is needed, and what you change is saved in your browser.
+
 ## Preview
 
-### Light Mode
-![Dayfold Today View — Light Mode](docs/screenshots/today.jpg)
+### Light theme
+![Today in the light theme](docs/screenshots/today.jpg)
 
-### Dark Mode (Live Free-Time Dial)
-![Dayfold Today View — Dark Mode](docs/screenshots/today-dark.jpg)
-
----
-
-## Screenshots Across All 8 Views
-
-### Today — Drag-and-Drop Timeline & Mood / Habits
-| Timeline Drag-and-Drop (`60fps` preview) | Needs Attention, Habits & Mood Tint |
-| :---: | :---: |
-| ![Your Day Timeline Drag](docs/screenshots/timeline-drag.jpg) | ![Needs Attention Habits and Mood](docs/screenshots/needs-mood.jpg) |
-
-### Calendar & Plans
-| Calendar (42-cell grid, drag events between days) | Plans — Goals Mountain (`41 steps`) |
-| :---: | :---: |
-| ![Calendar Month View](docs/screenshots/calendar.jpg) | ![Plans Mountain Goals](docs/screenshots/plans.jpg) |
-
-| Plans — This Week (draggable chips) | Plans — Inline Weekly Review |
-| :---: | :---: |
-| ![Plans This Week](docs/screenshots/plans-week.jpg) | ![Plans Weekly Review](docs/screenshots/plans-review.jpg) |
-
-### Health, Money, Family, Library & Journal
-| Health (Water, Gym & Muscle Map, Steps, Sleep, Plate) | Money (Donut, Spend Chips, Bills, Savings Jars) |
-| :---: | :---: |
-| ![Health View](docs/screenshots/health.jpg) | ![Money View](docs/screenshots/money.jpg) |
-
-| Family & Home (Chores, Cakes, Bubbles, Plants, Wheel) | Library (3D Cover, Reading Goal, Spanish Flip Card) |
-| :---: | :---: |
-| ![Family View](docs/screenshots/family.jpg) | ![Library View](docs/screenshots/library.jpg) |
-
-| Journal (Lined Notebook, Mood Sparkline, Year in Pixels, Focus Garden) |
-| :---: |
-| ![Journal View](docs/screenshots/journal.jpg) |
+### Dark theme
+![Today in the dark theme](docs/screenshots/today-dark.jpg)
 
 ---
 
-## Key Features
+## Pages
 
-- **Today (`#today`)** — Animated Dawn / Day / Dusk / Night paper-cut landscape hero with live clock, weather toggle (`clear` / `cloudy` / `rain`), interactive 24-hour Day Dial (live `NOW` / `FREE TIME` countdowns), 3 clickable stat tiles, 5 pastel KPI cards, **60fps drag-and-drop timeline** with ghost slot & floating snapped time badge, live `Busy hours` chart, Pomodoro Focus Timer (`25m` / `50m`), interactive `Needs attention` card (`+3` overflow), `Habits` streak tracker, mood-tinted `How are you today?` card, and `This week` focus bars.
-- **Calendar (`#calendar`)** — Month (`42` cells, Nov 30 → Jan 10) and hourly Week views, live category filters, unscheduled task tray, drag-and-drop between days, hover `+` quick-add, double-click to add, distinct Today vs. selected-day highlight, dynamic day agenda, and Event/Task creator with category & time dropdowns.
-- **Plans (`#plans`)** — Interactive Mountain Goals SVG with waving flags & hiker, floating Goal detail drawer with vertical milestone timeline & sparkline, `At a glance` rings, `Milestones this year` area/bar chart with hover tooltip, flippable `Trips & events` postcards, draggable `This week` chip board, and inline `Weekly review` tab.
-- **Health (`#health`)** — Animated Water bottle (reminder bubble dismisses smoothly on tap, waves/slosh, `Undo`), Gym workout tracker with rest countdown & interactive muscle figure, curve-locked Steps road & 7-day bars, draggable Sleep arc & starry night constellation chart with hover tooltips, interactive `Today's plate`, and meal-linked grocery list.
-- **Money (`#money`)** — Interactive spending donut with slice hover & sibling dimming, segmented daily budget bar with 6 color-coded spend chips & locale-safe decimal parsing, 2-column Bills & subscriptions with single-line urgency badge & tilted `PAID` stamp, Savings jars with coin/confetti burst, and 6-month trend showing both spent and budget remaining/over.
-- **Family (`#family`)** — Member cards with hover outlines, `Whose turn` chore rotation, birthday cakes that light up on hover, shared `Chores`/`Groceries` lists, organic `Keep in touch` floating bubbles, thirsty potted plants with water droplets, `Who helped most` chart, and spinning Chore wheel.
-- **Library (`#library`)** — Tilted 3D `Reading now` cover with progress-linked bookmark ribbon & floating Book drawer, `Reading goal` ring + 24 mini book spines + 14-day bars, 3D flip Spanish flashcard, filterable bookshelf, reorderable reading pile, and 12-week heatmap. Add your own PDFs (kept on your device), read them full screen with progress that logs itself, and delete any book with Undo.
-- **Journal (`#journal`)** — Lined notebook `Three good things` card, 30-day Mood sparkline with top-layer hover tooltip, searchable/taggable entries with inline composer, `2026 in pixels` heatmap, and animated SVG `Focus garden`.
-- **Shared Shell & Persistence** — Single source of truth for live time (`src/lib/schedule.ts`) syncing Hero, `Day notes` sidebar, and Timeline; desktop rail + mobile bottom bar + spring drawer; Quick Add (`N`), Command Palette (`⌘K`), `Close the day` modal, Dark/Light themes, ambient toasts built from your own data, XP ring, and a demo reset that asks first and can be undone. `Day notes` also holds `Sticky`: a short list of notes and to-dos that belong to no day and stay until you remove them.
-- **Your data** — One record per day, so yesterday stays yesterday. Works without an account, saved in the browser. Optional Google sign-in (Firebase) keeps the same planner on every device, works offline, and only the owner can read it (`firestore.rules`). Download or restore a backup at any time.
+| Page | What is on it |
+| --- | --- |
+| Today | A box to type things into in plain words, quick tiles, "Your day" in morning, afternoon and evening with Plan my day and Running late, today's list, a focus timer, Needs attention, habits, mood and the week |
+| Calendar | Month and week views, and bringing in a calendar (`.ics`) file |
+| Plans | Goals with milestones, trips and events, this week's plans and weekly reviews |
+| Health | Water, gym, steps, sleep and meals |
+| Practice | Yoga, Gym and Home workout routines with pictures and a guided player |
+| Money | Budget, daily spending, bills and subscriptions, savings jars and six months of history, in rupees |
+| Family | Family members, whose turn it is, birthdays, shared lists, people to keep in touch with and plants |
+| Library | The book you are reading, a reading goal, language flashcards and your shelf, with your own PDFs |
+| Journal | Three good things, mood over time, searchable entries, the year in pixels and a focus garden |
+| Settings | Your name and photo, theme and accent colour, which pages and Today cards show, planning hours, reminders, notifications, backup and app install |
+
+The sample content is yours to change: add, edit and remove your own items on each page. A side panel called Day notes shows what is coming up, with sticky notes and to-dos that stay until you remove them.
+
+Each page has its own cut-paper scenery banner that follows the time of day.
+
+### Today
+
+| Your day | Needs attention, habits, mood and week |
+| :---: | :---: |
+| ![Your day](docs/screenshots/timeline-drag.jpg) | ![Needs attention, habits, mood and week](docs/screenshots/needs-mood.jpg) |
+
+### Calendar and Plans
+
+| Calendar | Goals |
+| :---: | :---: |
+| ![Calendar](docs/screenshots/calendar.jpg) | ![Goals](docs/screenshots/plans.jpg) |
+
+| This week | Weekly reviews |
+| :---: | :---: |
+| ![This week](docs/screenshots/plans-week.jpg) | ![Weekly reviews](docs/screenshots/plans-review.jpg) |
+
+### Health and Practice
+
+| Health | Practice |
+| :---: | :---: |
+| ![Health](docs/screenshots/health.jpg) | ![Practice](docs/screenshots/practice.jpg) |
+
+### Money and Family
+
+| Money | Family |
+| :---: | :---: |
+| ![Money](docs/screenshots/money.jpg) | ![Family](docs/screenshots/family.jpg) |
+
+### Library, Journal and Settings
+
+| Library | Journal |
+| :---: | :---: |
+| ![Library](docs/screenshots/library.jpg) | ![Journal](docs/screenshots/journal.jpg) |
+
+| Settings | On a phone |
+| :---: | :---: |
+| ![Settings](docs/screenshots/settings.jpg) | <img src="docs/screenshots/today-phone.jpg" alt="Today on a phone" width="300"> |
 
 ---
 
-## Keyboard Shortcuts
+## Your data
 
-| Shortcut | Action |
-| :---: | :--- |
-| `N` | Open Quick Add modal |
-| `⌘K` / `Ctrl+K` | Open Command Palette |
-| `Esc` | Close active modal or drawer |
+- Works without an account. The planner stays in your browser.
+- Optional Google sign-in keeps the same planner on your devices. Only its owner can read it (`firestore.rules`). PDF books stay on the device where you added them.
+- Download a backup, or restore one, in Settings.
+- Install it as an app from Settings. It opens without internet.
+- Phone alerts are optional and need a one-time setup by whoever hosts the app.
 
 ---
+
+## Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `N` | Quick add |
+| `⌘K` / `Ctrl+K` | Search and commands |
+| `Esc` | Close a window or drawer |
+| Arrow keys on a block in Your day | Move it |
+| `Enter` or `Space` on a block | Open it |
+| `Delete` or `Backspace` on a block | Remove it |
+| `Space`, `←`, `→` in the practice player | Pause or resume, go back, go on |
+| Arrow keys or `Page Up` / `Page Down` in the PDF reader | Turn the page |
 
 ---
 
@@ -89,10 +117,10 @@
 
 ```mermaid
 flowchart LR
-    U["User"] --> UI["Next.js 15 App Router (8 Views)"]
-    UI --> M["Framer Motion (60fps Drag & Drop)"]
-    UI --> LS["Local Persistence (Offline-First)"]
-    UI -. "Optional Sync" .-> AUTH["Auth & Cloud Sync"]
+    U["You"] --> UI["Next.js 15 App Router (ten pages)"]
+    UI --> M["Framer Motion (drag and drop, scenery)"]
+    UI --> LS["Saved in the browser (works offline)"]
+    UI -. "Optional" .-> AUTH["Google sign-in and Firestore sync"]
 ```
 
 ## Getting Started
@@ -107,23 +135,27 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000).
 
 <details>
-<summary><b>Verification scripts & optional cloud sync</b></summary>
+<summary><b>Tests, builds and optional cloud sync</b></summary>
 
-### Verification Scripts
+### Tests and builds
 
 ```bash
-npx tsc --noEmit # TypeScript typecheck
-npm run lint     # ESLint
-npm test         # Unit tests, including a multi-device sync simulation
-npm run test:rules # Privacy rules, on the local Firestore emulator (needs Java)
-npm run build    # Production build
-npm run start    # Serve production build
-npm run test:e2e # Browser tests; set E2E_URL to the running app, e.g. http://localhost:3000
+npx tsc --noEmit           # type check
+npm run lint               # ESLint
+npm test                   # unit tests, including a multi-device sync simulation
+npm run test:rules         # Firestore privacy rules on the local emulator (needs Java)
+npm run build              # production build
+npm run start              # serve the production build
+npm run test:e2e           # browser tests against a running app: E2E_URL=http://localhost:3000
+npm run e2e:signedin:serve # build and serve the app for the signed-in browser tests
+npm run test:e2e:signedin  # signed-in browser tests, while the line above is running
 ```
 
-### Sign-in and sync (optional)
+To take the pictures in this file again, start the app and run `node scripts/screenshots.mjs http://localhost:3000` (needs Google Chrome).
 
-Without these the app runs in this browser only. Create a Firebase project with Google sign-in and Firestore, publish `firestore.rules`, and put the web app's settings in `.env.local`:
+### Sign-in, sync and phone alerts (optional)
+
+Without these the app runs in this browser only. Copy `.env.example` to `.env.local`. For sign-in and sync, create a Firebase project with Google sign-in and Firestore, publish `firestore.rules` and fill in the four Firebase values:
 
 ```bash
 NEXT_PUBLIC_FIREBASE_API_KEY=
@@ -132,33 +164,28 @@ NEXT_PUBLIC_FIREBASE_PROJECT_ID=
 NEXT_PUBLIC_FIREBASE_APP_ID=
 ```
 
----
+For phone alerts, follow [docs/PHONE-ALERTS.md](docs/PHONE-ALERTS.md).
 
 </details>
 
 <details>
-<summary><b>Tech stack & repository documentation</b></summary>
+<summary><b>Tech stack and repository documentation</b></summary>
 
-### Tech Stack
+### Tech stack
 - **Next.js 15** (App Router) · **React 19** · **TypeScript**
-- **Tailwind CSS v4**
-- **Framer Motion**
-- **Firebase** Authentication & Cloud Firestore (optional sign-in and sync)
-- **Vitest** & **Playwright** for tests
-- **Lucide React** icons
-- **Geist** & **Instrument Serif** via `next/font/google`
-
----
+- **Tailwind CSS v4** and **Framer Motion**
+- **Firebase** Authentication and Cloud Firestore (optional sign-in and sync)
+- **PDF.js**, Web Push and **Lucide React** icons
+- **Vitest** and **Playwright** for tests
+- **Geist** and **Instrument Serif** via `next/font/google`
 
 ### Documentation
-- [`WEBSITE_ANALYSIS.md`](WEBSITE_ANALYSIS.md) — Discovered routes, layout hierarchy, fonts, CSS tokens, assets, and keyframes.
-- [`CLAUDE_SCREENSHOT_AUDIT.md`](CLAUDE_SCREENSHOT_AUDIT.md) — Side-by-side audit notes and fixes across all views.
-- [`VISUAL_COMPARISON.md`](VISUAL_COMPARISON.md) — Automated Playwright + `pixelmatch` comparisons.
-- [`CLONE_PROGRESS.md`](CLONE_PROGRESS.md) — Phase-by-phase build & verification checklist.
+- [Before and after a release](docs/RELEASE.md)
+- [Turn on phone alerts](docs/PHONE-ALERTS.md)
 
 ---
 
-*Inspired by [smartduke.studio/demo/day-planner](https://smartduke.studio/demo/day-planner). Built for demonstration and learning.*
+*Inspired by [smartduke.studio/demo/day-planner](https://smartduke.studio/demo/day-planner). Dayfold is its own build: the code, the cut-paper scenery, the pictures and the sample content are made for this project.*
 
 </details>
 

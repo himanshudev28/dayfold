@@ -1,0 +1,52 @@
+/* A hill road. Moving: 2 clouds, cable car, 2 flags, 2 prayer strings, lorry = 8. */
+.dl-scene[data-scene="dawn"] { --pl-far: #c98bc0; --pl-rock: #9a619c; --pl-rock-shade: #7f4c89; --pl-snow: #fff0e6; --pl-hill: #6d8f86; --pl-near: #47636e; --pl-pine: #34545c; --pl-road: #ffd9b0; --pl-cloud: #ffe3da; --pl-glass: #ffe9d0; --pl-cord: #4a2a55; }
+.dl-scene[data-scene="day"] { --pl-far: #7fa6d8; --pl-rock: #a9795f; --pl-rock-shade: #8b5f52; --pl-snow: #ffffff; --pl-hill: #4fae77; --pl-near: #2f8a62; --pl-pine: #1f6e55; --pl-road: #f7e3b5; --pl-cloud: #ffffff; --pl-glass: #cfeaff; --pl-cord: #3a2b3f; }
+.dl-scene[data-scene="dusk"] { --pl-far: #8f5aa8; --pl-rock: #6b3d7e; --pl-rock-shade: #552e6c; --pl-snow: #ffc9b5; --pl-hill: #3f3b74; --pl-near: #2b285a; --pl-pine: #211f4c; --pl-road: #ff9d86; --pl-cloud: #ffbfae; --pl-glass: #ffd27a; --pl-cord: #ffdccb; }
+.dl-scene[data-scene="night"] { --pl-far: #2b3a78; --pl-rock: #303c74; --pl-rock-shade: #222c5c; --pl-snow: #b9c6ee; --pl-hill: #1d3558; --pl-near: #142544; --pl-pine: #0f1d38; --pl-road: #6a79b8; --pl-cloud: #6c79b8; --pl-glass: #ffcf6b; --pl-cord: #aebbee; }
+
+.dl-plans-road,
+.dl-plans-road-shadow { fill: none; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.dl-plans-road { stroke: var(--pl-road); }
+.dl-plans-road-shadow { stroke: #0b1030; opacity: 0.2; }
+.dl-plans-pole { fill: none; stroke: var(--pl-cord); stroke-width: 2; }
+.dl-plans-cord { fill: none; stroke: var(--pl-cord); stroke-width: 1; }
+.dl-plans-cloudfill { fill: var(--pl-cloud); opacity: 0.92; }
+.dl-plans-glass { fill: var(--pl-glass); }
+
+.dl-plans-cloud,
+.dl-plans-car,
+.dl-plans-flag,
+.dl-plans-prayer,
+.dl-plans-lorry { position: absolute; }
+.dl-plans-cloud { animation: dl-plans-drift ease-in-out infinite alternate; }
+.dl-plans-car { animation: dl-plans-ride ease-in-out infinite alternate; }
+.dl-plans-flag { animation: dl-plans-wave ease-in-out infinite alternate; }
+.dl-plans-prayer { animation: dl-plans-flutter ease-in-out infinite alternate; }
+.dl-plans-lorry { animation: dl-plans-drive ease-in-out infinite; }
+
+/* Each ends either side of rest, so the still drawing is the middle of the move */
+@keyframes dl-plans-drift { from { transform: translateX(-16px); } to { transform: translateX(16px); } }
+/* the ends sit on the sagging cable either side of the car */
+@keyframes dl-plans-ride { from { transform: translate(-64px, 10px); } to { transform: translate(64px, -15px); } }
+@keyframes dl-plans-wave { from { transform: skewY(-7deg) scaleX(0.9); } to { transform: skewY(7deg) scaleX(1); } }
+@keyframes dl-plans-flutter { from { transform: skewX(-6deg); } to { transform: skewX(6deg); } }
+/* the lorry turns round at each end, so it never reverses down the road */
+@keyframes dl-plans-drive {
+  0% { transform: translateX(-36px) scaleX(1); }
+  50% { transform: translateX(36px) scaleX(1); }
+  50.01% { transform: translateX(36px) scaleX(-1); }
+  100% { transform: translateX(-36px) scaleX(-1); }
+}
+
+/* On a phone the frame's spot for the sun or moon is behind this drawing: hang it higher */
+@container (width < 640px) {
+  .dl-scene:has(.dl-plans-lorry) .dl-scene-orb { right: 0 !important; top: 4px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-plans-cloud,
+  .dl-plans-car,
+  .dl-plans-flag,
+  .dl-plans-prayer,
+  .dl-plans-lorry { animation: none; }
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { scrollBehavior } from "@/components/shared/announce";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChartLine,
@@ -15,6 +15,7 @@ import {
   Search,
   Sprout,
 } from "lucide-react";
+import { demoDay } from "@/lib/day";
 import { readTags } from "@/lib/items";
 import { usePlanner } from "@/lib/store";
 import { userKey } from "@/lib/cloud/copy";
@@ -24,7 +25,9 @@ import { useFollowToday } from "./useFollowToday";
 import type { JournalEntry } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { DeleteButton } from "@/components/shared/DeleteButton";
-import { CARD, CardHead, CountUp, PageHead, StatTile, ViewRoot } from "@/components/shared/Drawers";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { JournalMotif } from "@/components/scene/motifs/journal";
+import { CARD, CardHead, CountUp, StatTile, ViewRoot } from "@/components/shared/Drawers";
 
 type Mood = JournalEntry["mood"];
 
@@ -40,7 +43,7 @@ const moodOf = (level: number) => (level ? MOODS[level - 1] : undefined);
 const moodNamed = (name: Mood) => MOODS.find((m) => m.name === name) ?? MOODS[2];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** Demo moods, used only in the demo, for days of 2026 that have no record. One digit a day: 0 not logged, 1 rough to 5 great. */
+/** Demo moods, by month and day, for the days before the demo was made. One digit a day: 0 not logged, 1 rough to 5 great. */
 const YEAR = [
   "2455122120513424432323443221433",
   "3320444522245333223334255442",
@@ -53,10 +56,9 @@ const YEAR = [
   "053354524444524433222041453224",
   "1452032332334433242231101133123",
   "230342222344332402225442433523",
-  "3433554422443343400000000000000",
+  "3433554422443343454345244534455",
 ];
 
-const DEMO_YEAR = "2026";
 const longDate = (d: Date) =>
   d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }).replace(",", "");
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -155,29 +157,34 @@ export const firstDayOffset = (todayKey: string, days: Record<string, unknown>) 
 };
 
 export function JournalView() {
-  const { state, owner, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, setEditing: openForm, todayKey } = usePlanner();
+  const { state, owner, demo, saveGratitude, addJournalEntry, deleteJournalEntry, plantGardenSeed, setEditing: openForm, todayKey } = usePlanner();
   /** Day shown in "Three good things". */
   const [shownKey, setShownKey] = useFollowToday(todayKey);
   const goodThingsRef = useRef<HTMLDivElement>(null);
+  /** Opens the entry form, from the banner. */
+  const startEntry = useRef<() => void>(null);
   const year = todayKey.slice(0, 4);
   const firstOffset = firstDayOffset(todayKey, state.days);
   const offset = Math.min(0, diffDays(todayKey, shownKey));
 
-  /** Began as the demo: only that has spending known by the month, and nothing in the app removes it. */
-  const demo = Object.keys(state.monthBaseline).length > 0;
+  /** The day the demo was made: only the demo itself shows the moods that came with it. */
+  const made = demo ? demoDay(state) : null;
 
   /** 0 not logged, 1 rough to 5 great. Records win over the demo pixels. */
   const levelAt = (key: string) => {
     if (key > todayKey) return 0;
-    const record = key === todayKey ? null : state.days[key];
-    if (key === todayKey || record) {
-      const mood = record ? record.mood : state.todayMood;
-      return mood === null ? 0 : mood + 1;
-    }
-    if (!demo || key.slice(0, 4) !== DEMO_YEAR) return 0;
+    if (key === todayKey) return state.todayMood === null ? 0 : state.todayMood + 1;
+    const mood = state.days[key]?.mood ?? null;
+    if (mood !== null) return mood + 1;
+    // The demo's seeded past has no moods of its own, so these stand in
+    if (!made || key >= made) return 0;
     const [, month, day] = key.split("-").map(Number);
     return Number(YEAR[month - 1][day - 1] ?? 0);
   };
+
+  /** The first good thing written that day. */
+  const goodAt = (key: string) =>
+    (key === todayKey ? state.gratitude : state.days[key]?.gratitude)?.find((s) => s.trim());
 
   const show = (next: number) =>
     setShownKey(addDays(todayKey, Math.max(firstOffset, Math.min(0, next))));
@@ -187,20 +194,36 @@ export function JournalView() {
     goodThingsRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
   };
 
+  const todaysEntry = state.journalEntries.find((e) => e.dateKey === todayKey);
+  const bannerLine = todaysEntry
+    ? `Today's entry: ${todaysEntry.title}`
+    : state.gratitude.some((s) => s.trim())
+      ? "Today's good things are kept. A few lines can join them."
+      : state.gratitudeStreak > 0
+        ? "Three good things today keep the streak going."
+        : "Nothing written yet today.";
+
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Journal"
+      <SceneBanner
         title="Notes to future you"
-        intro="How you feel, three good things, a few lines for future you. The year of moods and the focus garden fill themselves in."
-      >
-        <div className="flex items-center gap-2 rounded-2xl border border-[var(--dl-line)] bg-[var(--dl-surface)] px-4 py-2.5 shadow-[var(--dl-shadow)]">
-          <Flame className="h-4 w-4 text-[var(--dl-coral)]" />
-          <span className="text-[13.5px] font-semibold">
-            <CountUp value={state.gratitudeStreak} /> day gratitude streak
-          </span>
-        </div>
-      </PageHead>
+        line={<span className="line-clamp-3">{bannerLine}</span>}
+        motif={JournalMotif}
+        control={
+          <>
+            <button type="button" onClick={() => startEntry.current?.()} className="dl-scene-glass">
+              <PenLine className="h-4 w-4" />
+              New entry
+            </button>
+            <span className="dl-scene-glass">
+              <Flame className="h-4 w-4" />
+              <span>
+                <CountUp value={state.gratitudeStreak} /> day gratitude streak
+              </span>
+            </span>
+          </>
+        }
+      />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <div ref={goodThingsRef} className="min-w-0 scroll-mt-4">
@@ -219,12 +242,13 @@ export function JournalView() {
         <MoodChart todayKey={todayKey} levelAt={levelAt} onOpen={openDay} />
       </div>
 
-      <Entries key={owner} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} onEdit={(id) => openForm({ kind: "entry", id })} />
+      <Entries key={owner} startRef={startEntry} owner={owner} entries={state.journalEntries} onAdd={addJournalEntry} onDelete={deleteJournalEntry} onEdit={(id) => openForm({ kind: "entry", id })} />
       <YearInPixels
         key={year}
         todayKey={todayKey}
         firstYear={Number(addDays(todayKey, firstOffset).slice(0, 4))}
         levelAt={levelAt}
+        goodAt={goodAt}
         onOpen={openDay}
       />
       <FocusGarden
@@ -288,9 +312,9 @@ function GoodThings({
         icon={Heart}
         tone="coral"
         title="Three good things"
-        sub="A small daily habit that adds up"
+        sub="A small daily habit"
         right={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               aria-label="Previous day"
@@ -304,7 +328,7 @@ function GoodThings({
               type="button"
               disabled={today}
               onClick={() => go(0)}
-              className="dl-btn dl-btn-ghost dl-btn-sm h-8 !rounded-full"
+              className="dl-btn dl-btn-ghost dl-btn-sm h-8 !rounded-full max-sm:!px-2"
             >
               Today
             </button>
@@ -452,20 +476,45 @@ function GoodThings({
 }
 
 /* ---------- Mood, last 30 days ---------- */
-function DayTip({ date, level, left, top }: { date: Date; level: number; left: number; top: number | string }) {
+function DayTip({
+  date,
+  level,
+  left,
+  top,
+  good,
+  above = false,
+}: {
+  date: Date;
+  level: number;
+  left: number;
+  top: number | string;
+  good?: string;
+  /** Sits above `top`, and names the mood beside its colour. */
+  above?: boolean;
+}) {
   const mood = moodOf(level);
-  // Hang to the left of the pointer once past the middle, so it stays on the card
-  const flip = left > 55;
+  // Hang to the left of the pointer once past the middle, so it stays on the card.
+  // Above a square it can be wider than half a phone, so it shifts by as much of
+  // itself as the square is along the row: neither edge can then leave the card.
+  const shift = above ? `-${left}%` : left > 55 ? "-100%" : "0%";
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.12 }}
       className="pointer-events-none absolute z-20 rounded-xl bg-[var(--dl-solid)] px-3 py-2 text-[12px] whitespace-nowrap text-white shadow-lg"
-      style={{ left: `${left}%`, top, x: flip ? "-100%" : "0%" }}
+      style={{ left: `${left}%`, top, x: shift, y: above ? "-100%" : "0%" }}
     >
       <p className="font-semibold">{longDate(date)}</p>
-      <p className="text-white/75">{mood ? `Felt ${mood.name.toLowerCase()}` : "Not logged"}</p>
+      {above && mood ? (
+        <p className="flex items-center gap-1.5 text-white/75">
+          <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: mood.color }} />
+          {mood.name}
+        </p>
+      ) : (
+        <p className="text-white/75">{mood ? `Felt ${mood.name.toLowerCase()}` : "Not logged"}</p>
+      )}
+      {good && <p className="max-w-[220px] truncate">“{good}”</p>}
     </motion.div>
   );
 }
@@ -504,10 +553,10 @@ function MoodChart({
           icon={ChartLine}
           tone="sky"
           title="Mood, last 30 days"
-          sub="Hover the line. Tap a day to open it."
+          sub="Tap a day to open it"
         />
         <div className="grid shrink-0 grid-cols-2 gap-2 sm:w-[220px]">
-          <StatTile tone="sky" label="Average" value={<CountUp value={average} format={(n) => n.toFixed(1)} />} />
+          <StatTile tone="sky" label="Average" value={logged.length ? <CountUp value={average} format={(n) => n.toFixed(1)} /> : "–"} />
           <StatTile tone="green" label="Good days" value={<CountUp value={logged.filter((d) => d.level >= 4).length} />} />
         </div>
       </div>
@@ -524,11 +573,11 @@ function MoodChart({
         >
           <defs>
             <linearGradient id="jr-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#3451e8" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--dl-primary)" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="var(--dl-primary)" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="jr-line" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#3451e8" />
+              <stop offset="0%" stopColor="var(--dl-primary)" />
               <stop offset="60%" stopColor="#7c5cff" />
               <stop offset="100%" stopColor="#c55cf5" />
             </linearGradient>
@@ -594,7 +643,7 @@ function MoodChart({
           return (
             <span
               key={d.i}
-              className="pointer-events-none absolute rounded-full border-2 border-[var(--dl-surface)] transition-transform duration-200"
+              className="pointer-events-none absolute rounded-full border-2 border-white transition-transform duration-200"
               style={{
                 left: `${(chartX(d.i) / 600) * 100}%`,
                 top: chartY(d.level),
@@ -618,6 +667,7 @@ function MoodChart({
 
 /* ---------- Entries ---------- */
 function Entries({
+  startRef,
   owner,
   entries,
   onAdd,
@@ -629,6 +679,7 @@ function Entries({
   onAdd: (title: string, body: string, mood: Mood, tags: string[]) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
+  startRef: React.Ref<() => void>;
 }) {
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useDraft(owner, ENTRY);
@@ -647,6 +698,13 @@ function Entries({
     // Not when the page opens with it: that would bring up a phone's keyboard
     if (open && pressed.current) titleRef.current?.focus({ preventScroll: true });
   }, [open]);
+
+  useImperativeHandle(startRef, () => () => {
+    pressed.current = true;
+    if (open) titleRef.current?.focus({ preventScroll: true });
+    else setOpen(true);
+    toggleRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+  });
 
   const tags = [...new Set(entries.flatMap((e) => e.tags))];
   const q = query.trim().toLowerCase();
@@ -698,7 +756,7 @@ function Entries({
               pressed.current = true;
               setOpen((o) => !o);
             }}
-            className="dl-btn dl-btn-primary dl-btn-sm"
+            className="dl-btn dl-btn-primary dl-btn-sm scroll-mt-24"
           >
             <PenLine className="h-3.5 w-3.5" />
             {open ? "Close" : "Write"}
@@ -794,7 +852,8 @@ function Entries({
                 type="button"
                 aria-pressed={on}
                 onClick={() => setQuery(on ? "" : `#${t}`)}
-                className={`dl-chip cursor-pointer ${on ? "dl-chip-indigo" : "dl-chip-grey"}`}
+                className="dl-chip dl-chip-grey cursor-pointer"
+                style={on ? { background: "var(--dl-fill)", color: "var(--dl-on-fill)" } : undefined}
               >
                 #{t}
               </button>
@@ -817,7 +876,7 @@ function Entries({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ type: "spring", stiffness: 320, damping: 30 }}
-                className={`relative flex gap-3 overflow-hidden rounded-2xl border bg-[var(--dl-surface)] p-4 transition-shadow hover:shadow-[0_14px_30px_-22px_rgba(14,21,48,0.45)] ${
+                className={`group relative flex gap-3 overflow-hidden rounded-2xl border bg-[var(--dl-surface)] p-4 transition-[translate,box-shadow] duration-300 hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 hover:shadow-[0_14px_30px_-22px_rgba(14,21,48,0.45)] ${
                   i === 0 && shown.length % 2 ? "md:col-span-2" : ""
                 }`}
                 style={{ borderColor: "var(--dl-line)" }}
@@ -842,15 +901,7 @@ function Entries({
                     )}
                     <span className="shrink-0 text-[11.5px] font-semibold text-[var(--dl-ink-3)]">{entry.dateKey ? formatDayMonth(entry.dateKey) : entry.date}</span>
                   </div>
-                  {entry.body && (
-                    <p
-                      className={`mt-1 text-[13px] leading-snug text-[var(--dl-ink-2)] ${
-                        whole ? "break-words whitespace-pre-wrap" : "line-clamp-2"
-                      }`}
-                    >
-                      {entry.body}
-                    </p>
-                  )}
+                  {entry.body && <EntryText body={entry.body} whole={whole} />}
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span className="text-[12px] font-semibold" style={{ color: m.color }}>
                       {entry.mood}
@@ -861,26 +912,30 @@ function Entries({
                       </span>
                     ))}
                     {/* An entry without text has nothing to open */}
-                    {(whole || !entry.body) && (
+                    {/* Above the card's own press area; on a closed card they wait for the pointer or the keyboard */}
+                    <span
+                      className={`relative z-[1] -my-1 ml-auto flex items-center gap-1.5 transition-opacity duration-200 ${
+                        whole || !entry.body
+                          ? ""
+                          : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
+                      }`}
+                    >
                       <button
                         type="button"
                         aria-label={`Edit: ${entry.title}`}
                         title="Edit"
                         onClick={() => onEdit(entry.id)}
-                        className="relative z-[1] -my-1 ml-auto cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
+                        className="cursor-pointer rounded-md p-1 text-[var(--dl-ink-3)] hover:text-[var(--dl-primary)]"
                       >
                         <Pencil className="h-4 w-4" />
                       </button>
-                    )}
-                    {(whole || !entry.body) && (
                       <DeleteButton
                         name={entry.title}
                         others={() => otherCards(entry.id)}
                         last={() => toggleRef.current}
                         onDelete={() => onDelete(entry.id)}
-                        className="-my-1"
                       />
-                    )}
+                    </span>
                   </div>
                 </div>
               </motion.article>
@@ -897,16 +952,53 @@ function Entries({
   );
 }
 
+/** An entry's text, two lines of it until its card is opened. */
+function EntryText({ body, whole }: { body: string; whole: boolean }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [cut, setCut] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || whole) return;
+    const check = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const watch = new ResizeObserver(check);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [body, whole]);
+
+  return (
+    <>
+      <p
+        ref={ref}
+        className={`mt-1 text-[13px] leading-snug text-[var(--dl-ink-2)] ${
+          whole ? "break-words whitespace-pre-wrap" : "line-clamp-2"
+        }`}
+      >
+        {body}
+      </p>
+      {/* Only a cue: the card's title button already opens it */}
+      {cut && !whole && (
+        <span aria-hidden="true" className="mt-1 inline-block text-[12.5px] font-semibold underline underline-offset-4">
+          Read all
+        </span>
+      )}
+    </>
+  );
+}
+
 /* ---------- 2026 in pixels ---------- */
 function YearInPixels({
   todayKey,
   firstYear,
   levelAt,
+  goodAt,
   onOpen,
 }: {
   todayKey: string;
   firstYear: number;
   levelAt: (key: string) => number;
+  goodAt: (key: string) => string | undefined;
   onOpen: (offset: number) => void;
 }) {
   const [shown, setShown] = useState(false);
@@ -952,7 +1044,7 @@ function YearInPixels({
       month,
       day,
       left: ((box.left - wrap.left + box.width / 2) / wrap.width) * 100,
-      top: box.top - wrap.top - 54,
+      top: box.top - wrap.top - 8,
     });
   };
 
@@ -1056,6 +1148,8 @@ function YearInPixels({
             level={levelAt(keyOf(tip.month, tip.day))}
             left={tip.left}
             top={tip.top}
+            good={goodAt(keyOf(tip.month, tip.day))}
+            above
           />
         )}
       </motion.div>

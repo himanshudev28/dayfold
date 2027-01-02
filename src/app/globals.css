@@ -23,6 +23,14 @@ body {
   height: 100%;
 }
 
+/* Someone signed in: no demo day before their planner is read (darkStart.ts) */
+html[data-account] .dl {
+  visibility: hidden;
+}
+html[data-account] .dl * {
+  animation: none !important;
+}
+
 /* Someone who chose dark: no light demo day before their planner is read (darkStart.ts) */
 html[data-start="dark"] {
   color-scheme: dark;
@@ -50,6 +58,10 @@ html[data-start="dark"] .dl * {
   --dl-primary: #3451e8;
   --dl-primary-2: #2238c2;
   --dl-primary-soft: #e8ecff;
+  /* A filled button in the accent colour, and the words on it (lib/look.ts changes these) */
+  --dl-fill: #3451e8;
+  --dl-fill-hover: #2238c2;
+  --dl-on-fill: #ffffff;
   --dl-ai: linear-gradient(135deg, #3451e8 0%, #7c5cff 60%, #c55cf5 100%);
   --dl-coral: #e5486a;
   --dl-coral-soft: #ffe8ee;
@@ -124,6 +136,9 @@ html[data-start="dark"] .dl * {
   --dl-primary: #5f78ff;
   --dl-primary-2: #8a9dff;
   --dl-primary-soft: #222c58;
+  /* The pair above is made for text: too pale under a white label */
+  --dl-fill: #4560f0;
+  --dl-fill-hover: #3451e8;
   --dl-coral: #ff7390;
   --dl-coral-soft: #3a1f30;
   --dl-mint: #22b883;
@@ -206,7 +221,7 @@ html[data-start="dark"] .dl * {
 
 .dl-card:hover {
   border-color: var(--dl-hover-line);
-  box-shadow: 0 1px 2px #0e15300a, 0 22px 44px -24px #3451e847;
+  box-shadow: 0 1px 2px #0e15300a, 0 22px 44px -24px color-mix(in srgb, var(--dl-primary) 28%, transparent);
 }
 
 .dl-label {
@@ -227,19 +242,12 @@ html[data-start="dark"] .dl * {
 }
 
 .dl-btn-primary {
-  background: var(--dl-primary);
-  color: #fff;
+  background: var(--dl-fill);
+  color: var(--dl-on-fill);
   transition: background-color 0.15s, transform 0.15s;
 }
 .dl-btn-primary:hover:not(:disabled) {
-  background: var(--dl-primary-2);
-}
-/* The dark theme's --dl-primary pair is made for text: too pale under a white label */
-.dl[data-theme="dark"] .dl-btn-primary:not(.dl-light *) {
-  background: var(--dl-solid);
-}
-.dl[data-theme="dark"] .dl-btn-primary:hover:not(:disabled):not(.dl-light *) {
-  background: #3451e8;
+  background: var(--dl-fill-hover);
 }
 
 .dl-btn-ai {
@@ -316,7 +324,7 @@ html[data-start="dark"] .dl * {
   }
   .dl-input:focus {
     border-color: var(--dl-primary);
-    box-shadow: 0 0 0 3px #5b5bf626;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--dl-primary) 15%, transparent);
   }
   textarea.dl-input {
     resize: vertical;
@@ -340,7 +348,7 @@ html[data-start="dark"] .dl * {
 }
 .dl .dl-btn:hover:not(:disabled) {
   transform: translateY(-2px);
-  box-shadow: 0 8px 18px -10px #3451e88c;
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--dl-primary) 55%, transparent);
 }
 .dl .dl-btn:active:not(:disabled) {
   transform: translateY(0) scale(0.96);
@@ -466,9 +474,6 @@ body::-webkit-scrollbar,
   top: 0;
   bottom: 0;
   left: 34px;
-}
-.dl[data-theme="dark"] .dl-paper-margin {
-  background: #6c3345;
 }
 
 /* Keyframes */
@@ -660,7 +665,7 @@ body::-webkit-scrollbar,
   }
 }
 
-/* Confetti Burst & Sparkle System (exact SmartDuke .dl-burst behavior) */
+/* Confetti burst: sparks and a word pill at a fixed screen point (ConfettiBurst.tsx) */
 .dl-burst {
   z-index: 120;
   pointer-events: none;
@@ -730,7 +735,7 @@ body::-webkit-scrollbar,
 .dl-stagger > div > *:nth-child(6) { animation-delay: 275ms; }
 .dl-stagger > div > *:nth-child(7) { animation-delay: 330ms; }
 
-/* Signature SmartDuke micro-interactions */
+/* Micro-interactions: wiggle, live ring, bar rise and line drawing */
 @keyframes dl-wiggle {
   0%, 100% { transform: rotate(0deg) scale(1); }
   25% { transform: rotate(-10deg) scale(1.08); }
@@ -862,4 +867,222 @@ a:hover > .dl-hop-icon {
 }
 .dl[data-theme="dark"] .dl-block[data-past] .dl-block-text p + p {
   color: rgb(255 255 255 / 0.8);
+}
+
+/* moneyfamily: a card that is a direct child of the page (bills, the chart, plants) must
+   let go of its entrance once it has played, or the scroll reveal cannot hide it below the fold */
+.dl-stagger > div > .dl-card { animation-fill-mode: backwards; }
+
+/* ---- hero group: Today hero entrance and living scenery ---- */
+.dl-stagger > div > .dl-hero,
+.dl-hero { animation: dl-hero-in 0.65s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-word { animation: dl-hero-rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-line { animation: dl-hero-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-centre { animation: dl-hero-centre 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.3s backwards; }
+.dl-hero-arc { animation: dl-hero-arc 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-hero-arrive { animation: dl-hero-arrive 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) 0.35s backwards; }
+.dl-hero-cross { animation: dl-hero-cross linear infinite; }
+.dl-hero-bob { animation: dl-hero-bob 2.4s ease-in-out infinite; }
+.dl-hero-sun { animation: dl-hero-bob 4.8s ease-in-out infinite; }
+.dl-hero-flap { transform-box: fill-box; transform-origin: 50% 50%; animation: dl-hero-flap 0.6s ease-in-out infinite; }
+.dl-hero-breath { animation: dl-hero-bob ease-in-out infinite; }
+.dl-hero-sway { transform-box: fill-box; transform-origin: 50% 100%; animation: dl-hero-sway 5.5s ease-in-out infinite; }
+.dl-hero-star { animation: dl-star 3s ease-in-out infinite; }
+.dl-hero [data-hop] { transform-box: fill-box; transform-origin: 50% 100%; }
+.dl-hero[data-offscreen] * { animation-play-state: paused !important; }
+.dl-hero-orb { transform: translate(var(--sun-x), var(--sun-y)); }
+/* Stacked, the dial takes the middle: the sun and moon move up to the top right corner */
+@container (width < 600px) {
+  .dl-hero-orb { transform: translate(calc(698px + (50cqw - 36px) * 0.85), calc(208px + (var(--sun-y) - 360px) * 0.2)) scale(0.72); }
+}
+
+@keyframes dl-hero-in {
+  from { opacity: 0; transform: scale(0.98); }
+}
+@keyframes dl-hero-rise {
+  from { transform: translateY(110%); }
+}
+@keyframes dl-hero-centre {
+  from { opacity: 0; transform: translateY(6px); }
+}
+@keyframes dl-hero-arc {
+  from { stroke-dasharray: 1 2; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+}
+@keyframes dl-hero-arrive {
+  from { opacity: 0; transform: translateX(-40px) scale(0.5); }
+}
+@keyframes dl-hero-cross {
+  from { transform: translateX(var(--from)); }
+  to { transform: translateX(var(--to)); }
+}
+@keyframes dl-hero-bob {
+  50% { transform: translateY(-4px); }
+}
+@keyframes dl-hero-flap {
+  50% { transform: scaleY(0.4); }
+}
+@keyframes dl-hero-sway {
+  0%, 100% { transform: rotate(-1.6deg); }
+  50% { transform: rotate(1.6deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-stagger > div > .dl-hero,
+  .dl-hero, .dl-hero-word, .dl-hero-line, .dl-hero-centre, .dl-hero-arc, .dl-hero-arrive,
+  .dl-hero-cross, .dl-hero-bob, .dl-hero-sun, .dl-hero-flap, .dl-hero-breath, .dl-hero-sway,
+  .dl-hero-star {
+    animation: none !important;
+  }
+}
+
+/* ---------- calendar group ---------- */
+/* Only "from": what the element has of its own is where it lands */
+@keyframes dl-cal-fade { from { opacity: 0; } }
+@keyframes dl-cal-grid { from { opacity: 0; transform: translateY(6px); } }
+.dl-cal-grid-in { animation: dl-cal-grid 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-cal-ev { animation: dl-cal-fade 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-cal-print { display: none; }
+@media print {
+  html:has(.dl-cal-print), body:has(> .dl-cal-print) { height: auto; background: #fff; }
+  body:has(> .dl-cal-print) > :not(.dl-cal-print) { display: none !important; }
+  .dl-cal-print { display: block; color: #000; font: 12px/1.5 system-ui, sans-serif; padding: 12px; }
+  .dl-cal-print h1 { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+  .dl-cal-print section { break-inside: avoid; margin-bottom: 8px; }
+  .dl-cal-print h2 { font-size: 13px; font-weight: 700; border-bottom: 1px solid #999; }
+}
+
+/* planshealth: the chosen goal and the muscle figure's body on dark */
+.dl[data-theme="dark"] .dl-goal-chip[aria-pressed="true"] {
+  background: var(--dl-solid);
+  color: #fff;
+}
+.dl[data-theme="dark"] .hl-body {
+  fill: #eef1fb;
+}
+
+/* === group: today (tiles, timeline blocks and habits on the Today view) === */
+@keyframes dl-kpi-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+}
+@keyframes dl-kpi-fill {
+  from { transform: scaleX(0); }
+}
+@keyframes dl-block-pop {
+  from { opacity: 0; transform: scale(0.9); }
+}
+/* The tiles arrive one after another, so their row does not move as a block */
+.dl-stagger > div > section.dl-kpi-row { animation: none; }
+.dl-kpi { animation: dl-kpi-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.dl-kpi-fill { transform-origin: left; animation: dl-kpi-fill 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.25s backwards; }
+.dl-block-pop { animation: dl-block-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) backwards; }
+/* Named here because .dl-card sets its own transition, which has no translate */
+.dl .dl-kpi { transition: translate 0.3s, box-shadow 0.3s, border-color 0.3s; }
+.dl .dl-habit { transition: translate 0.2s, box-shadow 0.2s, background-color 0.2s, border-color 0.2s; }
+@media (prefers-reduced-motion: reduce) {
+  .dl-kpi, .dl-kpi-fill, .dl-block-pop { animation: none !important; }
+  .dl .dl-kpi:hover, .dl .dl-habit:hover { translate: none; }
+  .dl .dl-kpi:hover .dl-kpi-circle { scale: 1; }
+}
+
+/* ---------- shell group: rail, dialogs, theme change, buttons ---------- */
+@media screen {
+  /* The page behind the app follows its theme: overscroll and anything outside .dl */
+  html:has(> body[data-theme="dark"]) { color-scheme: dark; background: #0b0f1e; }
+  body[data-theme="dark"] { background: #0b0f1e; }
+}
+
+/* A rail button's label. The button is `group relative`. */
+.dl-tip {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 14px);
+  z-index: 50;
+  pointer-events: none;
+  white-space: nowrap;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--dl-solid);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  box-shadow: 0 10px 24px -12px #0e153080;
+  opacity: 0;
+  transform: translate(-4px, -50%);
+  transition: opacity 0.2s, transform 0.2s;
+}
+@media (hover: hover) {
+  .group:hover > .dl-tip { opacity: 1; transform: translate(0, -50%); }
+}
+.group:focus-visible > .dl-tip { opacity: 1; transform: translate(0, -50%); }
+@media (max-height: 650px) {
+  /* The rail scrolls here and would cut them off */
+  .dl-tip { display: none; }
+}
+
+/* Ghost and primary buttons that are not .dl-btn lift and press like it */
+.dl .dl-btn-ghost, .dl .dl-btn-primary {
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s, border-color 0.2s,
+    color 0.2s, box-shadow 0.2s, opacity 0.2s;
+}
+.dl .dl-btn-ghost:hover:not(:disabled), .dl .dl-btn-primary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--dl-primary) 55%, transparent);
+}
+.dl .dl-btn-ghost:active:not(:disabled), .dl .dl-btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.96);
+}
+
+.dl[data-settling] * { transition: none !important; }
+
+/* Theme change: the new theme opens in a circle from the button (themeWipe.ts) */
+@property --dl-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.dl-theming, .dl-theming * { transition: none !important; }
+.dl-theming::view-transition { pointer-events: none; }
+.dl-theming::view-transition-image-pair(root) { isolation: auto; }
+.dl-theming::view-transition-old(root),
+.dl-theming::view-transition-new(root) { mix-blend-mode: normal; animation: none; }
+.dl-theming::view-transition-old(root) { z-index: 1; }
+.dl-theming::view-transition-new(root) {
+  z-index: 2;
+  -webkit-mask: radial-gradient(circle at var(--dl-x) var(--dl-y), #000 calc(var(--dl-r) - 110px), #0000 var(--dl-r));
+  mask: radial-gradient(circle at var(--dl-x) var(--dl-y), #000 calc(var(--dl-r) - 110px), #0000 var(--dl-r));
+  animation: dl-reveal 0.85s cubic-bezier(0.5, 0, 0.25, 1) both;
+}
+@keyframes dl-reveal {
+  from { --dl-r: 0px; }
+  to { --dl-r: var(--dl-r-end); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl .dl-btn-ghost:hover:not(:disabled), .dl .dl-btn-primary:hover:not(:disabled),
+  .dl .dl-btn-ghost:active:not(:disabled), .dl .dl-btn-primary:active:not(:disabled) { transform: none; }
+}
+
+/*
+ * The ambient pop-up (LiveToast) gets a strip of its own below the page, so it
+ * never lies on a card. It is found by its layer: answers to something just done
+ * use another and stay where they are.
+ */
+.dl:has([aria-live="polite"] > .fixed.z-30) > main {
+  margin-bottom: 102px;
+}
+@media (max-width: 767px) {
+  /* Just above the tab bar, beside the Notes button */
+  .dl [aria-live="polite"] > .fixed.z-30 {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    width: min(290px, calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  /* Narrower beside that button, so the second line may wrap once */
+  .dl [aria-live="polite"] > .fixed.z-30 div > p:last-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    line-height: 15px;
+  }
+  .dl:has([aria-live="polite"] > .fixed.z-30) > main {
+    margin-bottom: calc(142px + env(safe-area-inset-bottom));
+  }
 }

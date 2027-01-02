@@ -1,8 +1,11 @@
+import type { KeptDoc } from "./prefs";
+
 export type ViewId =
   | "today"
   | "calendar"
   | "plans"
   | "health"
+  | "practice"
   | "money"
   | "family"
   | "library"
@@ -109,6 +112,8 @@ export interface GoalItem {
   tagline: string;
   tone: ToneKey;
   milestones: GoalMilestone[];
+  /** The savings jar this goal is paid into. */
+  jarId?: string;
 }
 
 export interface TripItem {
@@ -121,6 +126,9 @@ export interface TripItem {
   packing: { id: string; text: string; done: boolean }[];
   budget: number;
   saved: number;
+  nights?: number;
+  /** One of TRIP_PICTURES; see pictureOf in plans/trips.ts. */
+  picture?: string;
 }
 
 export interface CalendarEvent {
@@ -145,6 +153,8 @@ export interface WorkoutExercise {
   muscles: string[];
   sets: boolean[];
   tone: ToneKey;
+  /** Rest after each set, chosen on the Practice page. */
+  restSec?: number;
 }
 
 export interface ExpenseItem {
@@ -194,6 +204,10 @@ export interface FamilyMember {
   helpedCount: number;
   /** Changed in its form, so the name is one somebody chose. */
   edited?: boolean;
+  /** The Monday (YYYY-MM-DD) of the week `weekHelped` counts. */
+  weekStart?: string;
+  /** Times helped in that week. */
+  weekHelped?: number;
 }
 
 export interface TurnChore {
@@ -261,6 +275,10 @@ export interface BookItem {
   /** SHA-256 and size of an added PDF. The file itself stays on the device. */
   fileHash?: string;
   fileSize?: number;
+  /** The cover and spine colour the person chose. */
+  coverTone?: ToneKey;
+  /** The furthest page already counted as read, kept when the book is turned back. */
+  readTo?: number;
 }
 
 export interface FlashcardItem {
@@ -331,6 +349,12 @@ export interface GoalExtras {
 export interface WeeklyReview {
   highlight: string;
   nextFocus: string;
+  priorities?: string[];
+  word?: string;
+  /** The answer to "What will you change?"; `highlight` holds "What went well?". */
+  willChange?: string;
+  /** By slot, the title the review last gave that slot's Monday task. */
+  tasked?: string[];
 }
 
 /** While running, `endsAt` is the truth; while paused, `secondsLeft` is. */
@@ -405,6 +429,9 @@ export interface PlannerState {
   sticky?: StickyItem[];
   /** Deleted sticky items, so another device cannot bring one back. */
   removedStickyIds?: string[];
+  /** data/prefs and data/extras as stored; not there until something is set. See planner-docs.ts. */
+  prefs?: KeptDoc;
+  extras?: KeptDoc;
   spanishStreak: number;
   spanishXp: number;
   flashcardIndex: number;

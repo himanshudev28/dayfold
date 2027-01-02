@@ -1,0 +1,60 @@
+/* A terrace at sunrise. Moving: 3 birds, 2 sprigs, lamp flame, bell = 7. */
+.dl-scene[data-scene="dawn"] { --pr-wall: #b98a8c; --pr-cap: #f1cdbb; --pr-floor: #9a6a74; --pr-shadow: #7a4a62; --pr-pot: #c95f77; --pr-bird: #6a2f62; --pr-lit: 0; }
+.dl-scene[data-scene="day"] { --pr-wall: #cfc0ae; --pr-cap: #f3e8d6; --pr-floor: #ad9c8c; --pr-shadow: #8d7668; --pr-pot: #d4647c; --pr-bird: #2c3c74; --pr-lit: 0; }
+.dl-scene[data-scene="dusk"] { --pr-wall: #8a5d82; --pr-cap: #d69a9c; --pr-floor: #5e3b68; --pr-shadow: #43285a; --pr-pot: #a8446f; --pr-bird: #2a1650; --pr-lit: 1; }
+.dl-scene[data-scene="night"] { --pr-wall: #3b4270; --pr-cap: #6b73a6; --pr-floor: #262c55; --pr-shadow: #151a3c; --pr-pot: #74385f; --pr-bird: #aab6ee; --pr-lit: 1; }
+
+.dl-practice-set { position: absolute; right: 0; bottom: 0; display: block; }
+.dl-practice-wall { fill: var(--pr-wall); }
+.dl-practice-cap { fill: var(--pr-cap); }
+.dl-practice-floor { fill: var(--pr-floor); }
+.dl-practice-shadow { fill: var(--pr-shadow); }
+.dl-practice-pot { fill: var(--pr-pot); }
+.dl-practice-joint { fill: none; stroke: var(--pr-shadow); stroke-width: 1.5; opacity: 0.6; }
+.dl-practice-mat { fill: #f59b23; }
+.dl-practice-matline { fill: none; stroke: #b7335a; stroke-width: 2.5; }
+.dl-practice-rose { fill: #c23b62; }
+.dl-practice-roll { fill: #e07a12; }
+.dl-practice-coil { fill: none; stroke: #ffd27a; stroke-width: 1.5; }
+.dl-practice-fringe { fill: none; stroke: #ffd27a; stroke-width: 2; stroke-linecap: round; }
+.dl-practice-marigold { fill: #ffb627; }
+.dl-practice-saffron { fill: #f26a1b; }
+.dl-practice-brass { fill: #edb23f; }
+.dl-practice-engrave { fill: none; stroke: #9c6420; stroke-width: 2; }
+.dl-practice-chain { fill: none; stroke: #c48a2c; stroke-width: 2.5; stroke-dasharray: 5 2; }
+.dl-practice-stalk { fill: none; stroke: #2c6e4c; stroke-width: 2; }
+.dl-practice-leaf { fill: #3f9f5f; }
+.dl-practice-leaf2 { fill: #6cbb62; }
+.dl-practice-lit { opacity: var(--pr-lit); }
+.dl-practice-birdshape { fill: var(--pr-bird); }
+
+.dl-practice-bird { animation: dl-practice-fly ease-in-out infinite; }
+.dl-practice-sprig { animation: dl-practice-sway ease-in-out infinite alternate; }
+.dl-practice-flame { animation: dl-practice-flame ease-in-out infinite alternate; }
+.dl-practice-bell { animation: dl-practice-bell ease-in-out infinite alternate; }
+
+/* A slow crossing that fades out at one end and back in at the other */
+@keyframes dl-practice-fly {
+  0% { transform: translate(0, 0); opacity: 1; }
+  44% { transform: translate(70px, -12px); opacity: 1; }
+  50% { transform: translate(80px, -13px); opacity: 0; }
+  51% { transform: translate(-70px, 10px); opacity: 0; }
+  58% { opacity: 1; }
+  100% { transform: translate(0, 0); opacity: 1; }
+}
+@keyframes dl-practice-sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes dl-practice-flame { from { transform: scale(0.94, 0.9); } to { transform: scale(1.04, 1.08); } }
+@keyframes dl-practice-bell { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+
+.dl-practice-small { display: none; }
+@container (width < 640px) {
+  .dl-practice-small { display: block; right: 8px; bottom: 8px; }
+  .dl-practice-upright { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-practice-bird,
+  .dl-practice-sprig,
+  .dl-practice-flame,
+  .dl-practice-bell { animation: none; }
+}

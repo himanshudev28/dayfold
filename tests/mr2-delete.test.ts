@@ -3,7 +3,8 @@ import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeleteButton } from "../src/components/shared/DeleteButton";
-import { CalendarView } from "../src/components/views/CalendarView";
+import { DayList, type DayActions } from "../src/components/calendar/DayDrawer";
+import { buildItems } from "../src/components/views/CalendarView";
 import { JournalView } from "../src/components/views/JournalView";
 import { TodayView } from "../src/components/views/TodayView";
 import { rollTo, tickTask } from "../src/lib/day";
@@ -208,16 +209,25 @@ describe("the delete buttons", () => {
   });
 
   it("are in the calendar's day list, but not for a bill", () => {
-    expect(offered(CalendarView, planner()).sort()).toEqual(["e1", "e2", "e3", "t1", "t2", "t3"]);
+    // The day list is in a drawer, which a static page does not draw, so the list is drawn by itself
+    const inDay = (state: PlannerState, date = state.currentDate) => {
+      const items = buildItems(state, state.currentDate, [date.slice(0, 7)]).get(date) ?? [];
+      const deletable = (i: (typeof items)[number]) =>
+        i.source === "task" || (i.source === "event" && removeEvent(state, i.id) !== null);
+      const actions = { deletable, eventOf: () => undefined } as unknown as DayActions;
+      const List = () => createElement(DayList, { items, expanded: null, onExpand: () => {}, actions });
+      return offered(List, state);
+    };
+    expect(inDay(planner()).sort()).toEqual(["e1", "e2", "e3", "t1", "t2", "t3"]);
     // Tasks for later are only seen in the calendar, on their own day
     const later = rollTo({ ...planner(), tasks: [], calendarEvents: [] }, "2027-03-11");
-    expect(offered(CalendarView, later)).toEqual([]);
-    expect(offered(CalendarView, rollTo(later, "2027-03-12"))).toEqual(["l1", "l2"]);
+    expect(inDay(later)).toEqual([]);
+    expect(inDay(rollTo(later, "2027-03-12"))).toEqual(["l1", "l2"]);
   });
 
-  it("wait in the journal until the entry is opened, unless it has no text to open", () => {
+  it("are on every journal entry, shown on hover or focus while its card is closed", () => {
     const journalEntries = [entry("j1", DAY), { ...entry("typo", DAY), body: "" }];
-    expect(offered(JournalView, planner({ journalEntries }))).toEqual(["typo"]);
+    expect(offered(JournalView, planner({ journalEntries }))).toEqual(["j1", "typo"]);
   });
 
   it("send the focus to the next row, and take one row for one press", () => {

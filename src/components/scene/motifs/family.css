@@ -1,0 +1,43 @@
+/* A house and courtyard. Moving: tulsi, 4 clothes, swing, 2 kites = 8. */
+.dl-scene[data-scene] { --fa-glow: 0; }
+.dl-scene[data-scene="dawn"] { --fa-field: #8f9a7e; --fa-yard: #d98f7c; --fa-trim: #ffd9c2; --fa-house: #f6b79a; --fa-wing: #e8957f; --fa-roof: #a2466a; --fa-door: #6c3355; --fa-window: #6a3a68; --fa-lit: var(--fa-window); --fa-trunk: #6c3f52; --fa-leaf: #4f8470; --fa-tulsi: #2f7a55; --fa-stand: #f1d2bd; --fa-cord: #3a2246; }
+.dl-scene[data-scene="day"] { --fa-field: #6fbf73; --fa-yard: #d99a63; --fa-trim: #fff0d2; --fa-house: #ffd98a; --fa-wing: #f5b76b; --fa-roof: #c44f3e; --fa-door: #2f6f8f; --fa-window: #3d5a80; --fa-lit: var(--fa-window); --fa-trunk: #7a4a35; --fa-leaf: #2f8a57; --fa-tulsi: #1f7a45; --fa-stand: #f7ead0; --fa-cord: #3a2b3f; }
+.dl-scene[data-scene="dusk"] { --fa-field: #463f74; --fa-yard: #7a446e; --fa-trim: #ffab8e; --fa-house: #b0627e; --fa-wing: #94507a; --fa-roof: #5c2760; --fa-door: #3a1a44; --fa-window: #2e1a4c; --fa-lit: #ffc768; --fa-trunk: #2e1a42; --fa-leaf: #35376a; --fa-tulsi: #2f6a5c; --fa-stand: #d99aa0; --fa-cord: #ffdccb; --fa-glow: 0.35; }
+.dl-scene[data-scene="night"] { --fa-field: #1b3358; --fa-yard: #2a3566; --fa-trim: #6372b8; --fa-house: #3a4786; --fa-wing: #313c74; --fa-roof: #1f2658; --fa-door: #121838; --fa-window: #0d1233; --fa-lit: #ffcf6b; --fa-trunk: #101a38; --fa-leaf: #17324f; --fa-tulsi: #2c6a62; --fa-stand: #7784bc; --fa-cord: #aebbee; --fa-glow: 0.4; }
+
+.dl-family-window { fill: var(--fa-window); }
+.dl-family-lit { fill: var(--fa-lit); }
+.dl-family-tile { fill: none; stroke: #0b1030; stroke-opacity: 0.25; stroke-width: 2; }
+.dl-family-pillar { fill: none; stroke: var(--fa-trim); stroke-width: 4; }
+.dl-family-post { fill: none; stroke: var(--fa-trunk); stroke-width: 4; }
+.dl-family-cord { fill: none; stroke: var(--fa-cord); stroke-width: 1.25; }
+.dl-family-stem { fill: none; stroke: var(--fa-trunk); stroke-width: 2; }
+.dl-family-leg { fill: none; stroke: #8a5238; stroke-width: 3; stroke-linecap: round; }
+.dl-family-spar { fill: none; stroke: #3a1f3d; stroke-opacity: 0.45; stroke-width: 1.5; }
+.dl-family-glow { fill: #ffd27a; opacity: var(--fa-glow); }
+
+.dl-family-tulsi,
+.dl-family-cloth,
+.dl-family-swing,
+.dl-family-kite { position: absolute; }
+.dl-family-tulsi { animation: dl-family-sway ease-in-out infinite alternate; }
+.dl-family-cloth { animation: dl-family-cloth ease-in-out infinite alternate; }
+.dl-family-swing { animation: dl-family-swing ease-in-out infinite alternate; }
+.dl-family-kite { animation: dl-family-sway ease-in-out infinite alternate; }
+
+/* Each ends either side of rest, so the still drawing is the middle of the swing */
+@keyframes dl-family-sway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
+@keyframes dl-family-cloth { from { transform: skewX(-6deg); } to { transform: skewX(6deg); } }
+@keyframes dl-family-swing { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+
+/* On a phone the frame's spot for the sun or moon is behind this drawing: hang it higher */
+@container (width < 640px) {
+  .dl-scene:has(.dl-family-swing) .dl-scene-orb { right: 52px !important; top: 4px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-family-tulsi,
+  .dl-family-cloth,
+  .dl-family-swing,
+  .dl-family-kite { animation: none; }
+}

@@ -17,6 +17,8 @@ import { createRemote } from "../../src/lib/cloud/remote";
 import { fromDocs, toDocs } from "../../src/lib/cloud/shape";
 import { createSync, PUSH_DELAY, readUserCopy, saveUserCopy, saveUserState, type SyncReport } from "../../src/lib/cloud/sync";
 import { createUsage } from "../../src/lib/cloud/usage";
+import { addFocusMinutes, addPages, readExtras, writeList } from "../../src/lib/extras";
+import { readPrefs, writePrefs } from "../../src/lib/prefs";
 import { createEmptyState, createInitialState } from "../../src/lib/seed";
 import { addSticky, removeSticky } from "../../src/lib/sticky";
 import type { PlannerState } from "../../src/lib/types";
@@ -173,6 +175,44 @@ describe("rules for data/sticky", () => {
   });
 });
 
+describe.each(["prefs", "extras"])("rules for data/%s", (name) => {
+  const ref = (uid: string, db = as(uid)) => doc(db, `users/${uid}/data/${name}`);
+  const put = (uid: string, fields: Record<string, unknown>) => setDoc(ref(uid), { ...good(), ...fields });
+  const keys = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+
+  it("lets the owner, and nobody else, read and write it", async () => {
+    await assertSucceeds(put(`${name}-sam`, { kept: 1, set: { look: "dark" }, lists: {} }));
+    await assertSucceeds(getDoc(ref(`${name}-sam`)));
+    for (const db of [as("bob"), env.unauthenticatedContext().firestore() as never]) {
+      await assertFails(getDoc(ref(`${name}-sam`, db)));
+      await assertFails(setDoc(ref(`${name}-sam`, db), { ...good(), kept: 1 }));
+    }
+    await assertFails(deleteDoc(ref(`${name}-sam`)));
+  });
+
+  it("refuses a write without `kept`, other fields, wrong types and too many keys", async () => {
+    for (const fields of [
+      {}, { set: {}, lists: {} }, { kept: "1" }, { kept: true }, { kept: null }, { kept: 1, more: 1 },
+      { kept: 1, set: "x" }, { kept: 1, set: [1] }, { kept: 1, lists: 4 }, { kept: 1, set: keys(41) },
+      { kept: 1, lists: keys(21) }, { kept: 1, v: 2 }, { kept: 1, updatedAt: Timestamp.fromMillis(1) },
+      { kept: 1, seen: keys(21) },
+    ]) await assertFails(put(`${name}-tom`, fields));
+    await assertSucceeds(put(`${name}-tom`, { kept: 1, set: keys(40), lists: keys(20) }));
+    await assertSucceeds(put(`${name}-tom`, { kept: 1 }));
+  });
+
+  it("takes keys it does not know inside `set` and `lists`, and refuses a write that removes `kept`", async () => {
+    const uid = `${name}-uma`;
+    await assertSucceeds(put(uid, { kept: 1, set: { later: { deep: [1] } }, lists: { later: "x" } }));
+    const older = { ...good(), kept: deleteField(), set: { later: deleteField() }, lists: { later: deleteField() } };
+    await assertFails(setDoc(ref(uid), older, { merge: true }));
+    await assertFails(updateDoc(ref(uid), { ...good(), kept: deleteField() }));
+    await assertFails(put(uid, { set: {}, lists: {} }));
+    // Emptying what it holds is a normal edit for a window that knows the document
+    await assertSucceeds(updateDoc(ref(uid), { ...good(), "set.later": deleteField() }));
+  });
+});
+
 describe("the planner in Firestore", () => {
   const apps: ReturnType<typeof initializeApp>[] = [];
   async function device(uid: string, name: string, project = PROJECT) {
@@ -276,6 +316,35 @@ describe("the planner in Firestore", () => {
     await expect(write(await device("ivy", "twelve"), diffDocs(docs, known))).rejects.toMatchObject({ code: "permission-denied" });
     await write(phone, diffDocs(docs, { ...docs, "data/budget": { month: 50000 } }));
     expect((await phone.fetchAll()).docs["data/budget"]).toEqual({ month: 50000 });
+  });
+
+  it("stores the choices and extras, and an older app that hears of them cannot empty them", async () => {
+    const phone = await device("jan", "thirteen");
+    const extras = addFocusMinutes(
+      addPages(writeList({}, "yoga", [{ id: "m1", name: "Cat cow", seconds: 40 }]), TODAY, 12),
+      TODAY, "t1", 25,
+    );
+    const prefs = writePrefs({}, { look: "dark", hiddenPages: ["money"] });
+    const docs = { ...toDocs(createEmptyState(TODAY)), "data/prefs": prefs, "data/extras": extras };
+    await write(phone, diffDocs({}, docs));
+    const back = (await (await device("jan", "fourteen")).fetchAll()).docs;
+    expect(readPrefs(back["data/prefs"])).toMatchObject({ look: "dark", hiddenPages: ["money"] });
+    expect(readExtras(back["data/extras"])).toEqual(readExtras(extras));
+
+    const { ["data/prefs"]: p, ["data/extras"]: e, ...known } = back;
+    expect([p, e].every(Boolean)).toBe(true);
+    const wipe = diffDocs(back, known);
+    expect(wipe.map((c) => c.doc).sort()).toEqual(["data/extras", "data/prefs"]);
+    const older = await device("jan", "fifteen");
+    for (const change of wipe) await expect(write(older, [change])).rejects.toMatchObject({ code: "permission-denied" });
+    expect(diffDocs(back, (await phone.fetchAll()).docs)).toEqual([]);
+
+    // A single field changed later goes as one write and leaves the rest
+    const next = { ...back, "data/extras": addPages(back["data/extras"], TODAY, 3) };
+    await write(phone, diffDocs(back, next));
+    expect(readExtras((await phone.fetchAll()).docs["data/extras"])).toMatchObject({
+      pagesRead: { [TODAY]: 15 }, focusByTask: { [TODAY]: { t1: 25 } },
+    });
   });
 
   it("stores the Sticky list, and an older app that hears of it cannot empty it", async () => {

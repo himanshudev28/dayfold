@@ -1,5 +1,5 @@
 import { addDays, diffDays, formatDayMonth, fromKey, monthKey, weekKeys, weekdayIndex } from "./dates";
-import { blankRecord, SPEND_CATEGORY_IDS } from "./day";
+import { blankRecord, nextBirthday, SPEND_CATEGORY_IDS } from "./day";
 import type { DayRecord, ExpenseItem, PlannerState, ToneKey } from "./types";
 
 /** The demo was written as if today were this day. */
@@ -31,25 +31,25 @@ export const SPANISH_CARDS = [
   {
     id: "sp1",
     prompt: "“The library is open until nine.”",
-    hint: "abierta · hasta",
+    hint: "opening hours",
     answer: "La biblioteca está abierta hasta las nueve.",
   },
   {
     id: "sp2",
     prompt: "“Could we have two coffees, please?”",
-    hint: "podríamos · cafés",
+    hint: "ordering at a café",
     answer: "¿Podríamos tomar dos cafés, por favor?",
   },
   {
     id: "sp3",
     prompt: "“I love walking by the sea in the morning.”",
-    hint: "caminar · mañana",
+    hint: "a morning habit",
     answer: "Me encanta caminar junto al mar por la mañana.",
   },
   {
     id: "sp4",
     prompt: "“Don’t forget to bring a light jacket.”",
-    hint: "olvides · chaqueta",
+    hint: "before heading out",
     answer: "No olvides llevar una chaqueta ligera.",
   },
 ];
@@ -79,22 +79,23 @@ export const INITIAL_STEPS_WEEK = [
   { day: "Sun", steps: 0 },
 ];
 
+/* Rupees. Every month is well inside the demo's budget of ₹45,000 */
 export const MONTHLY_SPEND = [
-  { month: "Jul", amount: 2210 },
-  { month: "Aug", amount: 2580 },
-  { month: "Sep", amount: 2140 },
-  { month: "Oct", amount: 2320 },
-  { month: "Nov", amount: 2050 },
-  { month: "Dec", amount: 1690 },
+  { month: "Jul", amount: 36400 },
+  { month: "Aug", amount: 41200 },
+  { month: "Sep", amount: 33800 },
+  { month: "Oct", amount: 38600 },
+  { month: "Nov", amount: 31900 },
+  { month: "Dec", amount: 29100 },
 ];
 
 export const SPEND_CATEGORIES = [
-  { name: "Home", amount: 640, color: "#e8a519" },
-  { name: "Food", amount: 425, color: "#e5486a" },
-  { name: "Fun", amount: 210, color: "#7c5cff" },
-  { name: "Shopping", amount: 180, color: "#e0559b" },
-  { name: "Transport", amount: 140, color: "#1d8fe1" },
-  { name: "Health", amount: 89, color: "#0e9f6e" },
+  { name: "Home", amount: 9400, color: "#e8a519" },
+  { name: "Food", amount: 8250, color: "#e5486a" },
+  { name: "Fun", amount: 3100, color: "#7c5cff" },
+  { name: "Shopping", amount: 4600, color: "#e0559b" },
+  { name: "Transport", amount: 2300, color: "#1d8fe1" },
+  { name: "Health", amount: 1450, color: "#0e9f6e" },
 ] as const;
 
 type DemoFields = Omit<
@@ -123,11 +124,11 @@ const DEMO: DemoFields = {
       title: "Morning run",
       startMin: 7 * 60,
       durationMin: 45,
-      subtitle: "Riverside loop",
+      subtitle: "Lake road loop",
       tone: "green",
       category: "Health",
       done: true,
-      location: "Riverside loop",
+      location: "Lake road loop",
     },
     {
       id: "b2",
@@ -145,7 +146,7 @@ const DEMO: DemoFields = {
         { id: "c1", text: "Story outline", done: true },
         { id: "c2", text: "Customer quote slide", done: false },
         { id: "c3", text: "Pricing slide", done: false },
-        { id: "c4", text: "Send draft to Leo", done: false },
+        { id: "c4", text: "Send draft to Kabir", done: false },
       ],
     },
     {
@@ -160,13 +161,13 @@ const DEMO: DemoFields = {
     },
     {
       id: "b4",
-      title: "Lunch with Ana",
+      title: "Lunch with Ananya",
       startMin: 13 * 60,
       durationMin: 60,
-      subtitle: "Café Lumen",
+      subtitle: "Gulmohar Café",
       tone: "coral",
       category: "Family",
-      location: "Café Lumen",
+      location: "Gulmohar Café",
       notes: "Ask about the ceramics class for her birthday.",
       checklist: [],
     },
@@ -204,7 +205,7 @@ const DEMO: DemoFields = {
       title: "Read + wind down",
       startMin: 21 * 60,
       durationMin: 60,
-      subtitle: "The Lantern Keeper",
+      subtitle: "The Monsoon Clockmaker",
       tone: "violet",
       category: "Me",
     },
@@ -242,7 +243,7 @@ const DEMO: DemoFields = {
     },
     {
       id: "t4",
-      title: "Reply to Leo about the trip",
+      title: "Reply to Kabir about the trip",
       category: "Life",
       duration: "10m",
       done: false,
@@ -345,7 +346,7 @@ const DEMO: DemoFields = {
     {
       id: "n2",
       time: "08:40",
-      text: "Ana's birthday is the 29th. Ceramics class voucher?",
+      text: "Ananya's birthday is the 29th. Ceramics class voucher?",
     },
     {
       id: "n3",
@@ -360,7 +361,7 @@ const DEMO: DemoFields = {
   focusSessionsDone: 2,
   focusSessionsTotal: 6,
   focusMinutesToday: 50,
-  todayMood: null,
+  todayMood: 3,
   waterGlasses: 3,
   waterGoal: 8,
   waterLastTime: "08:50",
@@ -370,25 +371,27 @@ const DEMO: DemoFields = {
   sleepWakeMin: 6 * 60 + 45,
   plate: { vegetables: 1, protein: 1, grains: 1, fruit: 0 },
   groceries: [
-    { id: "g1", text: "Avocados", done: false },
-    { id: "g2", text: "Black beans", done: false },
-    { id: "g3", text: "Broccoli", done: false },
-    { id: "g4", text: "Carrots", done: true },
-    { id: "g5", text: "Chickpeas", done: false },
-    { id: "g6", text: "Coconut milk", done: false },
-    { id: "g7", text: "Courgette", done: false },
-    { id: "g8", text: "Lemons", done: false },
-    { id: "g9", text: "Onions", done: true },
-    { id: "g10", text: "Parmesan", done: false },
-    { id: "g11", text: "Pasta", done: false },
-    { id: "g12", text: "Peas", done: false },
-    { id: "g13", text: "Potatoes", done: false },
-    { id: "g14", text: "Red lentils", done: true },
-    { id: "g15", text: "Rice", done: false },
-    { id: "g16", text: "Salmon", done: false },
-    { id: "g17", text: "Spinach", done: false },
-    { id: "g18", text: "Tomatoes", done: false },
-    { id: "g19", text: "Tortillas", done: false },
+    { id: "g1", text: "Atta", done: false },
+    { id: "g2", text: "Basmati rice", done: false },
+    { id: "g3", text: "Beans", done: false },
+    { id: "g4", text: "Capsicum", done: false },
+    { id: "g5", text: "Carrots", done: true },
+    { id: "g6", text: "Coconut", done: false },
+    { id: "g7", text: "Curry leaves", done: false },
+    { id: "g8", text: "Dosa batter", done: false },
+    { id: "g9", text: "Ghee", done: false },
+    { id: "g10", text: "Ginger", done: false },
+    { id: "g11", text: "Green chillies", done: false },
+    { id: "g12", text: "Moong dal", done: false },
+    { id: "g13", text: "Onions", done: true },
+    { id: "g14", text: "Paneer", done: false },
+    { id: "g15", text: "Peanuts", done: false },
+    { id: "g16", text: "Peas", done: false },
+    { id: "g17", text: "Poha", done: false },
+    { id: "g18", text: "Rajma", done: false },
+    { id: "g19", text: "Rice", done: false },
+    { id: "g20", text: "Tomatoes", done: false },
+    { id: "g21", text: "Toor dal", done: true },
   ],
   exercises: [
     {
@@ -468,10 +471,10 @@ const DEMO: DemoFields = {
       tagline: "Two quiet weeks in October",
       tone: "blue",
       milestones: [
-        { id: "m11", text: "First ₹1,000", done: true },
-        { id: "m12", text: "Reach ₹2,000", done: true },
+        { id: "m11", text: "First ₹30,000", done: true },
+        { id: "m12", text: "Reach ₹60,000", done: true },
         { id: "m13", text: "Book flights", done: true },
-        { id: "m14", text: "Final ₹1,200", done: false },
+        { id: "m14", text: "Final ₹34,000", done: false },
       ],
     },
     {
@@ -497,24 +500,24 @@ const DEMO: DemoFields = {
       daysAway: 15,
       location: "Palolem & Assagao",
       tone: "sky",
-      budget: 2400,
-      saved: 1850,
+      budget: 45000,
+      saved: 34500,
       packing: [
         { id: "p1", text: "Passport & boarding pass", done: true },
         { id: "p2", text: "Linen shirts", done: false },
         { id: "p3", text: "Reef-safe sunscreen", done: false },
-        { id: "p4", text: "Book: Paper Moons", done: true },
+        { id: "p4", text: "Book: Kites at Dusk", done: true },
       ],
     },
     {
       id: "tr2",
-      title: "Spring cabin",
+      title: "Manali in spring",
       dates: "14–16 Mar 2027",
       daysAway: 78,
-      location: "Blue Ridge Woods",
+      location: "Old Manali",
       tone: "green",
-      budget: 680,
-      saved: 420,
+      budget: 28000,
+      saved: 17500,
       packing: [
         { id: "p5", text: "Hiking boots", done: false },
         { id: "p6", text: "Wool blanket", done: false },
@@ -527,8 +530,8 @@ const DEMO: DemoFields = {
       daysAway: 290,
       location: "Ubud & Uluwatu",
       tone: "coral",
-      budget: 3200,
-      saved: 2150,
+      budget: 120000,
+      saved: 86000,
       packing: [
         { id: "p7", text: "Travel adapter", done: false },
         { id: "p8", text: "Snorkel mask", done: false },
@@ -536,76 +539,74 @@ const DEMO: DemoFields = {
     },
   ],
   calendarEvents: [
-    { id: "ce1", date: "2026-12-01", title: "Rent · ₹1250", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce2", date: "2026-12-03", title: "Gym · ₹39", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce3", date: "2026-12-09", title: "Cloud storage · ₹3", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce4", date: "2026-12-14", title: "Internet · ₹45", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce1", date: "2026-12-01", title: "Rent · ₹18,000", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce2", date: "2026-12-03", title: "Gym · ₹1,200", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce3", date: "2026-12-09", title: "Cloud storage · ₹130", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce4", date: "2026-12-14", title: "Internet · ₹799", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce5", date: "2026-12-20", time: "08:30", title: "Car service", category: "Me", tone: "sun", kind: "event" },
-    { id: "ce6", date: "2026-12-21", title: "Phone · ₹28", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce6", date: "2026-12-21", title: "Phone · ₹399", category: "Money", tone: "sun", kind: "bill" },
     { id: "ce7", date: "2026-12-22", time: "09:30", title: "Team stand-up", category: "Work", tone: "blue", kind: "event", weekly: true },
     { id: "ce8", date: "2026-12-23", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
-    { id: "ce9", date: "2026-12-24", title: "Spotify · ₹11", category: "Money", tone: "sun", kind: "bill" },
-    { id: "ce10", date: "2026-12-24", time: "16:00", title: "Coffee with Leo", category: "Me", tone: "violet", kind: "event" },
+    { id: "ce9", date: "2026-12-24", title: "Music · ₹119", category: "Money", tone: "sun", kind: "bill" },
+    { id: "ce10", date: "2026-12-24", time: "16:00", title: "Chai with Kabir", category: "Me", tone: "violet", kind: "event" },
     { id: "ce13", date: "2026-12-27", title: "Send Goa packing list", category: "Trips", tone: "coral", kind: "task" },
-    { id: "ce14", date: "2026-12-27", title: "Electricity · ₹64", category: "Money", tone: "sun", kind: "bill", billId: "bl1" },
+    { id: "ce14", date: "2026-12-27", title: "Electricity · ₹1,850", category: "Money", tone: "sun", kind: "bill", billId: "bl1" },
     { id: "ce22", date: "2026-12-27", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
     { id: "ce15", date: "2026-12-28", time: "10:00", title: "Pottery class", category: "Me", tone: "violet", kind: "event" },
-    { id: "ce16", date: "2026-12-29", title: "Ana's birthday · 34", category: "Family", tone: "pink", kind: "birthday" },
+    { id: "ce16", date: "2026-12-29", title: "Ananya's birthday · 34", category: "Family", tone: "pink", kind: "birthday" },
     { id: "ce17", date: "2026-12-29", time: "09:30", title: "Team stand-up", category: "Work", tone: "blue", kind: "event", weekly: true },
     { id: "ce18", date: "2026-12-29", time: "14:00", title: "Pitch to Northwind", category: "Work", tone: "blue", kind: "event" },
     { id: "ce19", date: "2026-12-30", time: "09:30", title: "Dentist check-up", category: "Health", tone: "green", kind: "event" },
     { id: "ce20", date: "2026-12-30", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
     { id: "ce21", date: "2026-12-31", time: "12:30", title: "Team holiday lunch", category: "Work", tone: "blue", kind: "event" },
     { id: "ce23", date: "2027-01-01", title: "Renew passport", category: "Me", tone: "violet", kind: "task" },
-    { id: "ce24", date: "2027-01-01", title: "Rent · ₹1250", category: "Money", tone: "sun", kind: "bill", billId: "bl2" },
-    { id: "ce25", date: "2027-01-02", title: "Christmas at Rosa's", category: "Family", tone: "pink", kind: "event" },
-    { id: "ce26", date: "2027-01-03", title: "Gym · ₹39", category: "Money", tone: "sun", kind: "bill", billId: "bl3" },
+    { id: "ce24", date: "2027-01-01", title: "Rent · ₹18,000", category: "Money", tone: "sun", kind: "bill", billId: "bl2" },
+    { id: "ce25", date: "2027-01-02", title: "Lunch at Dadi's", category: "Family", tone: "pink", kind: "event" },
+    { id: "ce26", date: "2027-01-03", title: "Gym · ₹1,200", category: "Money", tone: "sun", kind: "bill", billId: "bl3" },
     { id: "ce27", date: "2027-01-03", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
-    { id: "ce28", date: "2027-01-04", time: "07:00", title: "Long run with Sam", category: "Health", tone: "green", kind: "event" },
+    { id: "ce28", date: "2027-01-04", time: "07:00", title: "Long run with Sameer", category: "Health", tone: "green", kind: "event" },
     { id: "ce29", date: "2027-01-05", time: "09:30", title: "Team stand-up", category: "Work", tone: "blue", kind: "event", weekly: true },
     { id: "ce30", date: "2027-01-06", time: "19:00", title: "Spanish class", category: "Me", tone: "violet", kind: "event", weekly: true },
     { id: "ce31", date: "2027-01-06", time: "19:00", title: "Book club", category: "Me", tone: "violet", kind: "event" },
     { id: "ce32", date: "2027-01-08", time: "19:30", title: "New Year's dinner", category: "Family", tone: "pink", kind: "event" },
-    { id: "ce33", date: "2027-01-09", title: "Cloud storage · ₹3", category: "Money", tone: "sun", kind: "bill", billId: "bl4" },
+    { id: "ce33", date: "2027-01-09", title: "Cloud storage · ₹130", category: "Money", tone: "sun", kind: "bill", billId: "bl4" },
     { id: "ce34", date: "2027-01-10", title: "Goa trip", category: "Trips", tone: "coral", kind: "trip" },
     { id: "ce35", date: "2027-01-10", time: "18:00", title: "Kiki's swim class", category: "Family", tone: "pink", kind: "event", weekly: true },
+    // Makar Sankranti: a date of its own, not moved with the rest
+    { id: "ce36", date: "2027-01-14", title: "Kite flying on the terrace", category: "Family", tone: "pink", kind: "event" },
   ],
   unscheduled: [
-    "Finish the pitch deck story",
-    "Book dentist for January",
-    "Reply to Leo about the trip",
-    "Order printer ink",
-    "Outline next week's posts",
     "Long run of 18k",
     "Chapters 3–5",
     "Book flights",
     "Finish unit 1",
   ],
-  dailyBudget: 60,
+  dailyBudget: 1500,
+  monthBudget: 45000,
   expenses: [
-    { id: "e1", label: "Flat white", amount: 4.5, category: "Food", time: "08:05" },
-    { id: "e2", label: "Metro card top-up", amount: 10.0, category: "Transport", time: "08:30" },
-    { id: "e3", label: "Pharmacy", amount: 3.5, category: "Health", time: "09:50" },
+    { id: "e1", label: "Chai", amount: 20, category: "Food", time: "08:05" },
+    { id: "e2", label: "Metro card top-up", amount: 500, category: "Transport", time: "08:30" },
+    { id: "e3", label: "Chemist", amount: 185, category: "Health", time: "09:50" },
   ],
   bills: [
-    { id: "bl1", name: "Electricity", initial: "E", dueLabel: "Due tomorrow", dueDay: 27, amount: 64, paid: false, tone: "sun" },
-    { id: "bl2", name: "Rent", initial: "R", dueLabel: "Due in 6 days", dueDay: 1, amount: 1250, paid: false, tone: "blue" },
-    { id: "bl3", name: "Gym", initial: "G", dueLabel: "Due in 8 days", dueDay: 3, amount: 39, paid: false, tone: "ink", isSub: true },
-    { id: "bl4", name: "Cloud storage", initial: "C", dueLabel: "Due in 14 days", dueDay: 9, amount: 3, paid: false, tone: "sky", isSub: true },
-    { id: "bl5", name: "Internet", initial: "I", dueLabel: "Due in 19 days", dueDay: 14, amount: 45, paid: false, tone: "violet", isSub: true },
-    { id: "bl6", name: "Phone", initial: "P", dueLabel: "Due in 26 days", dueDay: 21, amount: 28, paid: false, tone: "sky", isSub: true },
-    { id: "bl7", name: "Spotify", initial: "S", dueLabel: "Due in 29 days", dueDay: 24, amount: 11, paid: false, tone: "green", isSub: true },
+    { id: "bl1", name: "Electricity", initial: "E", dueLabel: "Due tomorrow", dueDay: 27, amount: 1850, paid: false, tone: "sun" },
+    { id: "bl2", name: "Rent", initial: "R", dueLabel: "Due in 6 days", dueDay: 1, amount: 18000, paid: false, tone: "blue" },
+    { id: "bl3", name: "Gym", initial: "G", dueLabel: "Due in 8 days", dueDay: 3, amount: 1200, paid: false, tone: "ink", isSub: true },
+    { id: "bl4", name: "Cloud storage", initial: "C", dueLabel: "Due in 14 days", dueDay: 9, amount: 130, paid: false, tone: "sky", isSub: true },
+    { id: "bl5", name: "Internet", initial: "I", dueLabel: "Due in 19 days", dueDay: 14, amount: 799, paid: false, tone: "violet", isSub: true },
+    { id: "bl6", name: "Phone", initial: "P", dueLabel: "Due in 26 days", dueDay: 21, amount: 399, paid: false, tone: "sky", isSub: true },
+    { id: "bl7", name: "Music", initial: "M", dueLabel: "Due in 29 days", dueDay: 24, amount: 119, paid: false, tone: "green", isSub: true },
   ],
   savingsJars: [
-    { id: "j1", name: "Bali trip", subtitle: "3 mo to go · Mar 2027 · G...", saved: 2150, target: 3200, monthly: 350, tone: "sky", presets: [25, 100, 350] },
-    { id: "j2", name: "New laptop", subtitle: "6 mo to go · Jun 2027", saved: 640, target: 1800, monthly: 200, tone: "violet", presets: [25, 100, 200] },
-    { id: "j3", name: "Rainy-day fund", subtitle: "3 mo to go · Mar 2027", saved: 4890, target: 6000, monthly: 400, tone: "green", presets: [25, 100, 400] },
+    { id: "j1", name: "Bali trip", subtitle: "3 mo to go · Mar 2027", saved: 86000, target: 120000, monthly: 12000, tone: "sky", presets: [500, 2000, 12000] },
+    { id: "j2", name: "New laptop", subtitle: "6 mo to go · Jun 2027", saved: 28000, target: 75000, monthly: 8000, tone: "violet", presets: [500, 2000, 8000] },
+    { id: "j3", name: "Rainy-day fund", subtitle: "4 mo to go · Apr 2027", saved: 145000, target: 200000, monthly: 15000, tone: "green", presets: [500, 2000, 15000] },
   ],
   family: [
-    { id: "maya", name: "You", role: "Owner", avatar: "/family/arjun.webp", tone: "coral", helpedCount: 7 },
+    { id: "maya", name: "You", role: "Owner", avatar: "/family/maya.webp", tone: "coral", helpedCount: 7 },
     { id: "arjun", name: "Arjun", role: "Dad", avatar: "/family/arjun.webp", tone: "blue", helpedCount: 5 },
     { id: "kiki", name: "Kiki", role: "8 years", avatar: "/family/kiki.webp", tone: "sun", helpedCount: 4 },
-    { id: "rosa", name: "Rosa", role: "Grandma", avatar: "/family/rosa.webp", tone: "violet", helpedCount: 6 },
+    { id: "rosa", name: "Sudha", role: "Dadi", avatar: "/family/rosa.webp", tone: "violet", helpedCount: 6 },
   ],
   turnChores: [
     { id: "tc1", name: "School run", icon: "car", currentId: "arjun", nextId: "maya" },
@@ -616,33 +617,33 @@ const DEMO: DemoFields = {
   birthdays: [
     {
       id: "bd1",
-      name: "Ana",
+      name: "Ananya",
       dateLabel: "29 Dec · turns 34",
       turns: 34,
       daysLeft: 3,
       tone: "coral",
       gifts: [
         { id: "gf1", text: "Ceramics class voucher", done: false },
-        { id: "gf2", text: "Book a table at Lumen", done: false },
+        { id: "gf2", text: "Book a table at Gulmohar", done: false },
         { id: "gf3", text: "Card from Kiki", done: false },
       ],
     },
     { id: "bd2", name: "Kiki", dateLabel: "14 Jan · turns 9", turns: 9, daysLeft: 19, tone: "sun", gifts: [] },
-    { id: "bd3", name: "Rosa", dateLabel: "2 Mar · turns 71", turns: 71, daysLeft: 65, tone: "violet", gifts: [] },
+    { id: "bd3", name: "Sudha", dateLabel: "2 Mar · turns 71", turns: 71, daysLeft: 65, tone: "violet", gifts: [] },
   ],
   sharedLists: [
     { id: "sl1", list: "chores", text: "Fix the wobbly chair", assigneeId: "arjun", done: false },
-    { id: "sl2", list: "chores", text: "Book the boiler service", assigneeId: "maya", done: false },
+    { id: "sl2", list: "chores", text: "Book the geyser service", assigneeId: "maya", done: false },
     { id: "sl3", list: "chores", text: "Fold the laundry", assigneeId: "rosa", done: false },
     { id: "sl4", list: "chores", text: "Tidy the toy corner", assigneeId: "kiki", done: true },
-    { id: "sl5", list: "groceries", text: "Sourdough loaf", assigneeId: "maya", done: false },
-    { id: "sl6", list: "groceries", text: "Oat milk (2)", assigneeId: "arjun", done: true },
-    { id: "sl7", list: "groceries", text: "Strawberries", assigneeId: "kiki", done: false },
+    { id: "sl5", list: "groceries", text: "Brown bread", assigneeId: "maya", done: false },
+    { id: "sl6", list: "groceries", text: "Milk (2 packets)", assigneeId: "arjun", done: true },
+    { id: "sl7", list: "groceries", text: "Guavas", assigneeId: "kiki", done: false },
   ],
   contacts: [
-    { id: "c1", name: "Mum", daysSince: 9, tone: "coral" },
-    { id: "c2", name: "Leo", daysSince: 21, tone: "blue" },
-    { id: "c3", name: "Sam", daysSince: 34, tone: "violet" },
+    { id: "c1", name: "Maa", daysSince: 9, tone: "coral" },
+    { id: "c2", name: "Kabir", daysSince: 21, tone: "blue" },
+    { id: "c3", name: "Sameer", daysSince: 34, tone: "violet" },
     { id: "c4", name: "Uncle Ravi", daysSince: 15, tone: "sun" },
     { id: "c5", name: "Priya", daysSince: 3, tone: "green" },
   ],
@@ -653,27 +654,31 @@ const DEMO: DemoFields = {
     { id: "pl4", name: "Sly", everyDays: 10, daysUntilWater: 8, kind: "snake" },
   ],
   books: [
-    { id: "bk1", title: "The Lantern Keeper", author: "Iris Vale", initials: "IV", pages: 320, currentPage: 142, status: "reading", cover: "/covers/lantern-keeper.webp", spineColor: "#3451e8", height: 156 },
-    { id: "bk2", title: "Salt & Ember", author: "Tomas Rhee", initials: "TR", pages: 288, currentPage: 288, status: "read", spineColor: "#b23b56", height: 142, rating: 5, notes: "The cooking letters made me hungry." },
-    { id: "bk3", title: "A Quiet Kind of Fast", author: "Jules Oh", initials: "JO", pages: 210, currentPage: 210, status: "read", spineColor: "#342a68", height: 132 },
-    { id: "bk4", title: "North of the Orchard", author: "Lena Marr", initials: "LM", pages: 304, currentPage: 304, status: "read", spineColor: "#148c60", height: 148 },
-    { id: "bk5", title: "Small Rooms, Big Weather", author: "Pell Adair", initials: "PA", pages: 240, currentPage: 0, status: "want", cover: "/covers/small-rooms.webp", spineColor: "#4f8df5", height: 140 },
-    { id: "bk6", title: "The Cartographer's Daughter", author: "Mina Sol", initials: "MS", pages: 410, currentPage: 0, status: "want", cover: "/covers/cartographers-daughter.webp", spineColor: "#a066f5", height: 162 },
-    { id: "bk7", title: "Ninety Days of Bread", author: "Asha Fox", initials: "AF", pages: 260, currentPage: 260, status: "read", spineColor: "#ea9a17", height: 144 },
-    { id: "bk8", title: "Paper Moons", author: "Sade Ivers", initials: "SI", pages: 264, currentPage: 0, status: "want", cover: "/covers/paper-moons.webp", spineColor: "#ee6385", height: 136 },
-    { id: "bk9", title: "How Rivers Remember", author: "Kai Okafor", initials: "KO", pages: 298, currentPage: 298, status: "read", spineColor: "#1c9fe0", height: 152 },
-    { id: "bk10", title: "The Slow Garden", author: "Rina Lee", initials: "RL", pages: 192, currentPage: 192, status: "read", spineColor: "#25b583", height: 138 },
-    { id: "bk11", title: "Field Notes on Joy", author: "Bea Hart", initials: "BH", pages: 224, currentPage: 0, status: "want", cover: "/covers/field-notes-on-joy.webp", spineColor: "#e6b834", height: 134 },
-    { id: "bk12", title: "Under the Copper Sky", author: "Rami Malik", initials: "RM", pages: 340, currentPage: 340, status: "read", spineColor: "#e2589c", height: 150 },
-    { id: "bk13", title: "Atlas of Small Things", author: "Noor Haddad", initials: "NH", pages: 290, currentPage: 0, status: "want", cover: "/covers/atlas-of-small-things.webp", spineColor: "#5e6ef7", height: 145 },
-    { id: "bk14", title: "Tidewater", author: "Eli Cross", initials: "EC", pages: 276, currentPage: 276, status: "read", spineColor: "#394bf0", height: 140 },
+    { id: "bk1", title: "The Monsoon Clockmaker", author: "Ila Sarangi", initials: "IS", pages: 320, currentPage: 142, status: "reading", cover: "/covers/monsoon-clockmaker.webp", spineColor: "#3451e8", height: 156 },
+    { id: "bk2", title: "Pickle Jars in April", author: "Meher Suvani", initials: "MS", pages: 288, currentPage: 288, status: "read", spineColor: "#b23b56", height: 142, rating: 5, notes: "The cooking letters made me hungry." },
+    { id: "bk3", title: "The Unhurried Runner", author: "Jai Orvel", initials: "JO", pages: 210, currentPage: 210, status: "read", spineColor: "#342a68", height: 132 },
+    { id: "bk4", title: "North of the Tamarind", author: "Leela Marwin", initials: "LM", pages: 304, currentPage: 304, status: "read", spineColor: "#148c60", height: 148 },
+    { id: "bk5", title: "Terrace Weather", author: "Dev Anchal", initials: "DA", pages: 240, currentPage: 0, status: "want", cover: "/covers/terrace-weather.webp", spineColor: "#4f8df5", height: 140 },
+    { id: "bk6", title: "The Mapmaker of Mandvi", author: "Tara Vemuri", initials: "TV", pages: 410, currentPage: 0, status: "want", cover: "/covers/mapmaker-of-mandvi.webp", spineColor: "#a066f5", height: 162 },
+    { id: "bk7", title: "Ninety Days of Rotis", author: "Asmi Faroh", initials: "AF", pages: 260, currentPage: 260, status: "read", spineColor: "#ea9a17", height: 144 },
+    { id: "bk8", title: "Kites at Dusk", author: "Kavi Rautela", initials: "KR", pages: 264, currentPage: 0, status: "want", cover: "/covers/kites-at-dusk.webp", spineColor: "#ee6385", height: 136 },
+    { id: "bk9", title: "What the Ghats Remember", author: "Ketan Olvi", initials: "KO", pages: 298, currentPage: 298, status: "read", spineColor: "#1c9fe0", height: 152 },
+    { id: "bk10", title: "The Slow Courtyard", author: "Rina Lakhan", initials: "RL", pages: 192, currentPage: 192, status: "read", spineColor: "#25b583", height: 138 },
+    { id: "bk11", title: "A Year of Small Joys", author: "Nila Borah", initials: "NB", pages: 224, currentPage: 0, status: "want", cover: "/covers/year-of-small-joys.webp", spineColor: "#e6b834", height: 134 },
+    { id: "bk12", title: "Under the Copper Monsoon", author: "Ravik Malhe", initials: "RM", pages: 340, currentPage: 340, status: "read", spineColor: "#e2589c", height: 150 },
+    { id: "bk13", title: "The Pocket Atlas of Chai", author: "Om Katari", initials: "OK", pages: 290, currentPage: 0, status: "want", cover: "/covers/pocket-atlas-of-chai.webp", spineColor: "#5e6ef7", height: 145 },
+    { id: "bk14", title: "Backwater Hours", author: "Esha Korat", initials: "EK", pages: 276, currentPage: 276, status: "read", spineColor: "#394bf0", height: 140 },
   ],
   bookQueueIds: ["bk6", "bk8", "bk5", "bk13", "bk11"],
   spanishStreak: 17,
   spanishXp: 0,
   flashcardIndex: 0,
-  gratitude: ["", "", ""],
-  gratitudeStreak: 0,
+  gratitude: [
+    "Chai on the balcony before anyone woke up",
+    "Kiki read me a whole page by herself",
+    "A long call with Maa",
+  ],
+  gratitudeStreak: 3,
   journalEntries: [
     {
       id: "je1",
@@ -694,7 +699,7 @@ const DEMO: DemoFields = {
     {
       id: "je3",
       date: "13 Dec",
-      title: "Market with Ana",
+      title: "Market with Ananya",
       body: "Bought too many oranges and a small blue bowl. We talked about the ceramics class for an hour.",
       mood: "Great",
       tags: ["friends", "weekend"],
@@ -726,14 +731,21 @@ const DEMO: DemoFields = {
 const HISTORY_FOCUS_HOURS = [3.8, 4.1, 2.9, 3.4, 3.6];
 const HISTORY_STEPS = [6240, 8410, 5120, 9830, 4280];
 const HISTORY_SLEEP_HOURS = [7.3, 8.1, 5.8, 7.6, 6.9];
+const HISTORY_MOODS = [3, 4, 1, 3, 2];
+const SUNDAY_MOOD = 3;
+/* The two days before today, so that the run of three good things is real */
+const HISTORY_GRATITUDE: Record<number, [string, string, string]> = {
+  3: ["The first slide finally reads well", "Hot poha before the stand-up", "Arjun did the school run"],
+  4: ["A clear evening walk by the lake", "Dadi's stories at dinner", "In bed before eleven"],
+};
 
 const DEMO_WEEK_PLAN: [string, string][][] = [
   [["Gym: legs", "#0e9f6e"], ["Pitch deck draft", "#3451e8"]],
-  [["Call Mum", "#e0559b"], ["Chapter 3", "#7c5cff"]],
+  [["Call Maa", "#e0559b"], ["Chapter 3", "#7c5cff"]],
   [["Design review", "#3451e8"]],
   [["Long run 16k", "#0e9f6e"], ["Pay rent", "#d48a00"]],
-  [["Lunch with Ana", "#e5486a"], ["Deep work", "#3451e8"], ["Yoga", "#e0559b"]],
-  [["Farmers market", "#d48a00"]],
+  [["Lunch with Ananya", "#e5486a"], ["Deep work", "#3451e8"], ["Yoga", "#e0559b"]],
+  [["Sabzi market", "#d48a00"]],
   [["Plan next week", "#5b6796"]],
 ];
 
@@ -788,21 +800,25 @@ export function demoHistory(
       steps: HISTORY_STEPS[i],
       sleepBedMin: (wake - Math.round(HISTORY_SLEEP_HOURS[i] * 60) + 1440) % 1440,
       sleepWakeMin: wake,
+      mood: HISTORY_MOODS[i],
+      gratitude: [...(HISTORY_GRATITUDE[i] ?? ["", "", ""])],
     };
   });
   // The Sunday before had only a night's sleep on the chart
   const sunday = addDays(SEED_ANCHOR, -6 + shift);
-  days[sunday] = { ...blankRecord(sunday), sleepBedMin: 21, sleepWakeMin: 6 * 60 + 45 };
+  days[sunday] = { ...blankRecord(sunday), sleepBedMin: 21, sleepWakeMin: 6 * 60 + 45, mood: SUNDAY_MOOD };
   return days;
 }
 
 /** Monthly totals for the demo: the anchor month by category, the five before it as totals. */
 function demoBaseline(todayKey: string): PlannerState["monthBaseline"] {
   const current: Partial<Record<ExpenseItem["category"], number>> = {};
+  // Only as much of the month's spending as has had time to happen: none of it on the 1st
+  const elapsed = Math.min(1, (fromKey(todayKey).getDate() - 1) / (fromKey(SEED_ANCHOR).getDate() - 1));
   for (const c of SPEND_CATEGORIES) {
     // Today's demo expenses are added on top, so they are taken out here
     const today = DEMO.expenses.filter((e) => e.category === c.name).reduce((s, e) => s + e.amount, 0);
-    current[c.name] = c.amount - today;
+    current[c.name] = Math.round((c.amount - today) * elapsed);
   }
   const baseline: PlannerState["monthBaseline"] = { [monthKey(todayKey)]: current };
   const whole = SPEND_CATEGORIES.reduce((s, c) => s + c.amount, 0);
@@ -830,8 +846,8 @@ export function createInitialState(todayKey: string): PlannerState {
   const monthShift =
     (Number(todayKey.slice(0, 4)) - 2026) * 12 + Number(todayKey.slice(5, 7)) - 12;
   const moveMonth = (text: string) =>
-    text.replace(/(Mar|Jun) 2027/, (_, name: string) => {
-      const d = new Date(2027, (name === "Mar" ? 2 : 5) + monthShift, 1);
+    text.replace(/(Mar|Apr|Jun) 2027/, (_, name: string) => {
+      const d = new Date(2027, { Mar: 2, Apr: 3, Jun: 5 }[name]! + monthShift, 1);
       return d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
     });
 
@@ -857,13 +873,17 @@ export function createInitialState(todayKey: string): PlannerState {
     notes: demo.notes.map((n) =>
       n.id === "n2" ? { ...n, text: n.text.replace("29th", ordinal(fromKey(move("2026-12-29")).getDate())) } : n,
     ),
-    calendarEvents: demo.calendarEvents.map((e) => ({ ...e, date: move(e.date) })),
+    calendarEvents: demo.calendarEvents.map((e) => ({
+      ...e,
+      date: e.id === "ce36" ? nextBirthday("01-14", todayKey) : move(e.date),
+    })),
     bills: demo.bills.map((b) => ({
       ...b,
       dueDay: fromKey(move(BILL_DATES[b.id])).getDate(),
       since: todayKey,
     })),
     sleepSetOn: todayKey,
+    gratitudeRun: { n: demo.gratitudeStreak, on: todayKey },
     trips: demo.trips.map((t) => ({
       ...t,
       dates: tripDates(addDays(todayKey, t.daysAway), TRIP_NIGHTS[t.id]),
@@ -899,13 +919,13 @@ export function createInitialState(todayKey: string): PlannerState {
 export const INITIAL_STATE: PlannerState = createInitialState(SEED_ANCHOR);
 
 /**
- * A planner with nothing in it, for "Start fresh". Habit and exercise
- * definitions and goals stay, and the owner is the only family member.
+ * A planner with nothing in it, for "Start fresh" and a new account: no habits,
+ * and the owner as the only family member, with no picture of the demo's.
  */
 export function createEmptyState(todayKey: string): PlannerState {
   const demo = structuredClone(DEMO);
-  const { sleepSetOn, ...base } = createInitialState(todayKey);
-  void sleepSetOn;
+  const { sleepSetOn, gratitudeRun, monthBudget, ...base } = createInitialState(todayKey);
+  void [sleepSetOn, gratitudeRun, monthBudget];
   return {
     ...base,
     days: {},
@@ -919,17 +939,18 @@ export function createEmptyState(todayKey: string): PlannerState {
     blocks: [],
     tasks: [],
     laterTasks: [],
-    habits: demo.habits.map((h) => ({ ...h, streak: 0, days: Array(7).fill(false), doneToday: false, isNew: false })),
+    habits: [],
     notes: [],
     sticky: [],
     focusSessionsDone: 0,
     focusMinutesToday: 0,
+    todayMood: null,
     waterGlasses: 0,
     waterLastTime: "",
     steps: 0,
     plate: { vegetables: 0, protein: 0, grains: 0, fruit: 0 },
     groceries: [],
-    exercises: demo.exercises.map((e) => ({ ...e, sets: e.sets.map(() => false) })),
+    exercises: [],
     goals: [],
     selectedGoalId: "",
     trips: [],
@@ -938,7 +959,7 @@ export function createEmptyState(todayKey: string): PlannerState {
     expenses: [],
     bills: [],
     savingsJars: [],
-    family: [{ ...demo.family[0], helpedCount: 0 }],
+    family: [{ ...demo.family[0], avatar: "", helpedCount: 0 }],
     turnChores: [],
     birthdays: [],
     sharedLists: [],
@@ -949,6 +970,7 @@ export function createEmptyState(todayKey: string): PlannerState {
     spanishStreak: 0,
     spanishXp: 0,
     flashcardIndex: 0,
+    gratitude: ["", "", ""],
     gratitudeStreak: 0,
     journalEntries: [],
     gardenFlowers: Array(7).fill(0),

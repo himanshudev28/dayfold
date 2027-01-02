@@ -1,21 +1,25 @@
 "use client";
 
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BarChart3,
   CalendarDays,
   Check,
   CheckSquare,
+  ChevronDown,
+  Maximize2,
   Mountain,
+  Pencil,
   Plane,
   Plus,
   Sparkles,
   Target,
   Trash2,
+  X,
 } from "lucide-react";
-import { TONE_HEX } from "@/lib/seed";
 import { newId, usePlanner } from "@/lib/store";
+import { pageShown } from "@/lib/look";
 import {
   WEEKDAY_SHORT,
   addDays,
@@ -29,20 +33,25 @@ import {
 import { recordFor } from "@/lib/day";
 import { useFollowToday } from "./useFollowToday";
 import { MiniRing } from "@/components/shared/MiniRing";
+import { EmptyLine } from "@/components/shared/EmptyLine";
 import { WeeklyReviewModal } from "@/components/shell/WeeklyReviewModal";
 import { GoalDetailDrawer } from "@/components/shared/Drawers";
 import { announce } from "@/components/shared/announce";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
-import { GoalItem, ToneKey } from "@/lib/types";
+import { GoalItem, PlannerState, ToneKey } from "@/lib/types";
+import {
+  addTrip, draftOf, editTrip, nightsOf, pictureOf, removeTrip, restoreTrip, sceneVariant,
+  type Trip, type TripDraft,
+} from "@/lib/plans/trips";
+import { MountainScene } from "@/components/plans/MountainScene";
+import { PlansBanner } from "@/components/plans/PlansBanner";
+import { TripArt } from "@/components/plans/TripArt";
+import { TripForm, type TripEditing } from "@/components/plans/TripForm";
+import { DeleteButton } from "@/components/shared/DeleteButton";
 
-const FLAG_POSITIONS = [
-  { x: 108, y: 274 },
-  { x: 236, y: 224 },
-  { x: 332, y: 168 },
-  { x: 406, y: 128 },
-];
+const toneColor = (tone: ToneKey) => `var(--dl-tone-${tone})`;
 
-/** The demo's year of ticked milestones. */
+/** The demo's year of ticked milestones. A planner does not store when one was ticked. */
 const DEMO_MONTHS = [
   { m: "Jan", count: 2 },
   { m: "Feb", count: 3 },
@@ -57,10 +66,6 @@ const DEMO_MONTHS = [
   { m: "Nov", count: 5 },
   { m: "Dec", count: 3 },
 ];
-
-/** The drawing on a trip's postcard: a beach for blue and coral trips, hills for green ones, a palace for the rest. */
-const postcardArt = (tone: ToneKey) =>
-  tone === "sky" || tone === "blue" || tone === "coral" ? "beach" : tone === "green" ? "hills" : "palace";
 
 interface WeekChip {
   id: string;
@@ -119,14 +124,37 @@ export function PlansView() {
     setWeekPlan,
     moveWeekPlanChip,
     togglePacked,
+    change,
     showToast,
     dismissToast,
+    demo,
   } = usePlanner();
   const [subTab, setSubTab] = useState<"goals" | "trips" | "week" | "review">("goals");
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [tripForm, setTripForm] = useState<TripEditing | null>(null);
+  const [tripFormOpen, setTripFormOpen] = useState(false);
+  // The trip just added: focus goes to it once it is drawn
+  const newTrip = useRef<string | null>(null);
+  const addTripButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const id = newTrip.current;
+    if (!id || tripFormOpen) return;
+    const button = document.querySelector<HTMLElement>(`[data-trip-edit="${CSS.escape(id)}"]`);
+    if (!button) return;
+    newTrip.current = null;
+    button.focus();
+  }, [tripFormOpen, state.trips]);
+  // The only trip takes the header's button with it: focus goes to the one in the empty line
+  const noTrips = useRef<HTMLDivElement>(null);
+  const deletedLast = useRef(false);
+  useEffect(() => {
+    if (!deletedLast.current || state.trips.length) return;
+    deletedLast.current = false;
+    noTrips.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [state.trips]);
   const [drawerGoal, setDrawerGoal] = useState<GoalItem | null>(null);
-  const [addingGoal, setAddingGoal] = useState(false);
-  const [goalDraft, setGoalDraft] = useState("");
+  // The goals there were when "New goal" was pressed: the one that joins them is opened
+  const [goalsBefore, setGoalsBefore] = useState<string[] | null>(null);
   const [flippedCards, setFlippedCards] = useState<Record<string, boolean>>({});
   const [planInput, setPlanInput] = useState("");
   const [planDay, setPlanDay] = useFollowToday(todayKey);
@@ -144,7 +172,44 @@ export function PlansView() {
     refocusChip.current = null;
   });
   const [dropDay, setDropDay] = useState<string | null>(null);
+  // A phone scrolls the days sideways: bring one into view, without moving the page
+  const weekStrip = useRef<HTMLDivElement>(null);
+  const showDay = (key: string) => {
+    const strip = weekStrip.current;
+    const first = strip?.firstElementChild as HTMLElement | null | undefined;
+    const column = strip?.children[weekKeys(todayKey).indexOf(key)] as HTMLElement | undefined;
+    if (strip && first && column) strip.scrollLeft = column.offsetLeft - first.offsetLeft;
+  };
+  useLayoutEffect(() => {
+    if (subTab === "week") showDay(todayKey);
+    // Only when the strip appears or the day changes, never while it is being scrolled
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subTab, todayKey]);
   const [hoveredMsIdx, setHoveredMsIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!goalsBefore) return;
+    const made = state.goals.find((g) => !goalsBefore.includes(g.id));
+    if (!made) return;
+    setDrawerGoal(made);
+    setGoalsBefore(null);
+  }, [goalsBefore, state.goals]);
+
+  const newGoal = () => {
+    setGoalsBefore(state.goals.map((g) => g.id));
+    addGoal("New goal", "");
+  };
+
+  /* The first goal takes the line that offered it away, so focus moves on to the goal's row */
+  const askedWhenBare = useRef(false);
+  const glance = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (drawerGoal || goalsBefore || !askedWhenBare.current) return;
+    askedWhenBare.current = false;
+    // The closing drawer can still hold focus while it slides out
+    const at = document.activeElement;
+    if (at === document.body || at?.closest("[role=dialog]")) glance.current?.querySelector("button")?.focus();
+  }, [drawerGoal, goalsBefore]);
 
   const selectedGoal =
     state.goals.find((g) => g.id === state.selectedGoalId) ??
@@ -157,13 +222,10 @@ export function PlansView() {
   );
   const overallPct = Math.round((doneMilestones / Math.max(1, totalMilestones)) * 100);
 
-  // A planner does not store when a milestone was ticked: outside the demo they
-  // count as this month, as they do in the goal's drawer
+  // The chart is the demo's alone
   const thisMonth = fromKey(todayKey).getMonth();
-  const isDemo = state.goals.some((g) => /^goal\d$/.test(g.id));
-  const months = isDemo
-    ? DEMO_MONTHS
-    : DEMO_MONTHS.map(({ m }, i) => ({ m, count: i === thisMonth ? doneMilestones : 0 }));
+  // Months that are still to come have nothing ticked in them
+  const months = DEMO_MONTHS.map(({ m, count }, i) => ({ m, count: i > thisMonth ? 0 : count }));
   const barTop = Math.max(6, 2 * Math.ceil(Math.max(...months.map((m) => m.count)) / 2));
 
   // Running cumulative total for line chart overlay
@@ -173,7 +235,16 @@ export function PlansView() {
     return acc;
   }, []);
   const totalSteps = cumulativePts[cumulativePts.length - 1];
-  const maxCum = totalSteps || 1;
+  // The line shares the bars' axis until the total outgrows it; then it has its own, on the right
+  const lineTop = totalSteps > barTop ? 2 * Math.ceil(totalSteps / 2) : barTop;
+  const monthX = (i: number) => 40 + i * 46;
+  const chartY = (value: number, top: number) => 270 - (value / top) * 248;
+  const linePoints = cumulativePts
+    .slice(0, thisMonth + 1)
+    .map((val, i) => `${monthX(i)},${chartY(val, lineTop)}`)
+    .join(" ");
+
+  const year = Number(todayKey.slice(0, 4));
 
   const weekDates = weekKeys(todayKey);
   const weekPlan = weekDates.map((key, i) => ({
@@ -228,6 +299,7 @@ export function PlansView() {
       { id: newId("w"), t: planInput.trim(), c: "#3451e8" },
     ]);
     setPlanInput("");
+    showDay(planDate);
   };
 
   const weekPlanCount = weekPlan.reduce((n, d) => n + d.items.length, 0);
@@ -236,13 +308,69 @@ export function PlansView() {
     const iso = addDays(todayKey, trip.daysAway);
     return {
       ...trip,
-      art: postcardArt(trip.tone),
+      art: pictureOf(trip),
+      variant: sceneVariant(trip.id),
       days: Math.max(0, trip.daysAway),
+      over: trip.daysAway < -nightsOf(trip),
       stamp: formatDayMonth(iso).split(" ")[1].toUpperCase(),
       date: `${formatDayMonth(iso)} ${iso.slice(0, 4)}`,
     };
   });
   const nextTrip = postcards.filter((c) => c.daysAway >= 0).sort((a, b) => a.daysAway - b.daysAway)[0];
+
+  const openTrip = (trip?: Trip) => {
+    setTripForm((last) => ({ tripId: trip?.id ?? null, draft: draftOf(state, trip), n: (last?.n ?? 0) + 1 }));
+    setTripFormOpen(true);
+  };
+
+  const undoable = (title: string, subtitle: string, undo: (s: PlannerState) => PlannerState | null) =>
+    showToast({
+      title,
+      subtitle,
+      tone: "sky",
+      icon: "check",
+      action: {
+        label: "Undo",
+        run: () => {
+          change(undo);
+          dismissToast();
+        },
+      },
+    });
+
+  const saveTrip = (draft: TripDraft) => {
+    setTripFormOpen(false);
+    // The edit is worked out twice (here and in `change`): both must name new lines alike, or Undo misses them
+    const packIds: string[] = [];
+    const itemIds = () => {
+      let n = 0;
+      return () => (packIds[n++] ??= newId("pack"));
+    };
+    const id = tripForm?.tripId;
+    if (!id) {
+      const made = newId("trip");
+      newTrip.current = made;
+      change((s) => addTrip(s, draft, made, itemIds()));
+      undoable("Trip added", draft.title.trim(), (s) => removeTrip(s, made));
+      return;
+    }
+    const edit = editTrip(state, id, tripForm!.draft, draft, itemIds());
+    if (!edit) {
+      if (!state.trips.some((t) => t.id === id)) {
+        showToast({ title: "Not saved", subtitle: "It was deleted in another window or on another device.", tone: "coral", icon: "heart" });
+      }
+      return;
+    }
+    change((s) => editTrip(s, id, tripForm!.draft, draft, itemIds())?.next ?? null);
+    undoable("Trip saved", draft.title.trim(), edit.undo);
+  };
+
+  const deleteTrip = (trip: Trip) => {
+    deletedLast.current = state.trips.length === 1;
+    change((s) => removeTrip(s, trip.id));
+    announce(`${trip.title} deleted`);
+    undoable("Trip deleted", trip.title, (s) => restoreTrip(s, state, trip.id));
+  };
 
   const thisWeek = weekStart(todayKey);
   const savedReviews = Object.entries(state.weeklyReviews)
@@ -265,166 +393,67 @@ export function PlansView() {
       };
     });
 
+  // The banner's line: on Trips, the postcards; elsewhere the first step still open, the picked goal's first
+  const stepGoal = [selectedGoal, ...state.goals].find((g) => g.milestones.some((m) => !m.done));
+  const nextStep = stepGoal?.milestones.find((m) => !m.done);
+  const bannerLine = subTab === "trips"
+    ? state.trips.length
+      ? "Your postcards, and what to pack."
+      : "No trips yet."
+    : !state.goals.length
+    ? "No goals yet. The first one starts the climb."
+    : stepGoal && nextStep
+      ? `Next step for ${stepGoal.shortTitle}: ${nextStep.text}`
+      : totalMilestones
+        ? "Every step so far is ticked off."
+        : "Give a goal its first step.";
+
   return (
     <div className="space-y-5 max-w-[1040px] mx-auto anim-in">
       {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <div className="dl-eyebrow">PLANS</div>
-          <h1 className="dl-font-display text-[44px] sm:text-[52px] leading-[1.02] tracking-[-0.02em] text-[var(--dl-ink)] mt-1">
-            Your year, step by step
-          </h1>
-          <p className="mt-2 max-w-[540px] text-[14px] text-[var(--dl-ink-2)]">
-            What you want to achieve: goals as flags up the mountain, trips on postcards, and a
-            weekly look back.
-          </p>
+      <PlansBanner
+        line={bannerLine}
+        trip={nextTrip && `${nextTrip.title} ${nextTrip.days === 0 ? "today" : `in ${nextTrip.days} ${nextTrip.days === 1 ? "day" : "days"}`}`}
+      >
+        <div role="tablist" aria-label="Plans sections" className="dl-scene-glass dl-plans-tabs">
+          {[
+            { id: "goals", label: "Goals" },
+            { id: "trips", label: "Trips" },
+            { id: "week", label: "This week" },
+            { id: "review", label: "Review" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={subTab === t.id}
+              type="button"
+              onClick={() => setSubTab(t.id as typeof subTab)}
+              className="whitespace-nowrap"
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setReviewOpen(true)}
-            className="dl-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer shadow-sm"
-          >
-            <CheckSquare className="h-3.5 w-3.5" />
-            Weekly review
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab("trips")}
-            className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
-          >
-            <Plane className="h-3.5 w-3.5 text-[var(--dl-primary)]" />
-            {nextTrip
-              ? `${nextTrip.title} ${nextTrip.days === 0 ? "today" : `in ${nextTrip.days} ${nextTrip.days === 1 ? "day" : "days"}`}`
-              : "Trips & events"}
-          </button>
-        </div>
-      </header>
-
-      {/* Sub-tabs */}
-      <div role="tablist" aria-label="Plans sections" className="inline-flex flex-wrap items-center gap-1 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-1">
-        {[
-          { id: "goals", label: "Goals", count: state.goals.length },
-          { id: "trips", label: "Trips & events", count: postcards.length },
-          { id: "week", label: "This week" },
-          { id: "review", label: "Weekly review" },
-        ].map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={subTab === t.id}
-            type="button"
-            onClick={() => setSubTab(t.id as typeof subTab)}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12.5px] font-semibold transition-colors cursor-pointer ${
-              subTab === t.id
-                ? "bg-[var(--dl-ink)] text-[var(--dl-bg)]"
-                : "text-[var(--dl-ink-2)] hover:text-[var(--dl-ink)]"
-            }`}
-          >
-            {t.label}
-            {t.count !== undefined && <span className="opacity-70">{t.count}</span>}
-          </button>
-        ))}
-      </div>
+        <button type="button" onClick={() => setReviewOpen(true)} className="dl-scene-glass">
+          <CheckSquare className="h-4 w-4" />
+          Weekly review
+        </button>
+      </PlansBanner>
 
       {subTab === "goals" && (
         <>
           {/* Mountain Hero Card */}
           <section className="dl-card overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-            <div className="relative lg:col-span-8 min-h-[340px] overflow-hidden bg-gradient-to-b from-[#7cb9ff] via-[#b5d7ff] to-[#d9eeff]">
-              <svg
-                viewBox="0 0 600 360"
-                preserveAspectRatio="xMidYMax slice"
-                className="h-full w-full block"
-              >
-                <defs>
-                  <linearGradient id="mtnSky" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#6eb0f7" />
-                    <stop offset="65%" stopColor="#a9d1ff" />
-                    <stop offset="100%" stopColor="#dceeff" />
-                  </linearGradient>
-                </defs>
-                <rect width="600" height="360" fill="url(#mtnSky)" />
-                <polygon points="0,300 180,145 360,300" fill="#a2b4de" opacity="0.55" />
-                <polygon points="240,300 440,120 620,300" fill="#89a1d4" opacity="0.5" />
-                <g className="anim-drift-a" opacity="0.82">
-                  <path d="M50 80 h76 a12 12 0 0 0 -6 -22 a18 18 0 0 0 -30 -8 a14 14 0 0 0 -28 10 a10 10 0 0 0 -12 20 Z" fill="#fff" />
-                </g>
-                <polygon points="-20,360 492,54 620,360" fill="#6f80bc" />
-                <polygon points="492,54 620,360 426,360" fill="#5b6ba3" opacity="0.45" />
-                <polygon points="492,54 432,102 458,110 476,94 498,108 528,114" fill="#ffffff" />
-                <path d="M0 308 Q 200 282 400 315 T 620 296 L620 360 L0 360 Z" fill="#4f9d5a" />
-                <path
-                  d="M40 338 Q 140 278 250 220 T 482 82"
-                  fill="none"
-                  stroke="#eef2fb"
-                  strokeWidth="6"
-                  strokeLinecap="round"
-                  strokeDasharray="10 10"
-                />
-                <g transform="translate(492, 54)" className="anim-flag anim-flag-on">
-                  <line x1="0" y1="0" x2="0" y2="-32" stroke="#0e1530" strokeWidth="2.5" />
-                  <polygon points="0,-32 24,-25 0,-18" fill="#ffc53d" className="flag-cloth" />
-                  <text x="-38" y="-12" fontSize="12" fontWeight="700" fill="#0e1530">
-                    2027
-                  </text>
-                </g>
-                {state.goals.slice(0, 4).map((goal, idx) => {
-                  const pos = FLAG_POSITIONS[idx];
-                  const done = goal.milestones.filter((m) => m.done).length;
-                  const pct = Math.round((done / Math.max(1, goal.milestones.length)) * 100);
-                  const active = goal.id === selectedGoal.id;
-                  return (
-                    <g
-                      key={goal.id}
-                      transform={`translate(${pos.x}, ${pos.y})`}
-                      onClick={() => selectGoal(goal.id)}
-                      className={`anim-flag ${active ? "anim-flag-on" : ""}`}
-                    >
-                      <circle r="7" fill="#fff" stroke={TONE_HEX[goal.tone]} strokeWidth="3" />
-                      <line x1="0" y1="0" x2="0" y2="-48" stroke="#1f2744" strokeWidth="2.5" />
-                      <polygon
-                        points="0,-48 34,-38 0,-26"
-                        fill={TONE_HEX[goal.tone]}
-                        className="flag-cloth"
-                      />
-                      <g transform="translate(-44, -78)">
-                        <rect width="128" height="24" rx="12" fill="#ffffff" opacity="0.96" />
-                        <text
-                          x="64"
-                          y="16"
-                          textAnchor="middle"
-                          fontSize="11"
-                          fontWeight="600"
-                          fill="#0e1530"
-                        >
-                          {pct}% · {goal.shortTitle}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
-                <g transform="translate(268, 212)">
-                  <g className="anim-climber">
-                    <line x1="-10" y1="22" x2="-4" y2="0" stroke="#4a3728" strokeWidth="2.2" />
-                    <line x1="-2" y1="6" x2="-6" y2="18" stroke="#1e2b4d" strokeWidth="2.6" strokeLinecap="round" />
-                    <line x1="3" y1="6" x2="7" y2="18" stroke="#1e2b4d" strokeWidth="2.6" strokeLinecap="round" />
-                    <rect x="-5" y="-12" width="11" height="17" rx="4" fill="#e5486a" />
-                    <rect x="-11" y="-11" width="7" height="12" rx="2" fill="#3451e8" />
-                    <circle cx="0" cy="-19" r="6" fill="#e8b48f" />
-                    <path d="M-6 -20 q6 -7 12 0" fill="#2b1d16" />
-                  </g>
-                </g>
-                {/* Cute start cottage matching SmartDuke */}
-                <g transform="translate(76, 282)">
-                  <rect x="-15" y="14" width="30" height="22" rx="2" fill="#ffffff" />
-                  <polygon points="-20,14 0,0 20,14" fill="#ff7854" />
-                  <rect x="-5" y="23" width="10" height="13" rx="1.5" fill="#3451e8" />
-                  <rect x="6" y="19" width="5" height="5" rx="1" fill="#ffc53d" />
-                </g>
-              </svg>
-              <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3.5 py-1.5 text-[12px] font-semibold text-[#0e1530] shadow-sm">
-                <Mountain className="h-3.5 w-3.5 text-[#3451e8]" />
+            <div className="relative aspect-[600/360] overflow-hidden lg:col-span-8 lg:aspect-auto lg:min-h-[340px] bg-gradient-to-b from-[#7cb9ff] via-[#b5d7ff] to-[#d9eeff]">
+              <MountainScene
+                goals={state.goals}
+                selectedId={selectedGoal.id}
+                progress={overallPct}
+                year={year}
+                onSelect={selectGoal}
+              />
+              <div className="absolute top-4 left-4 inline-flex items-center gap-1.5 rounded-full bg-[var(--dl-surface)]/95 px-3.5 py-1.5 text-[12px] font-semibold text-[var(--dl-ink)] shadow-sm">
+                <Mountain className="h-3.5 w-3.5 text-[var(--dl-primary)]" />
                 {overallPct}% of the way up
               </div>
             </div>
@@ -436,7 +465,7 @@ export function PlansView() {
                     <Mountain className="h-[18px] w-[18px]" />
                   </span>
                   <div>
-                    <h2 className="dl-label">Goals 2027</h2>
+                    <h2 className="dl-label">Goals {year}</h2>
                     <p className="text-[12px] text-[var(--dl-ink-2)]">
                       {state.goals.length} goals · tap a flag or a name
                     </p>
@@ -448,11 +477,12 @@ export function PlansView() {
                     <button
                       key={g.id}
                       type="button"
+                      aria-pressed={g.id === selectedGoal.id}
                       onClick={() => selectGoal(g.id)}
-                      className={`rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                      className={`dl-goal-chip rounded-full border px-3 py-1 text-[11.5px] font-semibold transition-[translate,background-color] duration-[250ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer ${
                         g.id === selectedGoal.id
-                          ? "bg-[var(--dl-ink)] text-[var(--dl-bg)]"
-                          : "border border-[var(--dl-line)] text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)]"
+                          ? "border-transparent bg-[var(--dl-ink)] text-[var(--dl-bg)]"
+                          : "border-[var(--dl-line)] text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)]"
                       }`}
                     >
                       {g.shortTitle}
@@ -460,40 +490,13 @@ export function PlansView() {
                   ))}
                   <button
                     type="button"
-                    onClick={() => setAddingGoal((v) => !v)}
-                    className="rounded-full border border-dashed border-[var(--dl-primary)] px-3 py-1 text-[11.5px] font-semibold text-[var(--dl-primary)] inline-flex items-center gap-1 cursor-pointer"
+                    onClick={newGoal}
+                    className="rounded-full border border-dashed border-[var(--dl-primary)] px-3 py-1 text-[11.5px] font-semibold text-[var(--dl-primary)] inline-flex items-center gap-1 transition-[translate] duration-[250ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer"
                   >
                     <Plus className="h-3 w-3" />
                     New goal
                   </button>
                 </div>
-
-                {addingGoal && (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!goalDraft.trim()) return;
-                      addGoal(goalDraft.trim(), "One step at a time");
-                      setGoalDraft("");
-                      setAddingGoal(false);
-                    }}
-                    className="mt-3 flex gap-2"
-                  >
-                    <input
-                      value={goalDraft}
-                      onChange={(e) => setGoalDraft(e.target.value)}
-                      aria-label="Goal title"
-                      placeholder="Goal title…"
-                      className="dl-input h-9 text-[12.5px]"
-                    />
-                    <button
-                      type="submit"
-                      className="dl-btn-primary h-9 rounded-full px-3 text-[12px] font-semibold cursor-pointer"
-                    >
-                      Add
-                    </button>
-                  </form>
-                )}
 
                 <div className="mt-5 flex items-start justify-between gap-2">
                   <div>
@@ -508,7 +511,7 @@ export function PlansView() {
                       onClick={() => setDrawerGoal(selectedGoal)}
                       className="dl-btn-ghost inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--dl-primary)]"
                     >
-                      <ArrowUpRight className="h-3 w-3" />
+                      <Maximize2 className="h-3 w-3" />
                       Open
                     </button>
                   )}
@@ -523,12 +526,15 @@ export function PlansView() {
                           Math.max(1, selectedGoal.milestones.length)) *
                           100
                       )}%`,
-                      background: TONE_HEX[selectedGoal.tone],
+                      background: toneColor(selectedGoal.tone),
                     }}
                   />
                 </div>
 
-                <div className="mt-4 space-y-2.5">
+                <div className="relative mt-4 space-y-2.5">
+                  {selectedGoal.milestones.length > 1 && (
+                    <span aria-hidden="true" className="absolute top-2.5 bottom-2.5 left-[9px] w-[2px] bg-[var(--dl-line)]" />
+                  )}
                   {selectedGoal.milestones.map((ms) => (
                     <button
                       key={ms.id}
@@ -540,10 +546,10 @@ export function PlansView() {
                       className="flex w-full items-center gap-2.5 text-left cursor-pointer group"
                     >
                       <span
-                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
+                        className={`relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all ${
                           ms.done
                             ? "border-[var(--dl-mint)] bg-[var(--dl-mint)] text-white"
-                            : "border-[var(--dl-line-2)] group-hover:border-[var(--dl-primary)]"
+                            : "border-[var(--dl-line-2)] bg-[var(--dl-surface)] group-hover:border-[var(--dl-primary)]"
                         }`}
                       >
                         {ms.done && <Check className="h-3 w-3" strokeWidth={3} />}
@@ -565,20 +571,36 @@ export function PlansView() {
           </section>
 
           {/* Lower 2-col */}
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="dl-card p-5 md:p-6 lg:col-span-5">
-              <div className="flex items-center gap-3 mb-4">
+          <section
+            className={`grid grid-cols-1 gap-5 ${demo ? "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "lg:grid-cols-2 lg:items-start"}`}
+          >
+            <div className="dl-card flex flex-col p-5 md:p-6">
+              <div className="flex items-center gap-3 mb-2">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-green)] text-[var(--dl-mint)]">
                   <Target className="h-[18px] w-[18px]" />
                 </span>
                 <div>
                   <h2 className="dl-label">At a glance</h2>
                   <p className="text-[12px] text-[var(--dl-ink-2)]">
-                    Every goal, one line each · tap to open
+                    Every goal, one line each
                   </p>
                 </div>
               </div>
-              <div className="space-y-3">
+              <div ref={glance} className="flex flex-1 flex-col divide-y divide-[var(--dl-line)]">
+                {state.goals.length === 0 && (
+                  <EmptyLine
+                    className="mt-3"
+                    action={{
+                      label: "Add a goal",
+                      onClick: () => {
+                        askedWhenBare.current = true;
+                        newGoal();
+                      },
+                    }}
+                  >
+                    No goals yet.
+                  </EmptyLine>
+                )}
                 {state.goals.map((g) => {
                   const done = g.milestones.filter((m) => m.done).length;
                   const pct = Math.round((done / Math.max(1, g.milestones.length)) * 100);
@@ -590,9 +612,9 @@ export function PlansView() {
                         selectGoal(g.id);
                         setDrawerGoal(g);
                       }}
-                      className="flex w-full items-center gap-3 rounded-2xl p-2.5 text-left hover:bg-[var(--dl-surface-2)] transition-colors cursor-pointer"
+                      className="flex w-full flex-1 items-center gap-4 py-4 text-left transition-[translate] duration-[250ms] ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:translate-x-[3px] motion-reduce:hover:translate-x-0 cursor-pointer"
                     >
-                      <MiniRing value={pct / 100} size={42} stroke={4} color={TONE_HEX[g.tone]}>
+                      <MiniRing value={pct / 100} size={42} stroke={4} color={toneColor(g.tone)}>
                         <span className="text-[10.5px] font-bold text-[var(--dl-ink)]">{pct}%</span>
                       </MiniRing>
                       <div className="min-w-0 flex-1">
@@ -603,10 +625,10 @@ export function PlansView() {
                           {done} of {g.milestones.length} milestones
                         </div>
                       </div>
-                      <div className="w-16 h-1.5 rounded-full bg-[var(--dl-track)] overflow-hidden shrink-0">
+                      <div className="w-16 h-1.5 rounded-full bg-[var(--dl-track)] overflow-hidden shrink-0 max-sm:hidden">
                         <div
                           className="h-full rounded-full"
-                          style={{ width: `${pct}%`, background: TONE_HEX[g.tone] }}
+                          style={{ width: `${pct}%`, background: toneColor(g.tone) }}
                         />
                       </div>
                     </button>
@@ -616,147 +638,173 @@ export function PlansView() {
             </div>
 
             {/* Milestones this year WITH running total line overlay */}
-            <div className="dl-card p-5 md:p-6 lg:col-span-7 flex flex-col justify-between">
-              <div className="flex items-start justify-between">
+            {demo ? (
+              <div className="dl-card flex min-w-0 flex-col p-5 md:p-6">
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
+                      <BarChart3 className="h-[18px] w-[18px]" />
+                    </span>
+                    <div>
+                      <h2 className="dl-label">Milestones this year</h2>
+                      <p className="text-[12px] text-[var(--dl-ink-2)]">
+                        Bars: ticked each month · line: running total
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="dl-font-display text-[32px] leading-none text-[var(--dl-ink)]">
+                      {totalSteps}
+                    </span>
+                    <span className="text-[11px] text-[var(--dl-ink-3)] ml-1">steps</span>
+                  </div>
+                </div>
+
+                <svg
+                  viewBox="0 0 600 296"
+                  className="mt-4 w-full flex-1 overflow-visible"
+                  onMouseLeave={() => setHoveredMsIdx(null)}
+                >
+                  <defs>
+                    <linearGradient id="mcBarGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#9a7dff" />
+                      <stop offset="100%" stopColor="#6a4ae8" />
+                    </linearGradient>
+                    <linearGradient id="mcAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--dl-primary)" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="var(--dl-primary)" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  {[0, 0.5, 1].map((share) => {
+                    const y = chartY(share, 1);
+                    return (
+                      <g key={share} fontSize="11">
+                        <line x1="24" y1={y} x2="574" y2={y} stroke="var(--dl-line)" strokeWidth="1" />
+                        <text x="14" y={y + 4} textAnchor="end" fill="var(--dl-ink-3)">
+                          {share * barTop}
+                        </text>
+                        {lineTop !== barTop && (
+                          <text x="598" y={y + 4} textAnchor="end" fill="var(--dl-primary)">
+                            {share * lineTop}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {/* Area gradient under running total */}
+                  <polygon
+                    points={`${monthX(0)},270 ${linePoints} ${monthX(thisMonth)},270`}
+                    fill="url(#mcAreaGrad)"
+                  />
+
+                  {/* Bars */}
+                  {months.map((bar, i) => {
+                    const x = monthX(i);
+                    const h = (bar.count / barTop) * 248;
+                    const isHov = hoveredMsIdx === i;
+                    const dim = hoveredMsIdx !== null && !isHov;
+                    return (
+                      <g
+                        key={bar.m}
+                        onMouseEnter={() => setHoveredMsIdx(i)}
+                        style={{ cursor: "pointer" }}
+                      >
+                        <rect x={x - 20} y="12" width="40" height="280" fill="transparent" />
+                        {isHov && (
+                          <line
+                            x1={x}
+                            y1="14"
+                            x2={x}
+                            y2="270"
+                            stroke="#7c5cff"
+                            strokeWidth="1.2"
+                            strokeDasharray="4 4"
+                            opacity="0.55"
+                          />
+                        )}
+                        <rect
+                          x={x - 10}
+                          y={270 - h}
+                          width="20"
+                          height={h}
+                          rx="6"
+                          fill={i === thisMonth ? "#ef5d7c" : "url(#mcBarGrad)"}
+                          opacity={dim ? 0.35 : 1}
+                          className="dl-bar-rise"
+                          style={{ animationDelay: `${i * 35}ms`, transition: "opacity 0.16s ease" }}
+                        />
+                        {isHov && (
+                          <g transform={`translate(${Math.min(532, Math.max(66, x))}, ${Math.max(24, 270 - h - 28)})`}>
+                            <rect x="-56" y="-18" width="112" height="36" rx="10" fill="#0e1530" />
+                            <text x="0" y="-3" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#fff">
+                              {bar.m}
+                            </text>
+                            <text x="0" y="11" textAnchor="middle" fontSize="10" fill="#c8d2f0">
+                              {bar.count} ticked · {cumulativePts[i]} total
+                            </text>
+                          </g>
+                        )}
+                        <text
+                          x={x}
+                          y="290"
+                          textAnchor="middle"
+                          fontSize="11.5"
+                          fontWeight={isHov || i === thisMonth ? "700" : "400"}
+                          fill={i === thisMonth ? "#e5486a" : isHov ? "var(--dl-ink)" : "var(--dl-ink-3)"}
+                        >
+                          {bar.m}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Cumulative running total line, up to this month */}
+                  <polyline
+                    points={linePoints}
+                    fill="none"
+                    stroke="var(--dl-primary)"
+                    strokeWidth="2.4"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    pointerEvents="none"
+                  />
+                  {cumulativePts.slice(0, thisMonth + 1).map((val, i) => (
+                    <circle
+                      key={i}
+                      cx={monthX(i)}
+                      cy={chartY(val, lineTop)}
+                      r="3.5"
+                      fill="#ffffff"
+                      stroke="var(--dl-primary)"
+                      strokeWidth="2"
+                      pointerEvents="none"
+                    />
+                  ))}
+                </svg>
+              </div>
+            ) : (
+              <div className="dl-card min-w-0 p-5 md:p-6">
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-violet)] text-[var(--dl-tone-violet)]">
                     <BarChart3 className="h-[18px] w-[18px]" />
                   </span>
-                  <div>
-                    <h2 className="dl-label">Milestones this year</h2>
-                    <p className="text-[12px] text-[var(--dl-ink-2)]">
-                      Bars: ticked each month · line: running total
+                  <h2 className="dl-label">Milestones</h2>
+                </div>
+                {totalMilestones === 0 ? (
+                  <EmptyLine className="mt-4">No milestones yet.</EmptyLine>
+                ) : (
+                  <>
+                    <p className="dl-font-display mt-4 text-[32px] leading-tight text-[var(--dl-ink)]">
+                      {`${doneMilestones} of ${totalMilestones} ${totalMilestones === 1 ? "milestone" : "milestones"} done`}
                     </p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="dl-font-display text-[32px] leading-none text-[var(--dl-ink)]">
-                    {totalSteps}
-                  </span>
-                  <span className="text-[11px] text-[var(--dl-ink-3)] ml-1">steps</span>
-                </div>
+                    <div aria-hidden="true" className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--dl-track)]">
+                      <div className="h-full rounded-full bg-[var(--dl-tone-violet)]" style={{ width: `${overallPct}%` }} />
+                    </div>
+                  </>
+                )}
               </div>
-
-              <svg
-                viewBox="0 0 600 205"
-                className="w-full h-[200px] mt-4 overflow-visible"
-                onMouseLeave={() => setHoveredMsIdx(null)}
-              >
-                <defs>
-                  <linearGradient id="mcBarGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#9a7dff" />
-                    <stop offset="100%" stopColor="#6a4ae8" />
-                  </linearGradient>
-                  <linearGradient id="mcAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#3451e8" stopOpacity="0.22" />
-                    <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
-                  </linearGradient>
-                </defs>
-                {[0, barTop / 2, barTop].map((tick) => {
-                  const y = 174 - (tick / barTop) * 145;
-                  return (
-                    <g key={tick}>
-                      <line x1="24" y1={y} x2="588" y2={y} stroke="var(--dl-line)" strokeWidth="1" />
-                      <text x="14" y={y + 4} textAnchor="end" fontSize="10" fill="var(--dl-ink-3)">
-                        {tick}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Area gradient under running total */}
-                <polygon
-                  points={`40,174 ${cumulativePts
-                    .map((val, i) => `${40 + i * 46},${174 - (val / maxCum) * 145}`)
-                    .join(" ")} ${40 + (cumulativePts.length - 1) * 46},174`}
-                  fill="url(#mcAreaGrad)"
-                />
-
-                {/* Bars */}
-                {months.map((bar, i) => {
-                  const x = 40 + i * 46;
-                  const h = (bar.count / barTop) * 145;
-                  const isHov = hoveredMsIdx === i;
-                  const dim = hoveredMsIdx !== null && !isHov;
-                  return (
-                    <g
-                      key={bar.m}
-                      onMouseEnter={() => setHoveredMsIdx(i)}
-                      style={{ cursor: "pointer" }}
-                    >
-                      <rect x={x - 20} y="16" width="40" height="175" fill="transparent" />
-                      {isHov && (
-                        <line
-                          x1={x}
-                          y1="14"
-                          x2={x}
-                          y2="174"
-                          stroke="#7c5cff"
-                          strokeWidth="1.2"
-                          strokeDasharray="4 4"
-                          opacity="0.55"
-                        />
-                      )}
-                      <rect
-                        x={x - 10}
-                        y={174 - h}
-                        width="20"
-                        height={h}
-                        rx="6"
-                        fill={i === thisMonth ? "#ef5d7c" : "url(#mcBarGrad)"}
-                        opacity={dim ? 0.35 : 1}
-                        className="dl-bar-rise"
-                        style={{ animationDelay: `${i * 35}ms`, transition: "opacity 0.16s ease" }}
-                      />
-                      {isHov && (
-                        <g transform={`translate(${Math.min(532, Math.max(66, x))}, ${Math.max(12, 174 - h - 28)})`}>
-                          <rect x="-56" y="-18" width="112" height="36" rx="10" fill="#0e1530" />
-                          <text x="0" y="-3" textAnchor="middle" fontSize="10.5" fontWeight="700" fill="#fff">
-                            {bar.m}
-                          </text>
-                          <text x="0" y="11" textAnchor="middle" fontSize="10" fill="#c8d2f0">
-                            {bar.count} ticked · {cumulativePts[i]} total
-                          </text>
-                        </g>
-                      )}
-                      <text
-                        x={x}
-                        y="194"
-                        textAnchor="middle"
-                        fontSize="10.5"
-                        fontWeight={isHov || i === 11 ? "700" : "400"}
-                        fill={i === 11 ? "#e5486a" : isHov ? "var(--dl-ink)" : "var(--dl-ink-3)"}
-                      >
-                        {bar.m}
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Cumulative running total line */}
-                <polyline
-                  points={cumulativePts
-                    .map((val, i) => `${40 + i * 46},${174 - (val / maxCum) * 145}`)
-                    .join(" ")}
-                  fill="none"
-                  stroke="#3451e8"
-                  strokeWidth="2.4"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-                {cumulativePts.map((val, i) => (
-                  <circle
-                    key={i}
-                    cx={40 + i * 46}
-                    cy={174 - (val / maxCum) * 145}
-                    r="3.5"
-                    fill="#ffffff"
-                    stroke="#3451e8"
-                    strokeWidth="2"
-                  />
-                ))}
-              </svg>
-            </div>
+            )}
           </section>
         </>
       )}
@@ -764,29 +812,43 @@ export function PlansView() {
       {/* Trips & events — 3D Illustrated Flippable Postcards */}
       {subTab === "trips" && (
         <section className="dl-card p-5 md:p-6 space-y-5">
-          <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--dl-soft-sky)] text-[var(--dl-sky)]">
-              <Plane className="h-[18px] w-[18px]" />
-            </span>
-            <div>
-              <h2 className="dl-label">Trips &amp; events</h2>
-              <p className="text-[12px] text-[var(--dl-ink-2)]">
-                Tap a postcard to flip it to the packing list
-              </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--dl-soft-sky)] text-[var(--dl-sky)]">
+                <Plane className="h-[18px] w-[18px]" />
+              </span>
+              <div>
+                <h2 className="dl-label">Trips &amp; events</h2>
+                <p className="text-[12px] text-[var(--dl-ink-2)]">
+                  Tap a postcard to flip it to the packing list
+                </p>
+              </div>
             </div>
+            {postcards.length > 0 && (
+              <button
+                ref={addTripButton}
+                type="button"
+                onClick={() => openTrip()}
+                className="dl-btn dl-btn-ghost h-9 px-3.5 text-[12.5px] font-semibold pointer-coarse:min-h-[44px]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add a trip
+              </button>
+            )}
           </div>
 
           {postcards.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-[var(--dl-line)] bg-[var(--dl-surface-2)]/50 p-6 text-center text-[13px] text-[var(--dl-ink-3)]">
-              No trips planned yet.
+            <div ref={noTrips}>
+              <EmptyLine action={{ label: "Add a trip", onClick: () => openTrip() }}>No trips planned yet.</EmptyLine>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div data-rows className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {postcards.map((card) => {
               const flipped = !!flippedCards[card.id];
               return (
-                <div key={card.id} className="perspective-1000 h-[280px]">
+                <div key={card.id} className="min-w-0">
+                <div className="perspective-1000 h-[280px]">
                   <div
                     role="button"
                     tabIndex={0}
@@ -803,84 +865,15 @@ export function PlansView() {
                     style={{ transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)" }}
                   >
                     {/* Front Postcard */}
-                    <div className="dl-light absolute inset-0 overflow-hidden rounded-[22px] backface-hidden shadow-md">
-                      {card.art === "beach" && (
-                        <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
-                          <defs>
-                            <linearGradient id="goaSky" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#ffbfa3" />
-                              <stop offset="100%" stopColor="#ffe5ab" />
-                            </linearGradient>
-                          </defs>
-                          <rect width="320" height="280" fill="url(#goaSky)" />
-                          <circle cx="290" cy="145" r="46" fill="#ffd86e" />
-                          <rect y="150" width="320" height="130" fill="#4aaee5" />
-                          <path d="M0 175 Q 80 162 160 175 T 320 175 V280 H0 Z" fill="#2e88d4" className="anim-wave" />
-                          <path d="M0 220 Q 120 198 320 232 V280 H0 Z" fill="#f7d68d" />
-                          {/* Sailboat */}
-                          <polygon points="236,158 236,130 256,154" fill="#fff" />
-                          <path d="M222 158 h34 l-6 8 h-22 Z" fill="#3a4a7a" />
-                          {/* Palm tree */}
-                          <g className="anim-sway">
-                            <path d="M36 226 Q 48 160 40 94" stroke="#6d4c36" strokeWidth="7" fill="none" strokeLinecap="round" />
-                            <path d="M40 94 Q 10 86 -4 114" stroke="#18995a" strokeWidth="8" fill="none" strokeLinecap="round" />
-                            <path d="M40 94 Q 68 74 96 92" stroke="#1fad66" strokeWidth="8" fill="none" strokeLinecap="round" />
-                            <path d="M40 94 Q 72 104 88 128" stroke="#12804a" strokeWidth="7" fill="none" strokeLinecap="round" />
-                          </g>
-                        </svg>
-                      )}
-                      {card.art === "palace" && (
-                        <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
-                          <defs>
-                            <linearGradient id="udSky" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#ff99cc" />
-                              <stop offset="100%" stopColor="#ffdbf0" />
-                            </linearGradient>
-                          </defs>
-                          <rect width="320" height="280" fill="url(#udSky)" />
-                          <rect y="185" width="320" height="95" fill="#7c96d8" />
-                          {/* Palace silhouette */}
-                          <rect x="112" y="128" width="178" height="62" fill="#fff" />
-                          <path d="M132 128 a22 22 0 0 1 44 0 Z" fill="#fff" />
-                          <path d="M222 128 a22 22 0 0 1 44 0 Z" fill="#fff" />
-                          <path d="M174 112 a26 26 0 0 1 52 0 Z" fill="#fff" />
-                          <rect x="150" y="156" width="14" height="34" rx="7" fill="#ffe6f4" />
-                          <rect x="193" y="150" width="16" height="40" rx="8" fill="#ffe6f4" />
-                          <rect x="238" y="156" width="14" height="34" rx="7" fill="#ffe6f4" />
-                        </svg>
-                      )}
-                      {card.art === "hills" && (
-                        <svg viewBox="0 0 320 280" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
-                          <defs>
-                            <linearGradient id="rcSky" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#a8f0c8" />
-                              <stop offset="100%" stopColor="#eafcf2" />
-                            </linearGradient>
-                          </defs>
-                          <rect width="320" height="280" fill="url(#rcSky)" />
-                          <path d="M0 164 Q 160 120 320 156 V280 H0 Z" fill="#68b658" />
-                          {/* Road */}
-                          <polygon points="10,280 185,152 215,152 170,280" fill="#b4bcd0" />
-                          {/* Finish arch */}
-                          {/\b(race|run|marathon)\b/i.test(card.title) && (
-                            <>
-                              <rect x="180" y="102" width="6" height="62" fill="#4f5c78" />
-                              <rect x="272" y="102" width="6" height="62" fill="#4f5c78" />
-                              <rect x="176" y="100" width="108" height="22" rx="4" fill="#0e9f6e" />
-                              <text x="230" y="115" textAnchor="middle" fontSize="11" fontWeight="800" fill="#fff">
-                                FINISH
-                              </text>
-                            </>
-                          )}
-                          <polygon points="36,158 36,118 58,125 36,133" fill="#e5486a" />
-                          <line x1="36" y1="158" x2="36" y2="180" stroke="#3a435a" strokeWidth="2" />
-                        </svg>
-                      )}
+                    <div inert={flipped} className="dl-light absolute inset-0 overflow-hidden rounded-[22px] backface-hidden shadow-md">
+                      <TripArt picture={card.art} variant={card.variant} id={card.id} />
 
                       {/* Top pills & stamp */}
-                      <div className="absolute top-3.5 left-3.5 rounded-full bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#0e1530] shadow-xs">
-                        {card.location}
-                      </div>
+                      {card.location && (
+                        <div className="absolute top-3.5 left-3.5 max-w-[calc(100%-80px)] truncate rounded-full bg-white/95 px-3 py-1 text-[11px] font-semibold text-[#0e1530] shadow-xs">
+                          {card.location}
+                        </div>
+                      )}
                       <div className="absolute top-3.5 right-3.5 flex h-12 w-10 flex-col items-center justify-center rounded-md border-2 border-dashed border-white bg-white/95 text-[#3451e8] shadow-sm rotate-3">
                         <Plane className="h-3.5 w-3.5" />
                         <span className="text-[10px] font-bold mt-0.5">{card.stamp}</span>
@@ -889,24 +882,33 @@ export function PlansView() {
                       {/* Bottom overlay */}
                       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0e1530]/65 via-[#0e1530]/25 to-transparent p-4 text-white">
                         <div className="flex items-baseline gap-1.5">
-                          <span className="dl-font-display text-[38px] leading-none">{card.days}</span>
-                          <span className="text-[13px] opacity-90">days</span>
+                          {card.daysAway < 0 ? (
+                            <span className="dl-font-display text-[40px] leading-none">{card.over ? "Done" : "Now"}</span>
+                          ) : (
+                            <>
+                              <span className="dl-font-display text-[56px] leading-none tabular-nums">{card.days}</span>
+                              <span className="text-[14px] opacity-90">{card.days === 1 ? "day" : "days"}</span>
+                            </>
+                          )}
                         </div>
                         <div className="mt-1 flex items-end justify-between gap-2">
-                          <span className="text-[15px] font-semibold">{card.title}</span>
-                          <span className="text-[11.5px] opacity-85">{card.date}</span>
+                          <span className="min-w-0 truncate text-[15px] font-semibold">{card.title}</span>
+                          <span className="shrink-0 text-[11.5px] opacity-85">{card.date}</span>
                         </div>
                       </div>
                     </div>
 
                     {/* Back Packing List */}
-                    <div className="absolute inset-0 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-5 backface-hidden rotate-y-180 flex flex-col justify-between shadow-md">
-                      <div>
+                    <div inert={!flipped} className="absolute inset-0 rounded-[22px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-5 backface-hidden rotate-y-180 flex flex-col justify-between gap-2 shadow-md">
+                      <div className="min-h-0 overflow-y-auto">
                         <div className="dl-eyebrow">PACKING LIST</div>
-                        <h3 className="dl-font-display text-[26px] text-[var(--dl-ink)] mt-0.5">
+                        <h3 className="dl-font-display text-[26px] leading-tight text-[var(--dl-ink)] mt-0.5 line-clamp-2 break-words">
                           {card.title}
                         </h3>
                         <div className="mt-3 space-y-2" onClick={(e) => e.stopPropagation()}>
+                          {card.packing.length === 0 && (
+                            <p className="text-[13px] text-[var(--dl-ink-3)]">Nothing to pack yet. Edit the trip to add things.</p>
+                          )}
                           {card.packing.map((item) => {
                             const on = !!state.packed[item.id];
                             return (
@@ -936,6 +938,25 @@ export function PlansView() {
                       <div className="text-[11px] text-[var(--dl-ink-3)]">Tap anywhere to flip back</div>
                     </div>
                   </div>
+                </div>
+                <div className="mt-1.5 flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    data-trip-edit={card.id}
+                    aria-label={`Edit ${card.title}`}
+                    onClick={() => openTrip(state.trips.find((t) => t.id === card.id))}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-semibold text-[var(--dl-ink-2)] hover:bg-[var(--dl-surface-2)] pointer-coarse:h-11"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                  <DeleteButton
+                    name={card.title}
+                    onDelete={() => deleteTrip(state.trips.find((t) => t.id === card.id)!)}
+                    last={() => addTripButton.current}
+                    className="flex h-9 w-9 items-center justify-center pointer-coarse:h-11 pointer-coarse:w-11"
+                  />
+                </div>
                 </div>
               );
             })}
@@ -967,30 +988,33 @@ export function PlansView() {
                   placeholder="Add a plan…"
                   className="dl-input h-9 w-[170px] text-[12.5px]"
                 />
-                <select
-                  aria-label="Day"
-                  value={planDate}
-                  onChange={(e) => setPlanDay(e.target.value)}
-                  className="dl-input h-9 w-[74px] text-[12.5px] cursor-pointer"
-                >
-                  {weekPlan.map((d) => (
-                    <option key={d.key} value={d.key}>
-                      {d.day}
-                    </option>
-                  ))}
-                </select>
+                <span className="relative shrink-0">
+                  <select
+                    aria-label="Day"
+                    value={planDate}
+                    onChange={(e) => setPlanDay(e.target.value)}
+                    className="dl-input h-9 w-[84px] appearance-none pr-8 text-[12.5px] cursor-pointer"
+                  >
+                    {weekPlan.map((d) => (
+                      <option key={d.key} value={d.key}>
+                        {d.day}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown aria-hidden="true" strokeWidth={1.5} className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 text-[var(--dl-ink-2)]" />
+                </span>
                 <button
                   type="submit"
                   aria-label="Add plan"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white cursor-pointer"
-                  style={{ background: "#8296ff" }}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--dl-fill)] text-[var(--dl-on-fill)] cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
               </form>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+            {/* A phone scrolls the days sideways; the padding keeps a drop ring from being cut off */}
+            <div ref={weekStrip} className="-m-1 flex gap-2 overflow-x-auto p-1 sm:grid sm:grid-cols-4 lg:grid-cols-7">
               {weekPlan.map((col) => {
                 const load = Math.min(1, col.items.length / FULL_DAY_PLANS);
                 const isDrop = dropDay === col.key;
@@ -1015,7 +1039,7 @@ export function PlansView() {
                       setDragChipId(null);
                       setDropDay(null);
                     }}
-                    className={`min-w-0 min-h-[192px] rounded-[18px] p-2.5 flex flex-col gap-2 transition-[background-color,box-shadow] duration-150 ${
+                    className={`w-[136px] shrink-0 sm:w-auto sm:min-w-0 min-h-[170px] rounded-[18px] p-2.5 flex flex-col gap-2 transition-[background-color,box-shadow] duration-150 ${
                       isDrop
                         ? "bg-[var(--dl-primary-soft)] ring-2 ring-[var(--dl-primary)] ring-offset-2 ring-offset-[var(--dl-surface)]"
                         : col.today
@@ -1033,7 +1057,7 @@ export function PlansView() {
                       </span>
                       <span
                         className={`flex h-6 min-w-6 items-center justify-center rounded-full text-[11.5px] font-bold ${
-                          col.today ? "bg-[var(--dl-primary)] text-white" : "text-[var(--dl-ink)]"
+                          col.today ? "bg-[var(--dl-fill)] text-[var(--dl-on-fill)]" : "text-[var(--dl-ink)]"
                         }`}
                       >
                         {col.num}
@@ -1053,9 +1077,13 @@ export function PlansView() {
                       </div>
                     </div>
 
+                    {col.items.length === 0 && (
+                      <p className="px-1 text-[11.5px] text-[var(--dl-ink-3)]">Free day. Lovely.</p>
+                    )}
                     <div className="space-y-1.5">
                       {col.items.map((item) => (
                         <div key={item.id}>
+                        <div className="group/chip relative">
                         <div
                           draggable
                           title={item.t}
@@ -1092,7 +1120,7 @@ export function PlansView() {
                             setDragChipId(null);
                             setDropDay(null);
                           }}
-                          className={`flex items-center gap-1.5 rounded-xl border border-[var(--dl-line)] bg-[var(--dl-surface)] px-2 py-1.5 text-[11.5px] font-semibold text-[var(--dl-ink)] shadow-xs select-none transition-[opacity,border-color] cursor-grab active:cursor-grabbing hover:border-[var(--dl-primary)]/55 ${
+                          className={`flex items-center gap-1.5 rounded-xl border border-[var(--dl-line)] bg-[var(--dl-surface)] px-2 py-1.5 text-[11.5px] font-semibold text-[var(--dl-ink)] shadow-xs select-none transition-[opacity,border-color] cursor-grab active:cursor-grabbing hover:border-[var(--dl-primary)]/55 group-hover/chip:pr-6 pointer-coarse:pr-7 ${
                             dragChipId === item.id ? "opacity-40" : ""
                           }`}
                         >
@@ -1100,7 +1128,16 @@ export function PlansView() {
                             className="h-2 w-2 rounded-full shrink-0"
                             style={{ background: item.c }}
                           />
-                          <span className="truncate">{item.t}</span>
+                          <span className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal">{item.t}</span>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Delete plan: ${item.t}`}
+                          onClick={() => removeChip(item, col.key)}
+                          className="absolute top-1/2 right-1 flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-[var(--dl-ink-3)] opacity-0 transition-opacity group-hover/chip:opacity-100 hover:text-[var(--dl-coral)] focus-visible:opacity-100 pointer-coarse:h-6 pointer-coarse:w-6 pointer-coarse:opacity-100"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
                         </div>
                         {movingChipId === item.id && (
                           <div className="mt-1 space-y-1">
@@ -1157,13 +1194,15 @@ export function PlansView() {
             </div>
           </section>
 
-          <button
-            type="button"
-            onClick={() => setActiveView("calendar")}
-            className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
-          >
-            Open this week in Calendar <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
+          {pageShown(state, "calendar") && (
+            <button
+              type="button"
+              onClick={() => setActiveView("calendar")}
+              className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
+            >
+              Open this week in Calendar <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
 
@@ -1193,21 +1232,22 @@ export function PlansView() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
             {savedReviews.map(({ start, review, metrics }) => (
               <article key={start} className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-[13.5px] font-semibold text-[var(--dl-ink)]">
+                  <h3 className="text-[12px] font-semibold text-[var(--dl-ink-3)]">
                     Week {weekNumber(start)} · {formatDayMonth(start)}
                   </h3>
-                  <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
-                    Saved
+                  {/* The week's word, where one was chosen */}
+                  <span className="min-w-0 truncate rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
+                    {review.word || "Saved"}
                   </span>
                 </div>
                 {metrics.length > 0 && (
                   <dl className="mt-3 grid grid-cols-3 gap-2">
                     {metrics.map((m) => (
-                      <div key={m.label} className="flex flex-col-reverse rounded-xl bg-[var(--dl-surface-2)] px-3 py-2">
+                      <div key={m.label} className="flex flex-col-reverse items-center rounded-xl bg-[var(--dl-surface-2)] px-1.5 py-2 text-center">
                         <dt className="text-[10.5px] text-[var(--dl-ink-3)]">{m.label}</dt>
                         <dd className="dl-font-display text-[21px] leading-tight text-[var(--dl-ink)]">{m.value}</dd>
                       </div>
@@ -1222,42 +1262,53 @@ export function PlansView() {
                 )}
               </article>
             ))}
-            {savedReviews.length === 0 && (
-            <article className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[13.5px] font-semibold text-[var(--dl-ink)]">Week 50 · 7 Dec</h3>
-                <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
-                  Steady
-                </span>
-              </div>
-              <dl className="mt-3 grid grid-cols-3 gap-2">
-                {[
-                  { label: "Tasks", value: "18/22" },
-                  { label: "Focus", value: "19.5h" },
-                  { label: "Habits", value: "71%" },
-                ].map((m) => (
-                  <div
-                    key={m.label}
-                    className="flex flex-col-reverse rounded-xl bg-[var(--dl-surface-2)] px-3 py-2"
-                  >
-                    <dt className="text-[10.5px] text-[var(--dl-ink-3)]">{m.label}</dt>
-                    <dd className="dl-font-display text-[21px] leading-tight text-[var(--dl-ink)]">
-                      {m.value}
-                    </dd>
+            {savedReviews.length === 0 &&
+              (demo ? (
+                <article className="min-w-0 rounded-[18px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[12px] font-semibold text-[var(--dl-ink-3)]">Week 50 · 7 Dec</h3>
+                    <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
+                      Steady
+                    </span>
                   </div>
-                ))}
-              </dl>
-              <p className="mt-3 text-[13px] text-[var(--dl-ink)]">
-                &ldquo;Ran 14k without stopping. Chapter 2 is done.&rdquo;
-              </p>
-              <p className="mt-1.5 truncate text-[11.5px] text-[var(--dl-ink-3)]">
-                Three: Pitch deck draft · Long run 16k · Book dentist for January
-              </p>
-            </article>
-            )}
+                  <dl className="mt-3 grid grid-cols-3 gap-2">
+                    {[
+                      { label: "Tasks", value: "18 of 22" },
+                      { label: "Focus", value: "19.5h" },
+                      { label: "Habits", value: "71%" },
+                    ].map((m) => (
+                      <div
+                        key={m.label}
+                        className="flex flex-col-reverse items-center rounded-xl bg-[var(--dl-surface-2)] px-1.5 py-2 text-center"
+                      >
+                        <dt className="text-[10.5px] text-[var(--dl-ink-3)]">{m.label}</dt>
+                        <dd className="dl-font-display text-[21px] leading-tight text-[var(--dl-ink)]">
+                          {m.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="mt-3 text-[13px] text-[var(--dl-ink)]">
+                    &ldquo;Ran 14k without stopping. Chapter 2 is done.&rdquo;
+                  </p>
+                  <p className="mt-1.5 truncate text-[11.5px] text-[var(--dl-ink-3)]">
+                    Three: Pitch deck draft · Long run 16k · Book dentist for January
+                  </p>
+                </article>
+              ) : (
+                <EmptyLine className="col-span-full">No reviews yet.</EmptyLine>
+              ))}
           </div>
         </section>
       )}
+
+      <TripForm
+        open={tripFormOpen}
+        editing={tripForm}
+        today={todayKey}
+        onSave={saveTrip}
+        onClose={() => setTripFormOpen(false)}
+      />
 
       <WeeklyReviewModal open={reviewOpen} onClose={() => setReviewOpen(false)} />
       <GoalDetailDrawer goal={drawerGoal} onClose={() => setDrawerGoal(null)} />

@@ -25,7 +25,7 @@ describe("seed", () => {
     const m = monthSpend(INITIAL_STATE, "2026-12");
     for (const c of SPEND_CATEGORIES) expect(m.byCategory[c.name]).toBe(c.amount);
     expect(["07", "08", "09", "10", "11"].map((n) => monthSpend(INITIAL_STATE, `2026-${n}`).total)).toEqual([
-      2210, 2580, 2140, 2320, 2050,
+      36400, 41200, 33800, 38600, 31900,
     ]);
   });
 
@@ -39,7 +39,7 @@ describe("seed", () => {
     expect(s.gardenFlowers).toEqual([5, 3, 2, 0, 0, 0, 0]);
     expect(s.weekPlan["2027-03-03"].map((c) => c.id)).toEqual(["w11"]);
     expect(s.goalExtras.goal1.target).toBe("2027-05-20");
-    expect(monthSpend(s, "2027-02").total).toBe(2050);
+    expect(monthSpend(s, "2027-02").total).toBe(31900);
   });
 });
 
@@ -50,7 +50,7 @@ describe("rollTo", () => {
   });
 
   it("archives and starts the next day", () => {
-    const s = { ...sat(), todayMood: 3, gratitude: ["sun", "", ""], gratitudeStreak: 4 };
+    const s = { ...sat(), todayMood: 3, gratitude: ["sun", "", ""], gratitudeStreak: 4, gratitudeRun: undefined };
     const n = rollTo(s, "2026-12-27");
     expect(rollTo(n, "2026-12-27")).toBe(n);
     const rec = n.days["2026-12-26"];
@@ -95,7 +95,7 @@ describe("rollTo", () => {
     expect(n.gratitudeStreak).toBe(0);
     expect(n.habits[0].days).toEqual(Array(7).fill(false));
     expect(n.gardenFlowers).toEqual(Array(7).fill(0));
-    expect(monthSpend(n, "2026-12").total).toBe(1684);
+    expect(monthSpend(n, "2026-12").total).toBe(29100);
     expect(monthSpend(n, "2027-01").total).toBe(0);
   });
 
@@ -115,7 +115,7 @@ describe("rollTo", () => {
     expect(back.contacts[0].daysSince).toBe(s.contacts[0].daysSince - 3);
     expect(back.trips[0].daysAway).toBe(s.trips[0].daysAway + 3);
     expect(weekRecords(back).slice(3)).toEqual([null, null, null, null]);
-    expect(monthSpend(back, "2026-12").total).toBe(1684);
+    expect(monthSpend(back, "2026-12").total).toBe(29100);
 
     const again = rollTo(back, "2026-12-26");
     expect(again.steps).toBe(4280);
@@ -124,7 +124,7 @@ describe("rollTo", () => {
     expect(again.expenses).toEqual(s.expenses);
     expect(again.tasks.map((t) => t.id).sort()).toEqual(s.tasks.map((t) => t.id).sort());
     expect(again.gardenFlowers).toEqual(s.gardenFlowers);
-    expect(monthSpend(again, "2026-12").total).toBe(1684);
+    expect(monthSpend(again, "2026-12").total).toBe(29100);
   });
 });
 
@@ -146,8 +146,8 @@ describe("habits, records, spend, focus", () => {
   it("adds new expenses to the month", () => {
     const s = sat();
     s.expenses = [...s.expenses, { id: "x", label: "x", amount: 0.1, category: "Fun", time: "10:00" }];
-    expect(monthSpend(s, "2026-12").total).toBe(1684.1);
-    expect(monthSpend(rollTo(s, "2026-12-28"), "2026-12").byCategory.Fun).toBe(210.1);
+    expect(monthSpend(s, "2026-12").total).toBe(29100.1);
+    expect(monthSpend(rollTo(s, "2026-12-28"), "2026-12").byCategory.Fun).toBe(3100.1);
   });
 
   const running = (endsAt: Date) => {

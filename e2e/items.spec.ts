@@ -87,9 +87,9 @@ test("a time block, a task and an event can be added or changed", async ({ page 
 
   await page.getByRole("button", { name: "Add a time block" }).click();
   await form(page).getByLabel("Title").fill("Swim");
-  await form(page).getByLabel("Starts").fill("05:00");
+  await form(page).getByLabel("Starts").fill("23:30");
   await add(page, "Add time block");
-  await expect(form(page).getByRole("alert")).toContainText("06:00 to 22:00");
+  await expect(form(page).getByRole("alert")).toContainText("past midnight");
   await form(page).getByLabel("Starts").fill("20:00");
   await form(page).getByLabel("Length").selectOption("90");
   await form(page).getByRole("button", { name: "Add time block" }).dblclick();
@@ -104,23 +104,30 @@ test("a time block, a task and an event can be added or changed", async ({ page 
   await expect(page.getByRole("button", { name: "Edit: Something else" })).toBeVisible();
 
   await goTo(page, "Calendar");
-  await page.getByRole("button", { name: "Edit: Work (until 17:00)" }).click();
-  await expect(form(page).getByLabel("Title")).toHaveValue("Work");
-  await expect(form(page).getByLabel("Length")).toHaveValue("480");
-  await form(page).getByLabel("Day", { exact: true }).fill("0026-12-28");
-  await add(page, "Save");
-  await expect(form(page).getByRole("alert")).toHaveText("Pick a day, with the year in full.");
-  await form(page).getByLabel("Day", { exact: true }).fill(today);
-  await form(page).getByLabel("Time").fill("10:00");
-  await add(page, "Save");
+  // Events are changed from their day: open it, unfold the row
+  await page.locator(`[data-date="${today}"]`).click({ position: { x: 20, y: 20 } });
+  const dayDrawer = page.getByRole("dialog").first();
+  const editor = page.getByRole("dialog").nth(1);
+  await dayDrawer.getByRole("button", { name: "Work (until 17:00)", exact: true }).click();
+  await dayDrawer.getByRole("button", { name: "Change name or length" }).click();
+  await expect(editor.getByLabel("Title")).toHaveValue("Work");
+  await expect(editor.getByLabel("Length")).toHaveValue("480");
+  await editor.getByLabel("Day", { exact: true }).fill("0026-12-28");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(editor.getByRole("alert")).toHaveText("Pick a day, with the year in full.");
+  await editor.getByLabel("Day", { exact: true }).fill(today);
+  await editor.getByLabel("Time").fill("10:00");
+  await editor.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("until 18:00")).toBeVisible();
 
   // Escape leaves everything as it was, and gives the focus back
-  await page.getByRole("button", { name: "Edit: Work", exact: true }).click();
-  await form(page).getByLabel("Title").fill("Nothing");
+  const change = page.getByRole("button", { name: "Change name or length" });
+  if (!(await change.count())) await dayDrawer.getByRole("button", { name: "Work", exact: true }).click();
+  await change.click();
+  await editor.getByLabel("Title").fill("Nothing");
   await page.keyboard.press("Escape");
-  await expect(form(page)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Edit: Work", exact: true })).toBeFocused();
+  await expect(editor).toHaveCount(0);
+  await expect(change).toBeFocused();
 });
 
 for (const theme of ["light", "dark"] as const) {
@@ -140,8 +147,8 @@ for (const theme of ["light", "dark"] as const) {
     await fits("block");
     await page.getByRole("button", { name: /^Edit: / }).first().click();
     await fits("task");
-    for (const [hash, button, name] of [["money", "Add bill", "bill"], ["money", "Add a savings jar", "jar"], ["family", "Edit: Ana's birthday", "birthday"],
-      ["money", "Budget", "budget"], ["family", "Edit: Rosa", "member"], ["family", "Edit: Uncle Ravi", "contact"], ["family", "Edit: Monty", "plant"],
+    for (const [hash, button, name] of [["money", "Add bill", "bill"], ["money", "Add a savings jar", "jar"], ["family", "Edit: Ananya's birthday", "birthday"],
+      ["money", "Budget", "budget"], ["family", "Edit: Sudha", "member"], ["family", "Edit: Uncle Ravi", "contact"], ["family", "Edit: Monty", "plant"],
     ]) {
       await page.goto(`/#${hash}`);
       await page.getByRole("button", { name: button, exact: true }).click();
@@ -205,9 +212,8 @@ test("my own budget, family member, contact, plant, goal and entry", async ({ pa
 
   await goTo(page, "Plans");
   await page.getByRole("button", { name: "New goal" }).click();
-  await page.getByLabel("Goal title").fill("Run");
-  await page.getByLabel("Goal title").press("Enter");
-  await page.getByRole("button", { name: /^0% Run/ }).click();
+  // The new goal's drawer opens, with its name ready to be typed over
+  await page.getByLabel("Goal name").fill("Run");
   await page.getByRole("button", { name: "Edit goal" }).click();
   await expect(page.getByRole("dialog", { name: "Edit goal" })).toBeVisible();
   const goal = page.getByRole("dialog", { name: "Edit goal" });

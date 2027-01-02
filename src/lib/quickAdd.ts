@@ -1,6 +1,7 @@
 /** Reads a Quick Add line. Pure: the store decides what to do with the result. */
-import { addDays, isDateKey, weekdayIndex } from "./dates";
-import type { ExpenseItem } from "./types";
+import { addDays, formatDayMonth, formatWeekday, isDateKey, weekdayIndex } from "./dates";
+import { formatMoney } from "./money";
+import type { ExpenseItem, ViewId } from "./types";
 
 export type QuickAddResult =
   | { kind: "task"; title: string; date?: string; duration?: string }
@@ -10,6 +11,7 @@ export type QuickAddResult =
   | { kind: "reading"; pages: number }
   | { kind: "mood"; mood: 0 | 1 | 2 | 3 | 4 }
   | { kind: "goal"; title: string }
+  | { kind: "habit"; name: string }
   | { kind: "note"; text: string }
   | { kind: "needs-input"; message: string };
 
@@ -513,8 +515,11 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
       return note();
     case "Goal":
       return goal();
+    case "Habit": {
+      const name = tidy(text);
+      return name ? { kind: "habit", name } : needs("Name the habit in a few words.");
+    }
     case "Task":
-    case "Habit":
       return planned(text, "task", todayKey, nowMin);
     case "Event":
       return planned(text, "event", todayKey, nowMin);
@@ -569,4 +574,76 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
     return needs("Just a number. Say what it is for, or pick Expense.");
   }
   return planned(text, "auto", todayKey, nowMin);
+}
+
+type Added = Exclude<QuickAddResult, { kind: "needs-input" }>;
+
+const dayName = (key: string) => `${formatWeekday(key).slice(0, 3)} ${formatDayMonth(key)}`;
+
+/** Where an entry is going, for the line beside "Add …" in search. */
+export function destination(read: Added, todayKey: string): string {
+  switch (read.kind) {
+    case "task":
+      return !read.date || read.date === todayKey ? "Today · Today's list" : `${dayName(read.date)} · Tasks`;
+    case "event":
+      return `${read.date === todayKey ? "Today" : dayName(read.date)}${read.time ? ` ${read.time}` : ""} · Calendar`;
+    case "expense":
+      return `Money · ${formatMoney(read.amount)}`;
+    case "water":
+      return "Health · Water";
+    case "reading":
+      return "Library · Reading";
+    case "mood":
+      return "Journal · Mood";
+    case "goal":
+      return "Plans · Goals";
+    case "habit":
+      return "Today · Habits";
+    case "note":
+      return "Day notes";
+  }
+}
+
+/** What Quick add says once it has added something, and the page "Open" goes to. */
+export function receipt(
+  read: Added,
+  todayKey: string,
+  /** Why nothing could be logged: the day's glasses are full, or no book is being read. */
+  blocked: { water?: boolean; reading?: boolean } = {},
+): { text: string; open: ViewId | "notes" } {
+  switch (read.kind) {
+    case "task":
+      return !read.date || read.date === todayKey
+        ? { text: `${read.title} is on today's list.`, open: "today" }
+        : { text: `${read.title} is set for ${dayName(read.date)}.`, open: "calendar" };
+    case "event":
+      return {
+        text: `${read.title} is on ${dayName(read.date)}${read.time ? ` at ${read.time}` : ""}.`,
+        open: "calendar",
+      };
+    case "expense":
+      return { text: `${formatMoney(read.amount)} for ${read.label} is in Money.`, open: "money" };
+    case "water":
+      return {
+        text: blocked.water
+          ? "Already at 12 glasses today."
+          : `${read.glasses} ${read.glasses === 1 ? "glass" : "glasses"} of water logged.`,
+        open: "health",
+      };
+    case "reading":
+      return {
+        text: blocked.reading
+          ? "Nothing logged. Start a book in the Library first."
+          : `${read.pages} ${read.pages === 1 ? "page" : "pages"} logged.`,
+        open: "library",
+      };
+    case "mood":
+      return { text: "Your mood is saved.", open: "journal" };
+    case "goal":
+      return { text: `${read.title} is on your goals.`, open: "plans" };
+    case "habit":
+      return { text: `${read.name} is on your habits.`, open: "today" };
+    case "note":
+      return { text: "Saved to Day notes.", open: "notes" };
+  }
 }

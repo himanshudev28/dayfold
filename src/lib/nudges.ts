@@ -1,8 +1,11 @@
 /** Which pop-up is worth showing right now. Pure, and only ever built from the planner's own data. */
 import { dueIn, paidUpTo, tapMonth } from "./bills";
 import { addDays, monthKey, weekdayIndex } from "./dates";
+import { pageShown } from "./look";
 import { formatMoney } from "./money";
-import type { PlannerState } from "./types";
+import { dayBlocks } from "./plan/link";
+import { prefsOf } from "./planner-docs";
+import type { PlannerState, ViewId } from "./types";
 
 export type NudgeKind = "water" | "plant" | "block" | "bill" | "habit" | "focus" | "birthday" | "task";
 
@@ -13,6 +16,13 @@ export interface Nudge {
   title: string;
   body: string;
 }
+
+/** The page each kind belongs to: a hidden page raises nothing. The rest are Today's, which is always shown. */
+const PAGE_OF: Partial<Record<NudgeKind, ViewId>> = { water: "health", plant: "family", bill: "money", birthday: "family" };
+export const nudgePageShown = (state: Pick<PlannerState, "prefs">, kind: NudgeKind) => {
+  const page = PAGE_OF[kind];
+  return !page || pageShown(state, page);
+};
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const span = (min: number) => {
@@ -25,15 +35,22 @@ const clock = (min: number) =>
 const inDays = (days: number) => (days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`);
 
 /** Everything true and useful now, most pressing first. */
-export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: number): Nudge[] {
+export function nudgeCandidates(
+  state: PlannerState,
+  todayKey: string,
+  nowMin: number,
+  /** A block whose own card is up: a pop-up would say it twice. */
+  cardedId: string | null = null,
+): Nudge[] {
   // Nothing interrupts a running focus session
   if (state.focusTimer.endsAt !== null) return [];
   const out: Nudge[] = [];
   const awake = nowMin >= 8 * 60 && nowMin < 22 * 60;
   if (!awake) return out;
 
-  const block = state.blocks
-    .filter((b) => !b.done && b.startMin > nowMin && b.startMin - nowMin <= 60)
+  const { lead } = prefsOf(state);
+  const block = dayBlocks(state)
+    .filter((b) => b.id !== cardedId && !b.done && b.startMin > nowMin && b.startMin - nowMin <= lead)
     .sort((a, b) => a.startMin - b.startMin)[0];
   if (block) {
     out.push({
@@ -128,7 +145,7 @@ export function nudgeCandidates(state: PlannerState, todayKey: string, nowMin: n
     });
   }
 
-  return out;
+  return out.filter((n) => nudgePageShown(state, n.kind));
 }
 
 /** The next allowed one after `lastId`, taking turns; never `lastId` again straight away. */
@@ -138,8 +155,9 @@ export function pickNudge(
   nowMin: number,
   lastId: string | null,
   allowed: (kind: NudgeKind) => boolean = () => true,
+  cardedId: string | null = null,
 ): Nudge | null {
-  const all = nudgeCandidates(state, todayKey, nowMin);
+  const all = nudgeCandidates(state, todayKey, nowMin, cardedId);
   // Find the last one before filtering: its place in the turn still counts once its kind is off
   const from = all.findIndex((n) => n.id === lastId) + 1;
   const inTurn = [...all.slice(from), ...all.slice(0, from)];

@@ -1,0 +1,70 @@
+/* A reading nook. Moving: 2 leaves, glow, curtain, page, vine, ribbon = 7. */
+.dl-scene[data-scene] { --lib-lamp: 0; }
+.dl-scene[data-scene="dawn"] { --lib-wall: #b9647f; --lib-trim: #ffd9b8; --lib-wood: #7c3f5c; --lib-inset: #55284a; --lib-floor: #6a3355; }
+.dl-scene[data-scene="day"] { --lib-wall: #2f8f8a; --lib-trim: #ffe6bd; --lib-wood: #9a5a3c; --lib-inset: #5f3327; --lib-floor: #7a4630; }
+.dl-scene[data-scene="dusk"] { --lib-wall: #6d3a78; --lib-trim: #f0a88c; --lib-wood: #5a2c55; --lib-inset: #361a40; --lib-floor: #3f1f46; --lib-lamp: 1; }
+.dl-scene[data-scene="night"] { --lib-wall: #26336b; --lib-trim: #6674b4; --lib-wood: #3a2a58; --lib-inset: #1d1638; --lib-floor: #171338; --lib-lamp: 1; }
+
+.dl-library-set { position: absolute; right: 0; bottom: 0; display: block; }
+.dl-library-wall { fill: var(--lib-wall); }
+.dl-library-trim { fill: var(--lib-trim); }
+.dl-library-wood { fill: var(--lib-wood); }
+.dl-library-inset { fill: var(--lib-inset); }
+.dl-library-floor { fill: var(--lib-floor); }
+.dl-library-floorline { fill: none; stroke: var(--lib-trim); stroke-width: 2; }
+.dl-library-rug { fill: #c8506a; }
+.dl-library-bar { fill: none; stroke: var(--lib-trim); stroke-width: 3; }
+.dl-library-b1 { fill: #e0526b; }
+.dl-library-b2 { fill: #f2b340; }
+.dl-library-b3 { fill: #2fa88f; }
+.dl-library-b4 { fill: #5f6fd6; }
+.dl-library-b5 { fill: #f6e2bf; }
+.dl-library-gilt { fill: #fff3c4; opacity: 0.6; }
+.dl-library-page, .dl-library-page-leaf { fill: #fff7e4; }
+.dl-library-ink { fill: none; stroke: #8a6a7c; stroke-width: 1; }
+.dl-library-brass { fill: #e6b54a; }
+.dl-library-stem { fill: none; stroke: #e6b54a; stroke-width: 3; }
+.dl-library-shade { fill: #f59a6c; }
+.dl-library-lit { opacity: var(--lib-lamp); }
+.dl-library-curtain-cloth { fill: #ef8354; }
+.dl-library-fold { fill: none; stroke: #b4493f; stroke-width: 2; opacity: 0.55; }
+.dl-library-stalk { fill: none; stroke: #2d8a62; stroke-width: 1.5; }
+.dl-library-leafa { fill: #f2b340; }
+.dl-library-leafb { fill: #4cbf7f; }
+
+.dl-library-curtain { animation: dl-library-curtain ease-in-out infinite alternate; }
+.dl-library-glow { animation: dl-library-glow ease-in-out infinite alternate; }
+.dl-library-ribbon,
+.dl-library-vine { animation: dl-library-swing ease-in-out infinite alternate; }
+.dl-library-page { animation: dl-library-page ease-in-out infinite; }
+.dl-library-leaf { animation: dl-library-leaf ease-in-out infinite; }
+
+@keyframes dl-library-curtain { from { transform: skewX(-3.5deg) scaleX(0.95); } to { transform: skewX(3deg) scaleX(1.05); } }
+@keyframes dl-library-glow { from { opacity: 0.75; } to { opacity: 1; } }
+@keyframes dl-library-swing { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes dl-library-page {
+  0%, 62%, 100% { transform: scale(1, 1) rotate(0); opacity: 1; }
+  74% { transform: scale(0.25, 1.25) rotate(-22deg); opacity: 1; }
+  82% { transform: scale(-0.5, 1.1) rotate(8deg); opacity: 0.4; }
+  90% { opacity: 0; }
+}
+@keyframes dl-library-leaf {
+  0%, 100% { transform: translate(-14px, -8px) rotate(-20deg); }
+  50% { transform: translate(16px, 22px) rotate(35deg); }
+}
+
+.dl-library-pile { display: none; }
+@container (width < 640px) {
+  .dl-library-pile { display: block; }
+  /* the ribbon hangs from the pile instead of the tall case */
+  .dl-library-ribbon { right: 20px !important; bottom: -17px !important; scale: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-library-curtain,
+  .dl-library-glow,
+  .dl-library-ribbon,
+  .dl-library-vine,
+  .dl-library-page,
+  .dl-library-leaf { animation: none; }
+}

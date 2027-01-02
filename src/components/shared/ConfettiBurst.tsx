@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { soundsOn } from "@/lib/sounds";
 
 interface BurstInstance {
   id: number;
@@ -32,7 +33,8 @@ const BURST_COLORS = [
 let audioCtx: AudioContext | null = null;
 export function playChime(pitch = 660) {
   try {
-    if (typeof window === "undefined") return;
+    // The "Sounds" switch in Settings
+    if (typeof window === "undefined" || !soundsOn()) return;
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -60,13 +62,15 @@ const listeners = new Set<BurstListener>();
 let nextBurstId = 1;
 
 /**
- * Triggers the signature SmartDuke confetti + floating word pill burst at screen coords
+ * Triggers a confetti + floating word pill burst at screen coords
  * (or directly from a click event's target element / pointer position).
  */
 export function triggerBurst(
   source: React.MouseEvent | { clientX: number; clientY: number } | HTMLElement | null | undefined,
+  /** Empty for sparks alone. */
   word = "Nice!",
-  pitch = 660
+  pitch = 660,
+  count = 16
 ) {
   let x = typeof window !== "undefined" ? window.innerWidth / 2 : 500;
   let y = typeof window !== "undefined" ? window.innerHeight / 2 : 300;
@@ -85,8 +89,8 @@ export function triggerBurst(
     }
   }
 
-  const particles = Array.from({ length: 16 }).map((_, i) => {
-    const angle = (i / 16) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+  const particles = Array.from({ length: count }).map((_, i) => {
+    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
     const dist = 42 + Math.random() * 68;
     return {
       tx: Math.cos(angle) * dist,
@@ -166,7 +170,7 @@ export function ConfettiLayer() {
               />
             )
           )}
-          <b>{b.word}</b>
+          {b.word && <b>{b.word}</b>}
         </div>
       ))}
     </>,

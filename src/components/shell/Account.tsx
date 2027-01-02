@@ -1,25 +1,34 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { Download, LogOut, Moon, NotebookPen, Search, Settings, Sun, Upload, UserRound, X } from "lucide-react";
+import { Download, LogOut, Upload, UserRound, X } from "lucide-react";
+import { recordBackup } from "@/components/settings/backup";
 import { AuthError, CloudUser, MAX_NAME, accountName, prepareSignIn } from "@/lib/cloud/auth";
 import { cloudConfigured } from "@/lib/cloud/client";
 import { formatTimeOfDay, formatDayMonth, toKey } from "@/lib/dates";
+import { demoDay } from "@/lib/day";
+import { prefsOf, setPref } from "@/lib/planner-docs";
+import { saveWording } from "@/lib/saveStatus";
 import { usePlanner } from "@/lib/store";
 import { useDialog } from "./useDialog";
 
 type SyncStatus = ReturnType<typeof usePlanner>["syncStatus"];
 
-const STATUS: Record<SyncStatus, { text: string; dot: string | null }> = {
-  off: { text: "Not syncing", dot: null },
-  starting: { text: "Connecting…", dot: "var(--dl-sky)" },
-  saved: { text: "All changes saved online", dot: "var(--dl-mint)" },
-  saving: { text: "Saving changes…", dot: "var(--dl-sky)" },
-  offline: { text: "Offline. Changes stay on this device and are sent later.", dot: "var(--dl-amber)" },
-  paused: { text: "Sync paused until tomorrow. The app keeps working on this device.", dot: "var(--dl-amber)" },
-  error: { text: "Not everything is saved online. Changes stay on this device.", dot: "var(--dl-coral)" },
+const DOT: Record<SyncStatus, string | null> = {
+  off: null,
+  starting: "var(--dl-sky)",
+  saved: "var(--dl-mint)",
+  saving: "var(--dl-sky)",
+  offline: "var(--dl-amber)",
+  paused: "var(--dl-amber)",
+  error: "var(--dl-coral)",
 };
+
+/** The words for where the latest edits are, the same as everywhere else. */
+function useSaveWording() {
+  const { mode, syncStatus, notice } = usePlanner();
+  return saveWording(mode, syncStatus, Boolean(notice));
+}
 
 /** Far above any real planner; stops a wrong file from freezing the page. */
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -33,24 +42,36 @@ const BODY = "mt-2 text-[13px] text-[var(--dl-ink-2)]";
 const filesNote = (n: number) =>
   `Signing out removes ${n} PDF ${n === 1 ? "file" : "files"} from this device. ${n === 1 ? "It is" : "They are"} not in “Download my data”.`;
 
+/** The name and picture chosen in Settings win over the account's. Nothing of a planner still loading counts. */
+function useOwnLook(user: CloudUser | null) {
+  const { state, mode } = usePlanner();
+  const own = mode === "loading" ? undefined : prefsOf(state);
+  return {
+    name: own?.name || user?.name || "",
+    // "" is a picture taken away: the initial shows
+    photo: own?.photo ?? user?.photo ?? "",
+  };
+}
+
 /** Photo, or the initial when there is none or it fails to load. */
 function Avatar({ user, size }: { user: CloudUser; size: number }) {
   const [failed, setFailed] = useState<string | null>(null);
+  const { name, photo } = useOwnLook(user);
   return (
     <span
-      className="flex shrink-0 items-center justify-center overflow-hidden rounded-full font-bold text-white"
-      style={{ width: size, height: size, fontSize: size * 0.42, background: "var(--dl-primary)" }}
+      className="flex shrink-0 items-center justify-center overflow-hidden rounded-full font-bold"
+      style={{ width: size, height: size, fontSize: size * 0.42, background: "var(--dl-fill)", color: "var(--dl-on-fill)" }}
     >
-      {user.photo && failed !== user.photo ? (
+      {photo && failed !== photo ? (
         <img
-          src={user.photo}
+          src={photo}
           alt=""
           referrerPolicy="no-referrer"
-          onError={() => setFailed(user.photo)}
+          onError={() => setFailed(photo)}
           className="h-full w-full object-cover"
         />
       ) : (
-        accountName(user).charAt(0).toUpperCase()
+        Array.from(name || accountName(user))[0]?.toUpperCase()
       )}
     </span>
   );
@@ -59,7 +80,7 @@ function Avatar({ user, size }: { user: CloudUser; size: number }) {
 /** The person icon or photo, with the sync dot. */
 export function AccountGlyph({ size = 30 }: { size?: number }) {
   const { account, syncStatus } = usePlanner();
-  const dot = account || syncStatus !== "off" ? STATUS[syncStatus].dot : null;
+  const dot = account || syncStatus !== "off" ? DOT[syncStatus] : null;
   return (
     <span className="relative flex items-center justify-center">
       {account ? <Avatar user={account} size={size} /> : <UserRound className="h-[19px] w-[19px]" strokeWidth={1.8} />}
@@ -75,8 +96,9 @@ export function AccountGlyph({ size = 30 }: { size?: number }) {
 }
 
 export function useAccountLabel() {
-  const { account, syncStatus } = usePlanner();
-  return account ? `Account: ${accountName(account)}. ${STATUS[syncStatus].text}` : "Account and sign in";
+  const { account } = usePlanner();
+  const saved = useSaveWording();
+  return account ? `Account: ${accountName(account)}. ${saved}` : "Account and sign in";
 }
 
 function Backdrop({ onClick }: { onClick?: () => void }) {
@@ -93,8 +115,9 @@ function Backdrop({ onClick }: { onClick?: () => void }) {
 
 /** Asks for the name when Google has none, and changes it later. */
 function NameForm({ user, onDone, canCancel }: { user: CloudUser; onDone: () => void; canCancel: boolean }) {
-  const { saveName } = usePlanner();
-  const [name, setName] = useState(user.name);
+  const { saveName, change, mode } = usePlanner();
+  const own = useOwnLook(user);
+  const [name, setName] = useState(own.name);
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,6 +125,8 @@ function NameForm({ user, onDone, canCancel }: { user: CloudUser; onDone: () => 
     setState("busy");
     try {
       await saveName(name);
+      // Settings reads its own copy of the name, which would otherwise hide this one
+      if (mode !== "loading") change((s) => setPref(s, "name", name.trim()));
       onDone();
     } catch {
       setState("failed");
@@ -161,6 +186,8 @@ function Panel({ onClose }: { onClose: () => void }) {
     exportData,
     importData,
   } = usePlanner();
+  const saved = useSaveWording();
+  const own = useOwnLook(account);
   const [view, setView] = useState<View>({ name: "main" });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
@@ -226,6 +253,8 @@ function Panel({ onClose }: { onClose: () => void }) {
     link.download = `dayfold-backup-${toKey(new Date())}.json`;
     link.click();
     URL.revokeObjectURL(url);
+    // The same line Settings shows as "Last backup"
+    recordBackup(account?.uid ?? "guest");
   };
 
   const pickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -313,7 +342,7 @@ function Panel({ onClose }: { onClose: () => void }) {
                 {account && <Avatar user={account} size={44} />}
                 <div className="min-w-0">
                   <h2 id="account-title" className={`${TITLE} break-words`}>
-                    {account?.name || "Your account"}
+                    {(account && own.name) || "Your account"}
                   </h2>
                   {account && <p className="truncate text-[12px] text-[var(--dl-ink-3)]">{account.email}</p>}
                   {account && !askName && (
@@ -346,9 +375,9 @@ function Panel({ onClose }: { onClose: () => void }) {
                   <span
                     aria-hidden="true"
                     className="mt-1 h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: STATUS[syncStatus].dot ?? "var(--dl-line-2)" }}
+                    style={{ background: DOT[syncStatus] ?? "var(--dl-line-2)" }}
                   />
-                  <dd className="font-semibold text-[var(--dl-ink)]">{STATUS[syncStatus].text}</dd>
+                  <dd className="font-semibold text-[var(--dl-ink)]">{saved}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
                   <dt className="text-[var(--dl-ink-3)]">Last synced</dt>
@@ -362,11 +391,16 @@ function Panel({ onClose }: { onClose: () => void }) {
                 </div>
               </dl>
             ) : (
-              <p className={BODY}>
-                {configured
-                  ? "Sign in to have the same planner on every device. It still works offline. Without signing in, everything stays in this browser."
-                  : "Sign-in is not set up in this copy. Everything stays in this browser."}
-              </p>
+              <>
+                <p role="status" className="mt-3 text-[13px] font-semibold text-[var(--dl-ink)]">
+                  {saved}
+                </p>
+                <p className={BODY}>
+                  {configured
+                    ? "Sign in to have the same planner on every device. It still works offline. Without signing in, everything stays in this browser."
+                    : "Sign-in is not set up in this copy. Everything stays in this browser."}
+                </p>
+              </>
             )}
 
             {syncMessage && <p className={BODY}>{syncMessage}</p>}
@@ -416,15 +450,17 @@ function Panel({ onClose }: { onClose: () => void }) {
 export function FirstSignInDialog() {
   const { firstSignIn } = usePlanner();
   // A component of its own, so the next person's question starts clean
-  return firstSignIn ? <FirstQuestion bring={firstSignIn.hasGuestChanges} /> : null;
+  return firstSignIn ? <FirstQuestion /> : null;
 }
 
-function FirstQuestion({ bring }: { bring: boolean }) {
+function FirstQuestion() {
   const { chooseFirstSignIn, signOut, account, state } = usePlanner();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   /** Titles whose PDF did not fit; choosing again then goes ahead without them. */
   const [left, setLeft] = useState<string[]>([]);
+  // What is on screen before the answer is this device's guest planner
+  const samples = demoDay(state) !== null;
   const choose = async (choice: "bring" | "fresh") => {
     setBusy(true);
     setFailed(false);
@@ -485,106 +521,37 @@ function FirstQuestion({ bring }: { bring: boolean }) {
         <div className="mt-5 flex flex-col gap-2">
           <button
             type="button"
-            data-autofocus={bring || undefined}
+            data-autofocus
             disabled={busy}
-            onClick={() => void bringAll()}
-            className={bring ? PRIMARY : GHOST}
+            onClick={() => void choose("fresh")}
+            className={`${PRIMARY} min-h-11`}
           >
-            {left.length ? "Bring the planner anyway" : <>Bring what&apos;s on this device</>}
+            Start empty
           </button>
           <button
             type="button"
-            data-autofocus={!bring || undefined}
             disabled={busy}
-            onClick={() => void choose("fresh")}
-            className={bring ? GHOST : PRIMARY}
+            onClick={() => void bringAll()}
+            aria-describedby={samples ? "first-samples" : undefined}
+            className={`${GHOST} min-h-11`}
           >
-            Start fresh
+            {left.length ? "Bring the planner anyway" : <>Bring what&apos;s on this device</>}
           </button>
+          {samples && (
+            <p id="first-samples" className="text-center text-[12px] text-[var(--dl-ink-2)]">
+              This includes the sample items.
+            </p>
+          )}
           <button
             type="button"
             disabled={busy}
             onClick={notNow}
-            className="mt-1 cursor-pointer text-[12px] font-medium text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)]"
+            className="min-h-11 cursor-pointer text-[12px] font-medium text-[var(--dl-ink-3)] hover:text-[var(--dl-ink)]"
           >
             Not now, sign out
           </button>
         </div>
       </div>
     </div>
-  );
-}
-
-/** Phones have no rail: everything it offers beyond the views lives here. */
-export function MoreSheet({
-  open,
-  onClose,
-  onAccount,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onAccount: () => void;
-}) {
-  const { account, state, setCommandOpen, toggleTheme, setNotesDrawerOpen, setActiveView } = usePlanner();
-  const ref = useDialog<HTMLDivElement>(open, onClose);
-  const then = (run: () => void) => () => {
-    onClose();
-    run();
-  };
-  const items = [
-    { label: account ? "Account" : "Account and sign in", icon: <AccountGlyph size={24} />, run: onAccount },
-    { label: "Search", icon: <Search className="h-[18px] w-[18px]" />, run: () => setCommandOpen(true) },
-    {
-      label: state.theme === "light" ? "Dark mode" : "Light mode",
-      icon: state.theme === "light" ? <Moon className="h-[18px] w-[18px]" /> : <Sun className="h-[18px] w-[18px]" />,
-      run: toggleTheme,
-    },
-    { label: "Day notes", icon: <NotebookPen className="h-[18px] w-[18px]" />, run: () => setNotesDrawerOpen(true) },
-    { label: "Settings", icon: <Settings className="h-[18px] w-[18px]" />, run: () => setActiveView("settings") },
-  ];
-
-  return (
-    <AnimatePresence>
-      {open && (
-        <div className="fixed inset-0 z-50 flex items-end md:hidden">
-          <motion.button
-            type="button"
-            aria-label="Close menu"
-            tabIndex={-1}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-[#0e1530]/40 backdrop-blur-xs"
-          />
-          <motion.div
-            ref={ref}
-            role="dialog"
-            aria-modal="true"
-            aria-label="More"
-            initial={{ y: "100%" }}
-            animate={{ y: 0 }}
-            exit={{ y: "100%" }}
-            transition={{ type: "spring", stiffness: 320, damping: 32 }}
-            className="relative z-10 w-full rounded-t-[26px] border border-[var(--dl-line)] bg-[var(--dl-surface)] p-3 pb-[calc(12px+env(safe-area-inset-bottom))] shadow-2xl"
-          >
-            {items.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={then(item.run)}
-                className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-3 text-left text-[14px] font-medium text-[var(--dl-ink)] hover:bg-[var(--dl-surface-2)]"
-              >
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--dl-surface-2)] text-[var(--dl-ink-2)]">
-                  {item.icon}
-                </span>
-                {item.label}
-              </button>
-            ))}
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
   );
 }

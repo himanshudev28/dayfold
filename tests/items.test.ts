@@ -64,7 +64,7 @@ describe("bills", () => {
     expect(next.calendarEvents.some((e) => e.billId === "bl2")).toBe(false);
     const items = buildItems(next, "2026-12-26", ["2026-12", "2027-01"]);
     const rent = (date: string) => items.get(date)!.filter((i) => /rent/i.test(i.title)).map((i) => i.title);
-    expect(rent("2026-12-01")).toEqual(["Rent · ₹1250"]); // the past stays as it was
+    expect(rent("2026-12-01")).toEqual(["Rent · ₹18,000"]); // the past stays as it was
     expect(rent("2027-01-01")).toEqual(["Flat rent · ₹12,000"]);
     expect(next.bills.find((b) => b.id === "bl2")).toMatchObject({ name: "Flat rent", tone: "ink", edited: true });
   });
@@ -229,26 +229,30 @@ describe("budget, family, contacts, plants, goals and entries", () => {
   const synced = (s: PlannerState) => fromDocs(structuredClone(toDocs(s)), createEmptyState(s.currentDate));
 
   it("a budget is kept on this device and on the others, and is not there until it is set", () => {
-    expect(toDocs(start())).not.toHaveProperty("data/budget");
-    expect("monthBudget" in synced(start())).toBe(false);
-    const s = save(start(), { kind: "budget", values: { month: 45000, day: 900 } });
-    for (const x of [s, synced(s)]) expect([monthBudget(x), x.dailyBudget]).toEqual([45000, 900]);
-    expect(monthBudget(start())).toBe(2400);
+    const none = createEmptyState("2026-12-26");
+    expect(toDocs(none)).not.toHaveProperty("data/budget");
+    expect("monthBudget" in synced(none)).toBe(false);
+    const s = save(start(), { kind: "budget", values: { month: 60000, day: 900 } });
+    for (const x of [s, synced(s)]) expect([monthBudget(x), x.dailyBudget]).toEqual([60000, 900]);
+    expect(monthBudget(none)).toBe(2400);
+    expect(monthBudget(start())).toBe(45000);
   });
 
   it("an older version that saves without the budget does not take it away", () => {
-    const here = save(start(), { kind: "budget", values: { month: 45000, day: 900 } });
+    const none = createEmptyState("2026-12-26");
+    const here = save(start(), { kind: "budget", values: { month: 60000, day: 900 } });
     const { monthBudget: gone, ...older } = here;
-    expect(gone).toBe(45000);
+    expect(gone).toBe(60000);
     // In another tab, and in the copy of a signed-in person that it saved last
-    expect(keepBudget(older as PlannerState, here).monthBudget).toBe(45000);
+    expect(keepBudget(older as PlannerState, here).monthBudget).toBe(60000);
     const kept: Record<string, string> = {};
     const store = { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => void (kept[k] = v) };
     saveUserCopy(store, "u", older as PlannerState, toDocs(here), null);
-    expect(readUserCopy(store, "u", here.currentDate)?.monthBudget).toBe(45000);
+    expect(readUserCopy(store, "u", here.currentDate)?.monthBudget).toBe(60000);
     // Starting over does not take it away either: that would be refused, as an older version is
-    expect(resetBudget(start(), here).monthBudget).toBe(2400);
-    expect("monthBudget" in resetBudget(start(), start())).toBe(false);
+    expect(resetBudget(none, here).monthBudget).toBe(2400);
+    expect(resetBudget(start(), here).monthBudget).toBe(45000);
+    expect("monthBudget" in resetBudget(none, none)).toBe(false);
   });
 
   it("the owner may be called anything, also the name the demo once had", () => {
@@ -260,7 +264,7 @@ describe("budget, family, contacts, plants, goals and entries", () => {
     const steps = (target: number) =>
       jarSteps({ id: "x", name: "", subtitle: "", saved: 0, target, monthly: 0, tone: "sky", presets: [25, 100] });
     expect([100, 3000, 20000, 500000].map(steps)).toEqual([[5], [25, 100], [250, 1000], [5000, 25000]]);
-    expect(start().savingsJars.map(jarSteps)).toEqual([[25, 100], [25, 100], [25, 100]]);
+    expect(start().savingsJars.map(jarSteps)).toEqual([[500, 2000], [500, 2000], [500, 2000]]);
   });
 
   it("a family member can be added, changed and removed, but not the first one", () => {

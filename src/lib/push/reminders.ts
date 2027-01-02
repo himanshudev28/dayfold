@@ -7,7 +7,9 @@ import { billOn, dueIn, paidUpTo, tapMonth } from "../bills";
 import { addDays, formatDayMonth, monthKey, weekdayIndex } from "../dates";
 import { rollTo } from "../day";
 import { formatMoney } from "../money";
-import type { NudgeKind } from "../nudges";
+import { nudgePageShown, type NudgeKind } from "../nudges";
+import { dayBlocks } from "../plan/link";
+import { prefsOf } from "../planner-docs";
 import { KINDS } from "../notify";
 import { formatClock } from "../schedule";
 import type { PlannerState } from "../types";
@@ -37,8 +39,8 @@ export interface DeviceDoc {
 
 export const DAYS_AHEAD = 7;
 export const MAX_ITEMS = 40;
+const DEFAULT_LEAD = 45;
 const LATE_MIN = 30; // how late one may arrive
-const BLOCK_LEAD = 45; // so it still comes before the start
 const KEEP_MIN = 45; // one not sent yet stays listed this long, for one more run
 const FIRST_MIN = 8 * 60;
 const LAST_MIN = 22 * 60 - LATE_MIN; // so a late one still arrives before 22:00
@@ -95,12 +97,17 @@ export function planReminders(
   now: number,
   kinds: readonly NudgeKind[] = KINDS,
   zone = localZone(),
+  /** Instead of the chosen lead for blocks and appointments. */
+  leadMin?: number,
 ): Reminder[] {
   const state = onDay(planner, new Date(wall(now, zone)).toISOString().slice(0, 10));
   const today = state.currentDate;
+  // How long before a block or appointment; at least 45, so it still comes before the start
+  const lead = leadMin ?? prefsOf(state).lead;
+  const wanted = kinds.filter((k) => nudgePageShown(state, k));
   const out: Reminder[] = [];
   const add = (kind: NudgeKind, day: string, min: number, id: string, title: string, body: string) => {
-    if (kinds.includes(kind)) {
+    if (wanted.includes(kind)) {
       out.push({ id: id.slice(0, 200), at: timeOn(day, min, zone), kind, title: cut(title, 80), body: cut(body, 160) });
     }
   };
@@ -112,7 +119,7 @@ export function planReminders(
 
     // Blocks exist for today only; for later days the timed calendar entries are what is known
     const timed = [
-      ...(isToday ? state.blocks : [])
+      ...(isToday ? dayBlocks(state) : [])
         .filter((b) => !b.done)
         .map((b) => ({ id: b.id, title: b.title, start: b.startMin, body: b.subtitle || b.location || "On today's plan" })),
       ...events
@@ -121,10 +128,10 @@ export function planReminders(
     ];
     const seen = new Set<string>();
     for (const { id, title, start, body } of timed) {
-      const at = Math.min(LAST_MIN, Math.max(FIRST_MIN, start - BLOCK_LEAD));
+      const at = Math.min(LAST_MIN, Math.max(FIRST_MIN, start - lead));
       const same = `${title}|${start}`;
       // Too early or too late in the day to be told in time, or on both lists
-      if (!(start - at >= LATE_MIN && start - at <= BLOCK_LEAD + LATE_MIN) || seen.has(same)) continue;
+      if (!(start - at >= LATE_MIN && start - at <= lead + LATE_MIN) || seen.has(same)) continue;
       seen.add(same);
       add("block", day, at, `block:${id}:${day}`, `${name(title)} at ${formatClock(start)}`, body);
     }
@@ -195,7 +202,9 @@ export function planReminders(
 /**
  * The list for one device. `waiting` has the times on its stored list by id: one
  * that is due but not sent yet stays. One that was sent does not come back, and
- * one that was moved to an earlier time is not sent as if it were late.
+ * one that was moved to an earlier time is not sent as if it were late. One still
+ * waiting whose longer lead is already past is sent 45 minutes before instead.
+ * (One not on the list may have been sent already, so it is not brought back.)
  */
 export function buildReminders(
   state: PlannerState,
@@ -205,8 +214,14 @@ export function buildReminders(
   waiting: ReadonlyMap<string, number> = new Map(),
 ): Reminder[] {
   const oldest = now - KEEP_MIN * 60_000;
+  const sendable = (r: Reminder) => r.at > now || (r.at > oldest && waiting.get(r.id) === r.at);
+  const short = new Map(
+    prefsOf(state).lead > DEFAULT_LEAD ? planReminders(state, now, kinds, zone, DEFAULT_LEAD).map((r) => [r.id, r]) : [],
+  );
   return planReminders(state, now, kinds, zone)
-    .filter((r) => r.at > now || (r.at > oldest && waiting.get(r.id) === r.at))
+    .map((r) => (r.at <= now && waiting.has(r.id) ? (short.get(r.id) ?? r) : r))
+    .filter(sendable)
+    .sort((a, b) => a.at - b.at) // a stable sort: equal times keep their order
     .slice(0, MAX_ITEMS);
 }
 

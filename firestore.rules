@@ -88,6 +88,12 @@ service cloud.firestore {
             : name == 'sticky' ? sticky()
             // Its number must be there: a Dayfold that does not know this document would take it out
             : name == 'budget' ? shaped(['month']) && request.resource.data.month is number
+            // `kept` must be there: a Dayfold that does not know these documents would take it out
+            : name in ['prefs', 'extras'] ? shaped(['kept', 'set', 'lists'])
+              && request.resource.data.kept is number
+              && map_('set') && map_('lists')
+              && request.resource.data.get('set', {}).size() <= 40
+              && request.resource.data.get('lists', {}).size() <= 20
             : name.matches('journal-20[2-9][0-9]') && shaped(['entries']) && map_('entries');
         }
         allow read: if owner();

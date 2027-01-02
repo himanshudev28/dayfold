@@ -10,7 +10,9 @@ test("a new task can be added and ticked, and is still there after a reload", as
   await expect.poll(async () => (await task())?.done).toBe(true);
   await page.reload();
   await ready(page);
-  await expect(page.getByText("Post the parcel").first()).toBeVisible();
+  // The newest task waits behind the fold of "Later today"
+  await page.getByRole("button", { name: /^See all/ }).click();
+  await expect(page.getByRole("button", { name: "Toggle Post the parcel" })).toBeVisible();
   expect((await task()).done).toBe(true);
 });
 
@@ -66,7 +68,8 @@ test("the day rolls over at midnight", async ({ page }) => {
   const state = await saved(page);
   expect(state.days["2027-03-10"]).toBeDefined();
   expect(state.waterGlasses).toBe(0);
-  await expect(page.getByText(/11 Mar/i).first()).toBeVisible();
+  // The hero holds a long date for wide screens and a short one for phones; only one is shown.
+  await expect(page.getByText(/11 Mar/i).filter({ visible: true }).first()).toBeVisible();
 });
 
 test("Reset clears my changes and Undo brings them back", async ({ page }) => {

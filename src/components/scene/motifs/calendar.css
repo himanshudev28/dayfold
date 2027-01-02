@@ -1,0 +1,45 @@
+/* Kites over rooftops. Moving: 5 kites, 3 tails, 2 cloths = 10. */
+.dl-scene[data-scene] { --cal-lantern: 0; --cal-lit: var(--cal-window); --cal-string: rgb(45 24 70 / 0.55); }
+.dl-scene[data-scene="dawn"] { --cal-back: #d9778f; --cal-front: #8a4f86; --cal-ledge: #ffc2a1; --cal-window: #5f3366; --cal-tank: #5f3366; }
+.dl-scene[data-scene="day"] { --cal-back: #f0a26b; --cal-front: #c75f52; --cal-ledge: #ffe0b0; --cal-window: #7c3543; --cal-tank: #3d4a7a; }
+.dl-scene[data-scene="dusk"] { --cal-back: #8c4a8e; --cal-front: #4a2a6c; --cal-ledge: #ff9d86; --cal-window: #2e1a4c; --cal-tank: #2e1a4c; --cal-lit: #ffc768; --cal-string: rgb(255 228 210 / 0.65); }
+.dl-scene[data-scene="night"] { --cal-back: #26346f; --cal-front: #151d49; --cal-ledge: #4a5aa8; --cal-window: #0a0f2a; --cal-tank: #0d1436; --cal-lit: #ffcf6b; --cal-string: rgb(190 202 255 / 0.6); --cal-lantern: 1; }
+
+.dl-calendar-roofs { position: absolute; right: 0; bottom: 0; }
+.dl-calendar-back { fill: var(--cal-back); }
+.dl-calendar-front { fill: var(--cal-front); }
+.dl-calendar-ledge { fill: none; stroke: var(--cal-ledge); stroke-width: 3; }
+.dl-calendar-tank { fill: var(--cal-tank); }
+.dl-calendar-aerial { fill: none; stroke: var(--cal-tank); stroke-width: 2; }
+.dl-calendar-window { fill: var(--cal-window); }
+.dl-calendar-lit { fill: var(--cal-lit); }
+.dl-calendar-string { fill: none; stroke: var(--cal-string); stroke-width: 1; }
+.dl-calendar-lantern { opacity: var(--cal-lantern); }
+
+.dl-calendar-kite,
+.dl-calendar-tail,
+.dl-calendar-cloth { position: absolute; }
+.dl-calendar-kite > svg { display: block; }
+.dl-calendar-kite { animation: dl-calendar-sway ease-in-out infinite alternate; }
+.dl-calendar-tail { transform-origin: 10px 0; animation: dl-calendar-tail ease-in-out infinite alternate; }
+.dl-calendar-cloth { transform-origin: 13px 0; animation: dl-calendar-cloth ease-in-out infinite alternate; }
+
+/* Each ends either side of rest, so the still drawing is the middle of the swing */
+@keyframes dl-calendar-sway {
+  from { transform: rotate(-2.4deg); }
+  to { transform: rotate(2.4deg); }
+}
+@keyframes dl-calendar-tail {
+  from { transform: rotate(-9deg); }
+  to { transform: rotate(9deg); }
+}
+@keyframes dl-calendar-cloth {
+  from { transform: skewX(-5deg); }
+  to { transform: skewX(5deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-calendar-kite,
+  .dl-calendar-tail,
+  .dl-calendar-cloth { animation: none; }
+}

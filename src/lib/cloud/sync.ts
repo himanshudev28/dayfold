@@ -10,9 +10,11 @@ import { isDateKey, toKey } from "../dates";
 import { settle } from "../day";
 import { createEmptyState } from "../seed";
 import { keepBudget } from "../money";
+import { keepDocs } from "../planner-docs";
 import { stickyAfterRestore } from "../sticky";
+import type { Lead, Mark } from "../lead";
 import type { PlannerState } from "../types";
-import { metaOf, saveUserCopy, saveUserState, userKey, type Cursor, type Note } from "./copy";
+import { metaOf, readUserCopy, saveUserCopy, saveUserState, userKey, type Cursor, type Note } from "./copy";
 import {
   countChanges,
   diffDocs,
@@ -113,6 +115,8 @@ const errorText = (error: unknown) => {
 function label(name: string) {
   const [folder, id] = name.split("/");
   if (folder === "days") return `the day ${id}`;
+  if (id === "prefs") return "your settings";
+  if (id === "extras") return "your lists";
   return id.startsWith("journal-") ? `the ${id.slice(8)} journal` : id;
 }
 
@@ -181,8 +185,10 @@ export function createSync(options: {
   host: Host;
   store: Store;
   usage: ReturnType<typeof createUsage>;
+  /** Left out, nobody else writes this copy. */
+  lead?: Pick<Lead, "holds" | "write" | "sending" | "settling">;
 }) {
-  const { uid, remote, host, store, usage } = options;
+  const { uid, remote, host, store, usage, lead } = options;
   const meta = () => metaOf(store, uid);
 
   let stopListening: (() => void) | null = null;
@@ -274,8 +280,16 @@ export function createSync(options: {
 
   /** The planner and everything agreed about it, in one write. */
   function save() {
-    full = !saveUserState(store, uid, host.get());
+    if (!ours()) return false;
+    const write = (mark?: Mark) => saveUserState(store, uid, host.get(), mark);
+    full = !(lead ? lead.write(write) : write());
     return !full;
+  }
+
+  /** False once another window has taken over, even if this one has not been told yet. */
+  function ours() {
+    if (!stopped && lead && !lead.holds()) stop();
+    return !stopped;
   }
 
   const settleWaiting = () => {
@@ -352,7 +366,7 @@ export function createSync(options: {
   let held: Batch[] = [];
 
   function receive(batch: Batch) {
-    if (stopped) return;
+    if (!ours()) return;
     const reads = Object.keys(batch.docs).length;
     if (reads) usage.add(reads, 0);
     else if (!pulled) usage.add(1, 0); // an empty answer still costs a read
@@ -438,6 +452,7 @@ export function createSync(options: {
 
   /** One transaction: read, merge with what is there, write what differs. */
   async function send(names: string[]) {
+    if (!ours()) return;
     const m = meta();
     const local = outgoing(toDocs(host.get()));
     const sent: Docs = Object.fromEntries(names.map((n) => [n, local[n] ?? {}]));
@@ -451,6 +466,7 @@ export function createSync(options: {
       m.inFlight[n] = notes.length > MAX_NOTES ? [notes[0], ...notes.slice(1 - MAX_NOTES)] : notes;
     }
     if (!save()) throw { code: "device-full" };
+    lead?.sending();
     heard = new Set();
 
     let result: Docs = {};
@@ -482,7 +498,7 @@ export function createSync(options: {
         seen: stamp(server[n]?.seen, m.device, seq),
       }));
       wrote = writes.filter((w) => w.changes.length).map((w) => w.doc);
-      return stopped ? [] : writes;
+      return ours() ? writes : [];
     });
     try {
       await attempt;
@@ -495,7 +511,7 @@ export function createSync(options: {
       }
       throw error;
     }
-    if (stopped) return;
+    if (!ours()) return;
     usage.add(0, wrote.length);
 
     const now = meta();
@@ -540,6 +556,9 @@ export function createSync(options: {
     pushing = (async () => {
       let problem: { error: unknown } | null = null;
       const tried = new Set<string>();
+      // Another window may be taking the lead at this very moment: what is sent now it would not know of
+      const early = lead?.settling() ?? 0;
+      if (early) await new Promise((resolve) => setTimeout(resolve, early));
       for (;;) {
         // Grouped afresh: a task may have been ticked while the last one was on its way
         const names = grouped(sendable(), Object.keys(meta().inFlight)).find((group) => !group.some((n) => tried.has(n)));
@@ -597,6 +616,15 @@ export function createSync(options: {
     report();
   }
 
+  function stop() {
+    stopped = true;
+    detach();
+    if (timer) clearTimeout(timer);
+    if (retryTimer) clearTimeout(retryTimer);
+    timer = retryTimer = null;
+    settleWaiting();
+  }
+
   return {
     start() {
       stopped = false;
@@ -645,14 +673,7 @@ export function createSync(options: {
       const left = countChanges(pending());
       return { ok: left === 0, pending: left };
     },
-    stop() {
-      stopped = true;
-      detach();
-      if (timer) clearTimeout(timer);
-      if (retryTimer) clearTimeout(retryTimer);
-      timer = retryTimer = null;
-      settleWaiting();
-    },
+    stop,
   };
 }
 
@@ -664,9 +685,44 @@ function keepDevice(next: PlannerState, from: PlannerState): PlannerState {
   return { ...next, theme, weather, flashcardIndex, focusTimer };
 }
 
+/** What was changed from `before` to `after`, as text that can wait in storage and be added to a later planner. */
+export function differenceOf(before: PlannerState, after: PlannerState): string {
+  const [a, b] = [toDocs(before), toDocs(after)];
+  const names = diffDocs(a, b).map((c) => c.doc);
+  const of = (docs: Docs): Docs => Object.fromEntries(names.map((n) => [n, docs[n] ?? {}]));
+  const device = (["theme", "weather", "flashcardIndex", "focusTimer"] as const).filter((k) => before[k] !== after[k]);
+  return JSON.stringify({ before: of(a), after: of(b), device: Object.fromEntries(device.map((k) => [k, after[k]])) });
+}
+
+/** `state` with such a difference. As it is when the text cannot be read. */
+export function withDifference(state: PlannerState, text: string): PlannerState {
+  try {
+    const { before, after, device } = JSON.parse(text) as { before: Docs; after: Docs; device: Partial<PlannerState> };
+    const next = plannerFrom(mergeDocs(before, toDocs(state), after), { ...state, ...device });
+    return next ?? state;
+  } catch {
+    return state;
+  }
+}
+
+/** Runs `work` while no other window of this browser is in its own. */
+export type Turn = <T>(work: () => T) => Promise<T>;
+const atOnce: Turn = async (work) => work();
+
+/**
+ * Starts the copy of a user, unless another window has started it meanwhile: then that
+ * one is taken and nothing is written. Null when the browser's storage refuses.
+ */
+export function firstCopy(store: Store, uid: string, state: PlannerState, base: Docs, cursor: Cursor | null) {
+  const there = readUserCopy(store, uid, toKey(new Date()));
+  if (there) return { state: there, there: true };
+  return saveUserCopy(store, uid, state, base, cursor) ? { state, there: false } : null;
+}
+
 /**
  * What to do when someone signs in on a device with no copy of theirs: open
- * what the cloud has, or ask before anything is uploaded.
+ * what the cloud has, or ask before anything is uploaded. `there`: another window
+ * opened it while this one waited for the server.
  */
 export async function openAccount(
   remote: Remote,
@@ -674,21 +730,32 @@ export async function openAccount(
   uid: string,
   device: PlannerState,
   usage: ReturnType<typeof createUsage>,
-): Promise<{ kind: "cloud"; state: PlannerState } | { kind: "empty" }> {
+  turn: Turn = atOnce,
+): Promise<{ kind: "cloud"; state: PlannerState; there?: true } | { kind: "empty" }> {
   const { docs, newest } = await remote.fetchAll();
   // A query that finds nothing still costs one read
   const inDays = Object.keys(docs).filter((name) => name.startsWith("days/")).length;
   usage.add(Math.max(1, inDays) + Math.max(1, Object.keys(docs).length - inDays), 0);
-  if (!Object.keys(docs).length) return { kind: "empty" };
-  const state = plannerFrom(docs, keepDevice(createEmptyState(device.currentDate), device));
-  if (!state) throw new Error("unreadable");
-  saveUserCopy(store, uid, state, docs, newest);
-  return { kind: "cloud", state };
+  return turn(() => {
+    if (!Object.keys(docs).length) {
+      const there = readUserCopy(store, uid, toKey(new Date()));
+      return there ? { kind: "cloud", state: there, there: true } : { kind: "empty" };
+    }
+    const state = plannerFrom(docs, keepDevice(createEmptyState(device.currentDate), device));
+    if (!state) throw new Error("unreadable");
+    const found = firstCopy(store, uid, state, docs, newest);
+    return found?.there ? { kind: "cloud", state: found.state, there: true } : { kind: "cloud", state };
+  });
 }
 
-/** The planner a new account starts with. */
+/**
+ * The planner a new account starts with. Today's water stays with the guest planner:
+ * that copy lives on, and the same glasses in both would count twice.
+ */
 export function firstPlanner(choice: "bring" | "fresh", device: PlannerState): PlannerState {
-  return choice === "bring" ? device : keepDevice(createEmptyState(device.currentDate), device);
+  return choice === "bring"
+    ? { ...device, waterGlasses: 0, waterLastTime: "" }
+    : keepDevice(createEmptyState(device.currentDate), device);
 }
 
 export const exportPlanner = (state: PlannerState) => JSON.stringify(state, null, 2);
@@ -720,8 +787,12 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  const next = keepBudget(
-    stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+  // A backup from before the choices and the extras says nothing about them, so the ones here stay
+  const next = keepDocs(
+    keepBudget(
+      stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+      current,
+    ),
     current,
   );
   return { ok: true, state: keepDevice(settle(next, new Date(), toKey), current) };

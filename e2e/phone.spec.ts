@@ -6,7 +6,11 @@ test("phone size: every view fits, and More opens", async ({ page }) => {
   await open(page);
   const bar = page.getByRole("navigation", { name: "Mobile navigation" });
   for (const view of VIEWS) {
-    await bar.getByRole("button", { name: view, exact: true }).click();
+    // The bar holds seven pages; the others are in More
+    if (view === "Library" || view === "Journal") {
+      await bar.getByRole("button", { name: "More" }).click();
+      await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: view, exact: true }).click();
+    } else await bar.getByRole("button", { name: view, exact: true }).click();
     await page.waitForTimeout(350);
     const wider = await page.evaluate(() => {
       const width = document.documentElement.clientWidth;

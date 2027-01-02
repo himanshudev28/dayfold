@@ -1,0 +1,4 @@
+/* The section tabs in the Plans banner: the frame styles aria-pressed, and these are tabs */
+.dl-scene-glass.dl-plans-tabs { flex-wrap: wrap; }
+.dl-scene-glass.dl-plans-tabs > button[aria-selected="true"],
+.dl-scene-glass.dl-plans-tabs > button[aria-selected="true"]:hover { background: #fff; color: #0e1530; }

@@ -5,8 +5,11 @@
  */
 import { formatDayMonth, isDateKey } from "./dates";
 import { blankRecord, EMPTY_GRATITUDE, SPEND_CATEGORY_IDS } from "./day";
-import { createInitialState, demoHistory, INITIAL_STATE, SEED_ANCHOR, SPANISH_CARDS } from "./seed";
+import { createDemo as createDemoV1, demoHistory as demoHistoryV1, SEED_ANCHOR } from "./demo/v1";
+import { createEmptyState, createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
 import { isUntouchedDemo } from "./cloud/shape";
+import { readExtras } from "./extras";
+import { keptDoc } from "./prefs";
 import type { PlannerState } from "./types";
 
 export const STORAGE_KEY = "dayfold_planner_v3";
@@ -198,6 +201,17 @@ const days: Check<PlannerState["days"]> = (v, fallback, ctx) => {
   ) as PlannerState["days"];
 };
 
+/** data/prefs or data/extras: absent until something is set. What is inside is held as it came. */
+const keptDocument: Check = (v, _fallback, ctx) => {
+  if (isObj(v)) {
+    // A damaged half is emptied, so the original is worth keeping
+    if ([v.set, v.lists].some((part) => part !== undefined && !isObj(part))) ctx.lost += 1;
+    return keptDoc(v);
+  }
+  if (v !== undefined) ctx.lost += 1;
+  return undefined;
+};
+
 const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   currentDate: dateKey,
   days: days as Check<unknown>,
@@ -209,7 +223,18 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   weekPlan: dict(items({ id: str, t: str, c: str }), isDateKey, Array.isArray),
   packed: dict(bool, anyKey, (v) => typeof v === "boolean"),
   plannedMeals: strings,
-  weeklyReviews: dict(shape({ highlight: str, nextFocus: str }), isDateKey, isObj),
+  weeklyReviews: dict(
+    // Nothing filled in: a blank made here would count as this device's edit at the next sync
+    shape({
+      highlight: optional(str),
+      nextFocus: optional(str),
+      willChange: optional(str),
+      priorities: optional(strings),
+      word: optional(str),
+    }),
+    isDateKey,
+    isObj,
+  ),
   goalExtras: named(dict(
     shape({
       target: optional(str),
@@ -260,7 +285,15 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   plate,
   groceries: items(tick),
   exercises: items({ id: str, name: str, detail: str, muscles: strings, sets: bools, tone }),
-  goals: items({ id: str, shortTitle: str, title: str, tagline: str, tone, milestones: items(tick) }),
+  goals: items({
+    id: str,
+    shortTitle: str,
+    title: str,
+    tagline: str,
+    tone,
+    milestones: items(tick),
+    jarId: optional(str),
+  }),
   selectedGoalId: str,
   trips: items({
     id: str,
@@ -272,6 +305,7 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     packing: items(tick),
     budget: num,
     saved: num,
+    nights: optional(num),
   }),
   calendarEvents: items({
     id: str,
@@ -309,7 +343,17 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
     tone,
     presets: numbers,
   }),
-  family: nonEmpty(items({ id: str, name: str, role: str, avatar: str, tone, helpedCount: num, edited: optional(bool) })),
+  family: nonEmpty(items({
+    id: str,
+    name: str,
+    role: str,
+    avatar: str,
+    tone,
+    helpedCount: num,
+    edited: optional(bool),
+    weekStart: optional(dateKey),
+    weekHelped: optional(num),
+  })),
   turnChores: items({
     id: str,
     name: str,
@@ -358,10 +402,12 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   removedBookIds: optional(strings),
   sticky: optional(items({ ...tick, kind: oneOf(["note", "todo"] as const) })),
   removedStickyIds: optional(strings),
+  prefs: keptDocument,
+  extras: keptDocument,
   spanishStreak: num,
   spanishXp: num,
-  flashcardIndex: (v, fallback, ctx) =>
-    Math.abs(Math.trunc(num(v, fallback, ctx) as number)) % SPANISH_CARDS.length,
+  // Held to the number of cards in validateState, which can see the person's own
+  flashcardIndex: (v, fallback, ctx) => Math.abs(Math.trunc(num(v, fallback, ctx) as number)),
   gratitude,
   gratitudeStreak: num,
   journalEntries: items({
@@ -443,6 +489,8 @@ export function validateState(raw: Record<string, unknown>, fallback: PlannerSta
     const value = check(raw[key], fallback[key], ctx);
     if (value !== undefined) state[key] = value;
   }
+  const cards = readExtras(state.extras).cards.length || SPANISH_CARDS.length;
+  state.flashcardIndex = (state.flashcardIndex as number) % cards;
   toRupees(state as unknown as PlannerState);
   ownerIsYou(state as unknown as PlannerState);
   return { state: state as unknown as PlannerState, lost: ctx.lost };
@@ -463,14 +511,17 @@ function parseObject(raw: string): Obj | null {
   }
 }
 
-/** v2 had no dates of its own; its "today" was the demo's, 26 December 2026. */
+/**
+ * v2 had no dates of its own; its "today" was the demo's, 26 December 2026. Its
+ * demo is the frozen first one, whatever today's demo has become.
+ */
 export function migrateV2(saved: Record<string, unknown>, goalsRaw: string | null): PlannerState {
-  const seed = createInitialState(SEED_ANCHOR);
+  const seed = createDemoV1(SEED_ANCHOR);
   const { state } = validateState({ ...saved, currentDate: SEED_ANCHOR }, seed);
 
   // v2 lacked newly seeded events: refresh seed ones, keep moved dates, ticks and the user's own
   const byId = new Map(state.calendarEvents.map((e) => [e.id, e]));
-  const seedIds = new Set(INITIAL_STATE.calendarEvents.map((e) => e.id));
+  const seedIds = new Set(seed.calendarEvents.map((e) => e.id));
   state.calendarEvents = [
     ...seed.calendarEvents.map((e) => {
       const prev = byId.get(e.id);
@@ -488,7 +539,7 @@ export function migrateV2(saved: Record<string, unknown>, goalsRaw: string | nul
     return isDateKey(key) ? { ...e, dateKey: key, date: formatDayMonth(key) } : e;
   });
 
-  state.days = demoHistory(SEED_ANCHOR, state.habits, state.gardenFlowers);
+  state.days = demoHistoryV1(SEED_ANCHOR, state.habits, state.gardenFlowers);
   // v2 showed its sleep times as today's, and had no idea of overdue bills
   state.sleepSetOn = SEED_ANCHOR;
   state.bills = state.bills.map((b) => ({ ...b, since: SEED_ANCHOR }));
@@ -568,6 +619,9 @@ export function readStickyCopy(store: Store, key: string) {
 export function loadState(store: Store, todayKey: string, key: string = STORAGE_KEY): Loaded {
   let canSave = true;
   let problem: Loaded["problem"] = null;
+  /* Nothing of the demo's ever fills a gap in a signed-in person's planner */
+  const guest = key === STORAGE_KEY;
+  const start = guest ? createInitialState : createEmptyState;
   /* A signed-in user's damaged data stays under their key, so signing out removes it */
   const aside = key === STORAGE_KEY ? CORRUPT_KEY : `${key}:corrupt`;
   const unreadable = (raw: string) => {
@@ -586,7 +640,7 @@ export function loadState(store: Store, todayKey: string, key: string = STORAGE_
           if (kept) Object.assign(parsed, { sticky: kept.sticky, removedStickyIds: kept.removedStickyIds });
         }
         const newer = typeof parsed.schemaVersion === "number" && parsed.schemaVersion > 3;
-        const { state, lost } = validateState(parsed, fallbackState(parsed.currentDate));
+        const { state, lost } = validateState(parsed, (guest ? fallbackState : createEmptyState)(parsed.currentDate));
         if (newer) return { state, canSave: false, problem: "newer" };
         if (lost === 0) return { state, canSave: true, problem: null };
         // Parts had to be dropped: keep the original before it is saved over
@@ -607,9 +661,9 @@ export function loadState(store: Store, todayKey: string, key: string = STORAGE_
       if (problem === null) unreadable(v2);
     }
   } catch {
-    return { state: createInitialState(todayKey), canSave: false, problem: "unavailable" };
+    return { state: start(todayKey), canSave: false, problem: "unavailable" };
   }
-  return { state: createInitialState(todayKey), canSave, problem };
+  return { state: start(todayKey), canSave, problem };
 }
 
 /** Writes the state; false when the browser refused. */

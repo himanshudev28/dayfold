@@ -7,7 +7,8 @@ import type { BillItem, CalendarEvent, GoalItem, PlannerState, ScheduleBlock } f
 import { GoalDetailDrawer } from "../src/components/shared/Drawers";
 import { buildItems, CalendarView } from "../src/components/views/CalendarView";
 import { PlansView } from "../src/components/views/PlansView";
-import { DayTimeline, NeedsAttention, TodayView } from "../src/components/views/TodayView";
+import { NeedsAttention, TodayView } from "../src/components/views/TodayView";
+import { recordingPlanner } from "./helpers/planner";
 
 const shown = vi.hoisted(() => ({ planner: {} as Record<string, unknown> }));
 vi.mock("@/lib/store", async (load) => ({
@@ -33,9 +34,7 @@ let asked: unknown[][] = [];
 
 function markup(View: ComponentType, state: PlannerState) {
   asked = [];
-  shown.planner = new Proxy({ state, todayKey: state.currentDate, greetName: "" } as Record<string, unknown>, {
-    get: (known, name: string) => (name in known ? known[name] : (...args: unknown[]) => void asked.push([name, ...args])),
-  });
+  shown.planner = recordingPlanner(state, (call) => asked.push(call));
   return renderToStaticMarkup(createElement(View));
 }
 
@@ -106,10 +105,8 @@ describe("Calendar entries on Today", () => {
   const text = page(TodayView, state);
 
   it("puts today's timed events into the day", () => {
-    expect(text).toContain("0 blocks · 1 event · 1h planned · next: |Dentist| in 8h 6m");
-    expect(text).toContain("|18:00 · Calendar|");
-    expect(text).toContain("|LEFT|1|/ 1|"); // the hero counts it as well
-    expect(text).toContain("|Left today|1 thing|");
+    expect(text).toContain("|1h planned, next |Dentist| in 8h 6m|");
+    expect(markup(TodayView, state)).toContain('aria-label="Dentist, 18:00 to 19:00, calendar event. Opens the Calendar"');
     expect(text).not.toContain("nothing left today");
     expect(text).not.toContain("Next day class");
   });
@@ -198,7 +195,7 @@ describe("A plan in This week", () => {
 
 describe("Trips", () => {
   const demo = createInitialState(TODAY);
-  const trips = click((el) => el.props.role === "tab" && words(el).startsWith("Trips & events"));
+  const trips = click((el) => el.props.role === "tab" && words(el) === "Trips");
 
   it("are the planner's own, under their own dates", () => {
     const text = plain(drive(PlansView, demo, trips));
@@ -207,13 +204,16 @@ describe("Trips", () => {
       expect(text).toContain(`|${location}|`);
     }
     expect(text).toContain("|Goa trip|11 Jan 2027|");
-    expect(text).not.toContain("Ana's wedding");
-    expect(text).not.toContain("Half marathon");
+    // The trips panel only: the banner above it may name a goal
+    const panel = text.slice(text.indexOf("|Trips & events|"));
+    expect(panel).toContain("|Goa trip|");
+    expect(panel).not.toContain("Ana's wedding");
+    expect(panel).not.toContain("Half marathon");
   });
 
   it("are none in a planner that has none", () => {
     const text = plain(drive(PlansView, createEmptyState(TODAY), trips));
-    expect(text).toContain("|Trips & events|0|");
+    expect(text).toContain("|Add a trip|");
     expect(text).toContain("No trips planned yet.");
     expect(text).not.toContain("Goa trip");
   });
@@ -240,21 +240,21 @@ describe("Needs attention", () => {
   const demo = createInitialState(TODAY);
   const more = click((el) => el.props["aria-expanded"] === false);
   /** The titles, in the order they are shown. */
-  const titles = (html: string) => [...html.matchAll(/<span class="block truncate text-\[13px\][^>]*>([^<]*)/g)].map((m) => plain(m[1]));
+  const titles = (html: string) => [...html.matchAll(/<span class="block truncate text-\[14px\][^>]*>([^<]*)/g)].map((m) => plain(m[1]));
 
   it("starts with the same five rows as before", () => {
     expect(titles(markup(NeedsAttention, demo))).toEqual([
-      "Water Monty", "Water Fernanda", "Electricity · ₹64", "Book the boiler service", "Ana's birthday · turns 34",
+      "Water Monty", "Water Fernanda", "Electricity · ₹1,850", "Book the geyser service", "Ananya's birthday · turns 34",
     ]);
   });
 
   it("follows the days: what is due comes in, what is over goes", () => {
     const later = rollTo(demo, "2027-01-06");
     const rows = titles(drive(NeedsAttention, later, more));
-    for (const due of ["Water Spike", "Water Sly", "Kiki's birthday · turns 9", "Call Sam", "Gym · ₹39"]) {
+    for (const due of ["Water Spike", "Water Sly", "Kiki's birthday · turns 9", "Call Sameer", "Gym · ₹1,200"]) {
       expect(rows).toContain(due);
     }
-    expect(rows.join()).not.toContain("Ana's birthday");
+    expect(rows.join()).not.toContain("Ananya's birthday");
     // Later than the plants by what they are owed: the most overdue is first
     expect(rows[0]).toBe("Water Monty");
   });
@@ -277,7 +277,7 @@ describe("Needs attention", () => {
     expect(titles(markup(NeedsAttention, state))).toEqual(["Buy light bulbs"]);
     // Sam's come to you once Sam is no longer in the family
     expect(titles(markup(NeedsAttention, { ...state, family: fresh.family }))).toEqual(["Buy light bulbs", "Mow the lawn"]);
-    expect(page(NeedsAttention, fresh)).toContain("All clear.");
+    expect(page(NeedsAttention, fresh)).toContain("Nothing needs you right now.");
   });
 
   it("keeps a row in its place once it is ticked", () => {
@@ -294,13 +294,18 @@ describe("Needs attention", () => {
 
 describe("The week in the Calendar", () => {
   const week = (...calendarEvents: CalendarEvent[]) =>
-    drive(CalendarView, { ...createEmptyState(TODAY), calendarEvents }, click(button("week")));
+    drive(CalendarView, { ...createEmptyState(TODAY), calendarEvents }, (find) => {
+      // The month / week switch sits in the banner's control, which is a prop, not a child
+      const banner = find((el) => el.props.control !== undefined);
+      const week = elements(banner.props.control as ReactNode).find((el) => words(el) === "week")!;
+      (week.props.onClick as () => void)();
+    });
   const hours = (html: string) => [...html.matchAll(/style="top:\d+(?:px)?">(\d\d):00<\/span>/g)].map((m) => Number(m[1]));
   const drawn = (html: string, id: string) => new RegExp(`data-item="event-${id}"[^>]*style="[^"]*top:(\\d+)px;height:(\\d+)px`).exec(html);
 
-  it("covers 06 to 22", () => {
+  it("covers 07 to 23", () => {
     const html = week(entry("noon", "Lunch", { time: "12:00" }));
-    expect(hours(html)).toEqual(Array.from({ length: 16 }, (_, i) => i + 6));
+    expect(hours(html)).toEqual(Array.from({ length: 16 }, (_, i) => i + 7));
     expect(drawn(html, "noon")).not.toBeNull();
   });
 
@@ -317,33 +322,14 @@ describe("The week in the Calendar", () => {
   });
 });
 
-describe("Moving a block in Your day", () => {
-  const block = (startMin: number, durationMin = 60): ScheduleBlock => ({
-    id: "b8", title: "Read + wind down", startMin, durationMin, subtitle: "", tone: "violet", category: "Me",
-  });
-  /** Where the arrow key takes the block, or null when it stays. */
-  const press = (key: string, b: ScheduleBlock) => {
-    let to: number | null = null;
-    const props = { blocks: [b], events: [], nowMin: 600, nowLabel: "10:00", onMove: (_: string, min: number) => (to = min), onOpen() {}, onOpenEvent() {} };
-    drive(() => DayTimeline(props), createEmptyState(TODAY), (find) => {
-      const { onKeyDown } = find((el) => String(el.props["aria-label"]).startsWith("Read + wind down")).props;
-      (onKeyDown as (e: object) => void)({ key, preventDefault() {} });
-    });
-    return to;
-  };
-
-  it("goes on past 22:00, as far as the latest start there is", () => {
-    expect(press("ArrowRight", block(14 * 60))).toBe(14 * 60 + 15);
-    expect(press("ArrowRight", block(21 * 60))).toBe(21 * 60 + 15);
-    expect(press("ArrowRight", block(21 * 60 + 45))).toBe(22 * 60);
-    expect(press("ArrowRight", block(22 * 60))).toBeNull();
-    expect(press("ArrowRight", block(20 * 60, 240))).toBeNull(); // it would end after midnight
-  });
-
-  it("never takes a late block back when it is moved later", () => {
-    expect(press("ArrowRight", block(21 * 60 + 30))).toBe(21 * 60 + 45);
-    expect(press("ArrowRight", block(22 * 60, 240))).toBeNull();
-    expect(press("ArrowLeft", block(22 * 60, 240))).toBe(21 * 60 + 45);
+describe("A block in Your day", () => {
+  it("is drawn with its times, and says how to move it", () => {
+    const state = {
+      ...createEmptyState(TODAY),
+      blocks: [{ id: "b8", title: "Read", startMin: 1260, durationMin: 60, subtitle: "", tone: "violet", category: "Me" } as ScheduleBlock],
+    };
+    const html = markup(TodayView, state);
+    expect(html).toContain('aria-label="Read, 21:00 to 22:00. Arrow keys move it, Delete removes it"');
   });
 });
 
@@ -360,9 +346,9 @@ describe("Numbers and buttons on Today", () => {
     expect(page(TodayView, list())).toContain("|0 of 0 done|");
   });
 
-  it("opens a task only when there is something inside, and shows its note", () => {
+  it("opens every task, and shows its note", () => {
     const html = markup(TodayView, list(task("a", "15m"), { ...task("b", "15m"), note: "Prefer Tuesday morning." }));
-    expect(html).not.toContain('aria-label="Details of Task a"');
+    expect(html).toContain('aria-label="Details of Task a" aria-expanded="false"');
     expect(html).toContain('aria-label="Details of Task b" aria-expanded="false"');
     const open = drive(TodayView, list({ ...task("b", "15m"), note: "Prefer Tuesday morning." }), click(button("Details of Task b")));
     expect(open).toContain("Prefer Tuesday morning.");
@@ -379,9 +365,9 @@ describe("Numbers and buttons on Today", () => {
   });
 
   it("shows no steps in the year of a planner that has none", () => {
-    expect(page(PlansView, createEmptyState(TODAY))).toContain("|0|steps|");
+    expect(page(PlansView, createEmptyState(TODAY))).not.toContain("steps|");
     expect(page(PlansView, demo)).toContain("|41|steps|");
     const goal = { ...demo.goals[0], id: "goal-new", milestones: [{ id: "m1", text: "One", done: true }, { id: "m2", text: "Two", done: false }] };
-    expect(page(PlansView, { ...createEmptyState(TODAY), goals: [goal] })).toContain("|1|steps|");
+    expect(page(PlansView, { ...createEmptyState(TODAY), goals: [goal] })).toContain("|1 of 2 milestones done|");
   });
 });

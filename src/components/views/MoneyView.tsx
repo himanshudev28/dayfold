@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { BellRing, Check, Pencil, PieChart, PiggyBank, Plus, ReceiptIndianRupee, Repeat, Trash2, TrendingDown } from "lucide-react";
 import { SPEND_CATEGORIES } from "@/lib/seed";
@@ -8,15 +8,19 @@ import { addDays, formatMonth, fromKey, monthKey } from "@/lib/dates";
 import { monthSpend } from "@/lib/day";
 import { addMonths, billDue, dueIn, paidUpTo } from "@/lib/bills";
 import { billLook, jarSteps } from "@/lib/items";
-import { CURRENCY, formatMoney, monthBudget, parseAmount } from "@/lib/money";
+import { budgetOf, CURRENCY, formatMoney, parseAmount } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
+import { pageShown } from "@/lib/look";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
+import { MoneyListDrawer, type MoneyList } from "@/components/money/MoneyListDrawer";
+import { SceneBanner } from "@/components/scene/SceneBanner";
+import { MoneyMotif } from "@/components/scene/motifs/money";
+import { scrollBehavior } from "@/components/shared/announce";
 import {
   CARD,
   CardHead,
   CountUp,
-  PageHead,
   StatTile,
   TONE_STOPS,
   toneGradient,
@@ -56,7 +60,7 @@ function donutSlices(byCategory: Record<Category, number>) {
   const total = CATEGORIES.reduce((s, c) => s + byCategory[c], 0);
   let before = 0;
   return SPEND_CATEGORIES.map(({ name }) => {
-    const amount = Math.round(byCategory[name]);
+    const amount = Math.round(byCategory[name] * 100) / 100;
     const span = total ? (byCategory[name] / total) * 360 : 0;
     const gap = Math.min(SLICE_GAP, span / 3);
     const from = before + gap;
@@ -72,15 +76,24 @@ function donutSlices(byCategory: Record<Category, number>) {
   });
 }
 
-/** Six-month trend geometry, ending with this month. Months with nothing recorded get no point. */
-function spendTrend(state: PlannerState, todayKey: string) {
-  const budget = monthBudget(state);
+/** A card's subtitle that wraps rather than being cut off. */
+const Sub = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => (
+  <span className={`block whitespace-normal ${className}`}>{children}</span>
+);
+
+/**
+ * Six-month trend geometry, ending with this month. Months with nothing recorded get no point,
+ * and `budget` is 0 when there is none to draw.
+ */
+function spendTrend(state: PlannerState, todayKey: string, budget: number) {
   const months: string[] = [monthKey(todayKey)];
   while (months.length < 6) months.unshift(monthKey(addDays(`${months[0]}-01`, -1)));
   const totals = months.map((m) => monthSpend(state, m).total);
-  // Gridline step: 500, wider if a month or the budget runs past 2.5k
-  const step = Math.max(500, Math.ceil(Math.max(budget, ...totals) / 5 / 500) * 500);
-  const scale = 128.05 / (step * 5);
+  // Gridlines every 500 (wider past 2.5k), and no more of them than the tallest month or the budget needs
+  const top = Math.max(budget, ...totals);
+  const step = Math.max(500, Math.ceil(top / 5 / 500) * 500);
+  const lines = Math.max(1, Math.ceil(top / step));
+  const scale = 128.05 / (step * lines);
   const points = months.map((key, i) => ({
     key,
     month: formatMonth(`${key}-01`).slice(0, 3),
@@ -102,9 +115,12 @@ function spendTrend(state: PlannerState, todayKey: string) {
     line,
     area: known.length ? `${line} L${known[known.length - 1].x} 166 L${known[0].x} 166 Z` : "",
     average: known.length ? Math.round(known.reduce((s, p) => s + p.amount, 0) / known.length) : 0,
-    gridLabels: Array.from({ length: 6 }, (_, i) => {
+    grid: Array.from({ length: lines + 1 }, (_, i) => {
       const v = i * step;
-      return v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step % 1000 ? 1 : 0)}k`;
+      return {
+        label: v < 1000 ? formatMoney(v) : `${CURRENCY}${(v / 1000).toFixed(step % 1000 ? 1 : 0)}k`,
+        y: 166 - (i * 128.05) / lines,
+      };
     }),
     budgetY: Math.round((166 - budget * scale) * 100) / 100,
   };
@@ -120,7 +136,7 @@ function timeToGo(jar: SavingsJar, todayKey: string) {
 }
 
 export function MoneyView() {
-  const { state, addExpense, removeExpense, payBill, depositJar, setActiveView, setEditing, todayKey } = usePlanner();
+  const { state, demo, addExpense, removeExpense, payBill, depositJar, setActiveView, setEditing, todayKey } = usePlanner();
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
   const [cat, setCat] = useState<Category>("Food");
@@ -128,24 +144,35 @@ export function MoneyView() {
   const [month, setMonth] = useState<number | null>(null);
   /** Bill whose row is under the pointer; its badge on the strip grows. */
   const [billHover, setBillHover] = useState<string | null>(null);
+  const [openList, setOpenList] = useState<MoneyList | null>(null);
+  const amountInput = useRef<HTMLInputElement>(null);
 
-  const budget = monthBudget(state);
+  /** Null until this person sets one: the stored daily figure is then only a placeholder. */
+  const budgets = budgetOf(state, demo);
   const spent = state.expenses.reduce((s, e) => s + e.amount, 0);
-  const left = Math.max(0, state.dailyBudget - spent);
-  const usedPct = Math.round((spent / state.dailyBudget) * 100);
+  const daily = budgets?.day ?? 0;
+  const left = Math.max(0, daily - spent);
+  const usedPct = daily ? Math.round((spent / daily) * 100) : 0;
+  /** How far past the day's budget, in whole paise; nothing while inside it. */
+  const over = budgets ? Math.max(0, Math.round((spent - daily) * 100) / 100) : 0;
+  const headline = budgets ? over || left : Math.round(spent * 100) / 100;
   const pillTone = usedPct >= 100 ? "coral" : usedPct >= 80 ? "amber" : "mint";
 
   const saved = state.savingsJars.reduce((s, j) => s + j.saved, 0);
   const target = state.savingsJars.reduce((s, j) => s + j.target, 0);
 
-  const thisMonth = monthSpend(state, monthKey(todayKey));
-  const monthSpent = Math.round(thisMonth.total);
+  // The month totals from before the planner began are the demo's made-up history
+  const history = demo ? state : { ...state, monthBaseline: {} };
+  const budget = budgets?.month ?? 0;
+  const thisMonth = monthSpend(history, monthKey(todayKey));
+  // Whole paise: early in a month a few receipts are the whole of it
+  const monthSpent = Math.round(thisMonth.total * 100) / 100;
   const monthName = formatMonth(todayKey);
   const slices = donutSlices(thisMonth.byCategory);
   const biggest = slices.reduce((a, b) => (b.share > a.share ? b : a));
   const perDay = Math.round(thisMonth.total / fromKey(todayKey).getDate());
-  const trend = spendTrend(state, todayKey);
-  const underPct = Math.round(((budget - monthSpent) / budget) * 100);
+  const trend = spendTrend(history, todayKey, budget);
+  const underPct = budget ? Math.round(((budget - monthSpent) / budget) * 100) : 0;
   const strip = billStrip(todayKey);
   const daysUntil = (bill: (typeof state.bills)[number]) => billDue(bill, todayKey).days;
 
@@ -170,29 +197,39 @@ export function MoneyView() {
     setLabel("");
   };
 
+  const monthLeft = Math.round((budget - monthSpent) * 100) / 100;
+  const bannerLine = !budgets
+    ? "Set a budget to see what is left this month."
+    : monthLeft >= 0
+      ? `${formatMoney(monthLeft)} left of ${formatMoney(budget)} this month.`
+      : `${formatMoney(-monthLeft)} over this month's budget of ${formatMoney(budget)}.`;
+
+  /** The expense form is further down the page: bring it up and start typing. */
+  const startExpense = () => {
+    amountInput.current?.focus({ preventScroll: true });
+    amountInput.current?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+  };
+
   return (
     <ViewRoot>
-      <PageHead
-        eyebrow="Money"
+      <SceneBanner
         title="Every coin, calmly counted."
-        intro="This month at a glance, today's spend inside its budget, bills before they surprise you, then a jar for each dream."
-      >
-        <div className="dl-card flex items-center gap-3 py-2.5 pr-4 pl-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-[var(--dl-mint-soft)] text-[var(--dl-mint)]">
-            <PiggyBank className="dl-hop-icon h-4 w-4" />
-          </span>
-          <span className="text-[13px] leading-tight">
-            {state.savingsJars.length > 0 ? (
-              <>
-                <b className="text-[15px]">
-                  <CountUp value={(saved / Math.max(1, target)) * 100} />%
-                </b>{" "}
-                of all goals saved
-              </>
-            ) : (
-              "No savings goals yet"
-            )}
-            <span className="block text-[11.5px] text-[var(--dl-ink-3)]">
+        line={
+          <>
+            <span className="block">{bannerLine}</span>
+            <span className="mt-2 block text-[13px] leading-snug">
+              {state.savingsJars.length > 0 ? (
+                <>
+                  <b>
+                    <CountUp value={(saved / Math.max(1, target)) * 100} />%
+                  </b>{" "}
+                  of all goals saved
+                </>
+              ) : (
+                "No savings goals yet"
+              )}
+            </span>
+            <span className="block text-[13px] leading-snug">
               {!state.bills.length
                 ? "No bills yet"
                 : !nextBill
@@ -201,9 +238,26 @@ export function MoneyView() {
                     ? `${nextBill.name} is overdue`
                     : `Next bill: ${nextBill.name}, in ${daysUntil(nextBill)}d`}
             </span>
-          </span>
-        </div>
-      </PageHead>
+          </>
+        }
+        motif={MoneyMotif}
+        control={
+          <>
+            <button type="button" onClick={startExpense} className="dl-scene-glass">
+              <Plus className="h-4 w-4" />
+              Add expense
+            </button>
+            <button type="button" aria-haspopup="dialog" onClick={() => setOpenList("bill")} className="dl-scene-glass">
+              <Repeat className="h-4 w-4" />
+              Edit bills
+            </button>
+            <button type="button" aria-haspopup="dialog" onClick={() => setOpenList("jar")} className="dl-scene-glass">
+              <PiggyBank className="h-4 w-4" />
+              Edit savings
+            </button>
+          </>
+        }
+      />
 
       {/* Donut + today's spend */}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-2">
@@ -212,13 +266,7 @@ export function MoneyView() {
             icon={PieChart}
             tone="violet"
             title={`Where ${monthName} went`}
-            sub={`${formatMoney(monthSpent)} of ${formatMoney(budget)} budget · hover a slice`}
-            right={
-              <button type="button" onClick={() => setEditing({ kind: "budget" })} className="dl-btn dl-btn-sm dl-btn-ghost">
-                <Pencil className="h-3.5 w-3.5" />
-                Budget
-              </button>
-            }
+            sub={<Sub>{`${formatMoney(monthSpent)} ${budgets ? `of ${formatMoney(budget)} budget` : "spent"} · hover a slice`}</Sub>}
           />
           <div
             className="flex flex-1 flex-col items-center justify-center gap-5 sm:flex-row lg:flex-col xl:flex-row"
@@ -264,7 +312,9 @@ export function MoneyView() {
                   <p className="mt-0.5 text-[11px] text-[var(--dl-ink-3)]">
                     {activeSlice
                       ? `${Math.round(activeSlice.share * 100)}% of spend`
-                      : `${formatMoney(budget)} budget`}
+                      : budgets
+                        ? `${formatMoney(budget)} budget`
+                        : "spent"}
                   </p>
                 </motion.div>
               </div>
@@ -289,7 +339,7 @@ export function MoneyView() {
           </div>
           <div className="mt-auto grid grid-cols-3 gap-2 pt-5">
             <StatTile tone="sun" label="Biggest" value={monthSpent ? `${Math.round(biggest.share * 100)}%` : "–"} sub={monthSpent ? biggest.name : "nothing yet"} />
-            <StatTile tone="green" label="Left" value={formatMoney(Math.max(0, budget - monthSpent))} sub="this month" />
+            <StatTile tone="green" label="Left" value={budgets ? formatMoney(Math.max(0, budget - monthSpent)) : "–"} sub={budgets ? "this month" : "no budget set"} />
             <StatTile tone="blue" label="Per day" value={formatMoney(perDay)} sub="on average" />
           </div>
         </div>
@@ -299,28 +349,44 @@ export function MoneyView() {
             icon={ReceiptIndianRupee}
             tone="coral"
             title="Today's spend"
-            sub={`${formatMoney(Math.round(spent * 100) / 100)} spent of ${formatMoney(state.dailyBudget)} a day`}
+            sub={<Sub>{`${formatMoney(Math.round(spent * 100) / 100)} spent ${budgets ? `of ${formatMoney(daily)} a day` : "today"}`}</Sub>}
+            right={
+              <button type="button" onClick={() => setEditing({ kind: "budget" })} className="dl-btn dl-btn-sm dl-btn-ghost">
+                <Pencil className="h-3.5 w-3.5" />
+                Budget
+              </button>
+            }
           />
-          <div className="rounded-2xl p-4 transition-colors duration-500" style={{ background: `var(--dl-${pillTone}-soft)` }}>
+          <div className="rounded-2xl p-4 transition-colors duration-500" style={{ background: budgets ? `var(--dl-${pillTone}-soft)` : "var(--dl-surface-2)" }}>
             <div className="flex items-end justify-between gap-3">
               <div>
-                <p className="text-[12px] font-semibold" style={{ color: `var(--dl-${pillTone})` }}>
-                  Left to spend today
+                <p className="text-[12px] font-semibold" style={{ color: budgets ? `var(--dl-${pillTone})` : "var(--dl-ink-2)" }}>
+                  {!budgets ? "Spent today" : over ? "Over today's budget by" : "Left to spend today"}
                 </p>
                 <p className="dl-display mt-1 text-[44px] leading-none text-[var(--dl-ink)] tabular-nums">
                   <CountUp
-                    value={left}
+                    value={headline}
                     format={(n) =>
-                      Number.isInteger(left) ? formatMoney(n, { round: true }) : formatMoney(n, { fixed: true })
+                      Number.isInteger(headline) ? formatMoney(n, { round: true }) : formatMoney(n, { fixed: true })
                     }
                   />
                 </p>
               </div>
-              <p className="pb-1 text-right text-[12px] text-[var(--dl-ink-2)]">
-                {usedPct}%<span className="block text-[var(--dl-ink-3)]">used</span>
-              </p>
+              {budgets ? (
+                <p className="pb-1 text-right text-[12px] text-[var(--dl-ink-2)]">
+                  {Math.min(100, usedPct)}%<span className="block text-[var(--dl-ink-3)]">used</span>
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditing({ kind: "budget" })}
+                  className="dl-btn dl-btn-primary dl-btn-sm shrink-0 pointer-coarse:min-h-[44px]"
+                >
+                  Set a budget
+                </button>
+              )}
             </div>
-            <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white">
+            {budgets && <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-white">
               {[...state.expenses].sort((a, b) => b.time.localeCompare(a.time)).map((x) => (
                 <motion.span
                   key={x.id}
@@ -328,16 +394,17 @@ export function MoneyView() {
                   title={`${x.label} · ${formatMoney(x.amount, { fixed: true })}`}
                   style={{ background: CATEGORY[x.category].hex }}
                   initial={{ width: 0 }}
-                  animate={{ width: `${(x.amount / Math.max(state.dailyBudget, spent)) * 100}%` }}
+                  animate={{ width: `${(x.amount / Math.max(daily, spent)) * 100}%` }}
                   transition={{ type: "spring", stiffness: 160, damping: 22 }}
                 />
               ))}
-            </div>
+            </div>}
           </div>
 
           <form className="mt-4" onSubmit={logExpense}>
             <div className="flex gap-2">
               <input
+                ref={amountInput}
                 className="dl-input !w-[96px] shrink-0"
                 inputMode="decimal"
                 placeholder={`${CURRENCY}0.00`}
@@ -393,7 +460,7 @@ export function MoneyView() {
                   key={x.id}
                   initial={{ opacity: 0, x: -14 }}
                   animate={{ opacity: 1, x: 0 }}
-                  className="flex min-h-[52px] items-center gap-3 py-2"
+                  className="group/row flex min-h-[52px] items-center gap-3 py-2"
                 >
                   <span
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-[11px] font-bold"
@@ -412,7 +479,7 @@ export function MoneyView() {
                     type="button"
                     aria-label={`Delete ${x.label}, ${formatMoney(x.amount)}`}
                     onClick={() => removeExpense(x.id)}
-                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-colors hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)]"
+                    className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--dl-ink-3)] transition-[opacity,color,background-color] duration-150 group-hover/row:opacity-100 hover:bg-[var(--dl-surface-2)] hover:text-[var(--dl-coral)] focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -430,9 +497,11 @@ export function MoneyView() {
           tone="sun"
           title="Bills & subscriptions"
           sub={
-            state.bills.length
-              ? `${formatMoney(billsTotal)} a month · subscriptions ${formatMoney(subsTotal)}`
-              : "No bills yet."
+            <Sub>
+              {state.bills.length
+                ? `${formatMoney(billsTotal)} a month · subscriptions ${formatMoney(subsTotal)}`
+                : "No bills yet."}
+            </Sub>
           }
           right={
             <>
@@ -609,8 +678,10 @@ export function MoneyView() {
               key={jar.id}
               jar={jar}
               note={timeToGo(jar, todayKey)}
+              // One jar's link takes a second line: the others leave room for it, so the jars stay level
+              twoLines={state.savingsJars.some((j) => j.id === "j1")}
               onDeposit={(n) => depositJar(jar.id, n)}
-              onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
+              onOpenPlans={jar.id === "j1" && pageShown(state, "plans") ? () => setActiveView("plans") : undefined}
               onEdit={() => setEditing({ kind: "jar", id: jar.id })}
             />
           ))}
@@ -632,13 +703,25 @@ export function MoneyView() {
           tone="sky"
           title="Six months of spending"
           sub={
-            <>
-              Averaging {formatMoney(trend.average)} a month · {monthName.slice(0, 3)} is{" "}
-              <b className={underPct >= 0 ? "text-[var(--dl-mint)]" : "text-[var(--dl-coral)]"}>
-                {Math.abs(underPct)}% {underPct >= 0 ? "under" : "over"}
-              </b>{" "}
-              budget
-            </>
+            <Sub>
+              {!trend.average ? (
+                "Nothing recorded yet"
+              ) : (
+                <>
+                  Averaging {formatMoney(trend.average)} a month
+                  {budgets && monthSpent > 0 && (
+                    <>
+                      {" "}
+                      · {monthName.slice(0, 3)} is{" "}
+                      <b className={underPct >= 0 ? "text-[var(--dl-mint)]" : "text-[var(--dl-coral)]"}>
+                        {Math.abs(underPct)}% {underPct >= 0 ? "under" : "over"}
+                      </b>{" "}
+                      budget
+                    </>
+                  )}
+                </>
+              )}
+            </Sub>
           }
           right={
             <div className="hidden items-center gap-3 text-[12px] text-[var(--dl-ink-2)] sm:flex">
@@ -646,10 +729,12 @@ export function MoneyView() {
                 <span className="h-2 w-4 rounded-full" style={{ background: "var(--dl-ai)" }} />
                 Spent
               </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--dl-coral)" }} />
-                Budget
-              </span>
+              {budgets && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-0 w-4 border-t-2 border-dashed" style={{ borderColor: "var(--dl-coral)" }} />
+                  Budget
+                </span>
+              )}
             </div>
           }
         />
@@ -659,25 +744,22 @@ export function MoneyView() {
               <defs>
                 <linearGradient id="dl-trend-area" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#7c5cff" stopOpacity="0.32" />
-                  <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
+                  <stop offset="100%" stopColor="var(--dl-primary)" stopOpacity="0" />
                 </linearGradient>
                 <linearGradient id="dl-trend-line" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="#3451e8" />
+                  <stop offset="0%" stopColor="var(--dl-primary)" />
                   <stop offset="60%" stopColor="#7c5cff" />
                   <stop offset="100%" stopColor="#c55cf5" />
                 </linearGradient>
               </defs>
-              {trend.gridLabels.map((t, i) => {
-                const y = 166 - i * 25.61;
-                return (
-                  <g key={t}>
-                    <line x1="44" x2="622" y1={y} y2={y} stroke="var(--dl-track)" />
-                    <text x="36" y={y + 4} textAnchor="end" fontSize="10.5" fill="var(--dl-ink-3)">
-                      {t}
-                    </text>
-                  </g>
-                );
-              })}
+              {trend.grid.map(({ label: text, y }) => (
+                <g key={text}>
+                  <line x1="44" x2="622" y1={y} y2={y} stroke="var(--dl-track)" />
+                  <text x="36" y={y + 4} textAnchor="end" fontSize="10.5" fill="var(--dl-ink-3)">
+                    {text}
+                  </text>
+                </g>
+              ))}
               <motion.path
                 d={trend.area}
                 fill="url(#dl-trend-area)"
@@ -697,17 +779,21 @@ export function MoneyView() {
                 viewport={{ once: true }}
                 transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
               />
-              <line x1="44" x2="622" y1={trend.budgetY} y2={trend.budgetY} stroke="#e5486a" strokeWidth="1.5" strokeDasharray="6 6" />
-              <text x="622" y={trend.budgetY - 6} textAnchor="end" fontSize="10.5" fontWeight="600" fill="#e5486a">
-                Budget {formatMoney(budget)}
-              </text>
+              {budgets && (
+                <>
+                  <line x1="44" x2="622" y1={trend.budgetY} y2={trend.budgetY} stroke="#e5486a" strokeWidth="1.5" strokeDasharray="6 6" />
+                  <text x="622" y={trend.budgetY - 6} textAnchor="end" fontSize="10.5" fontWeight="600" fill="#e5486a">
+                    Budget {formatMoney(budget)}
+                  </text>
+                </>
+              )}
               {month !== null && (
                 <line
                   x1={trend.points[month].x}
                   x2={trend.points[month].x}
                   y1="18"
                   y2="166"
-                  stroke="#3451e8"
+                  stroke="var(--dl-primary)"
                   strokeWidth="1.5"
                   strokeDasharray="3 4"
                 />
@@ -719,7 +805,7 @@ export function MoneyView() {
                     cy={m.y}
                     r={month === i ? 8 : 5}
                     fill="var(--dl-surface)"
-                    stroke={m.amount > budget ? "#e5486a" : "#7c5cff"}
+                    stroke={budgets && m.amount > budget ? "#e5486a" : "#7c5cff"}
                     strokeWidth="3"
                     style={{ transition: "r 0.2s cubic-bezier(0.34,1.56,0.64,1)" }}
                   />}
@@ -758,19 +844,22 @@ export function MoneyView() {
               >
                 <p className="text-[11px] text-white/70">{trend.points[month].month}</p>
                 <p className="text-[15px] font-semibold tabular-nums">{trend.points[month].amount ? formatMoney(trend.points[month].amount) : "No data"}</p>
-                <p
-                  className="text-[11px] whitespace-nowrap"
-                  style={{ color: trend.points[month].amount > budget ? "#ff8fa6" : "#7fe3bd" }}
-                >
-                  {trend.points[month].amount
-                    ? `${formatMoney(Math.abs(budget - trend.points[month].amount))} ${trend.points[month].amount > budget ? "over" : "under"}`
-                    : "Nothing recorded"}
-                </p>
+                {(budgets || !trend.points[month].amount) && (
+                  <p
+                    className="text-[11px] whitespace-nowrap"
+                    style={{ color: budgets && trend.points[month].amount > budget ? "#ff8fa6" : "#7fe3bd" }}
+                  >
+                    {trend.points[month].amount
+                      ? `${formatMoney(Math.abs(budget - trend.points[month].amount))} ${trend.points[month].amount > budget ? "over" : "under"}`
+                      : "Nothing recorded"}
+                  </p>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
+      <MoneyListDrawer list={openList} onClose={() => setOpenList(null)} />
     </ViewRoot>
   );
 }
@@ -782,12 +871,14 @@ const JAR_FOAM: Partial<Record<ToneKey, string>> = { sky: "#bfe6ff", violet: "#d
 function Jar({
   jar,
   note,
+  twoLines,
   onDeposit,
   onOpenPlans,
   onEdit,
 }: {
   jar: SavingsJar;
   note: string;
+  twoLines: boolean;
   onDeposit: (amount: number) => void;
   onOpenPlans?: () => void;
   onEdit: () => void;
@@ -811,29 +902,13 @@ function Jar({
 
   return (
     <div className="dl-card relative flex h-full min-w-0 flex-col overflow-hidden p-5 sm:p-6">
+      {/* The note sits under the head, across the whole card: beside the percent it wraps into a tall column */}
       <CardHead
-        className="mb-3"
+        className="mb-1.5 items-center!"
         icon={PiggyBank}
         tone={jar.tone}
         title={jar.name}
-        sub={
-          <>
-            {note}
-            {onOpenPlans && (
-              // A link rather than a button, so the line can cut off mid-text when the card is narrow
-              <a
-                href="#plans"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onOpenPlans();
-                }}
-                className="ml-1.5 font-semibold text-[var(--dl-primary)] hover:underline"
-              >
-                · Goal in Plans ↗
-              </a>
-            )}
-          </>
-        }
+        sub={null}
         right={
           <>
             <span className="text-[13px] font-semibold tabular-nums" style={{ color: `var(--dl-tone-${jar.tone})` }}>
@@ -851,6 +926,21 @@ function Jar({
           </>
         }
       />
+      <p className={`mb-3 text-[13px] text-[var(--dl-ink-2)] ${twoLines ? "sm:min-h-[2lh]" : ""}`}>
+        {note}
+        {onOpenPlans && (
+          <a
+            href="#plans"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenPlans();
+            }}
+            className="block w-fit font-semibold text-[var(--dl-primary)] hover:underline"
+          >
+            Goal in Plans ↗
+          </a>
+        )}
+      </p>
       <div
         className="relative -mx-1 rounded-2xl"
         style={{ background: `linear-gradient(180deg, transparent 0%, var(--dl-soft-${jar.tone}) 100%)` }}
@@ -887,7 +977,8 @@ function Jar({
                 </linearGradient>
               </defs>
               <g clipPath={`url(#dl-jar-${jar.id})`}>
-                <rect width="180" height="240" fill="var(--dl-surface)" opacity="0.6" />
+                {/* White in both themes, so the empty glass still shows on a dark card */}
+                <rect width="180" height="240" fill="#ffffff" opacity="0.6" />
                 <g
                   style={{
                     transform: `translateY(${(222 - 1.46 * pct).toFixed(2)}px)`,
@@ -940,6 +1031,23 @@ function Jar({
               transition={{ duration: 0.8, ease: [0.55, 0, 0.75, 0.4] }}
             />
           )}
+          {/* Stamped once the goal is met, after the last coin has dropped */}
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+            <AnimatePresence initial={false}>
+              {full && (
+                <motion.span
+                  initial={{ scale: 2.2, opacity: 0, rotate: -24 }}
+                  animate={{ scale: 1, opacity: 1, rotate: -14 }}
+                  exit={{ opacity: 0, scale: 0.8, transition: { duration: 0.15 } }}
+                  transition={{ type: "spring", stiffness: 420, damping: 18, delay: 0.35 }}
+                  className="rounded-full border-[2.5px] border-dashed bg-white/90 px-3 py-1 text-[13px] font-extrabold tracking-[0.2em]"
+                  style={{ borderColor: "#0e9f6e", color: "#0e9f6e" }}
+                >
+                  FUNDED
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </span>
         </motion.div>
       </div>
       <div className="mt-3">

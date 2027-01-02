@@ -15,6 +15,8 @@ import {
   nextBirthday,
   splitByDate,
 } from "../day";
+import { FROZEN_DEMOS } from "../demo";
+import { keptDoc } from "../prefs";
 import { createInitialState } from "../seed";
 import type {
   BirthdayItem,
@@ -285,6 +287,9 @@ export function toDocs(state: PlannerState): Docs {
   if (state.monthBudget !== undefined) data("budget", { month: state.monthBudget });
   const sticky = stickyDoc(state);
   if (sticky) data("sticky", sticky);
+  // The same for these two. Already in their stored form, so they are not encoded
+  if (state.prefs) data("prefs", keptDoc(state.prefs));
+  if (state.extras) data("extras", keptDoc(state.extras));
   for (const entry of state.journalEntries) {
     const name = journalDoc(entry.dateKey);
     const doc = (docs[name] ??= { entries: { items: {}, order: [] } });
@@ -494,22 +499,31 @@ export function fromDocs(docs: Docs, local: PlannerState): PlannerState {
     journalEntries: journal,
     // Without a document the list is empty, or not known here yet when this copy is older than Sticky
     ...(docs["data/sticky"] ? stickyFrom(docs["data/sticky"]) : { sticky: local.sticky && [], removedStickyIds: undefined }),
+    prefs: docs["data/prefs"] && keptDoc(docs["data/prefs"]),
+    extras: docs["data/extras"] && keptDoc(docs["data/extras"]),
   };
   if (!slept) delete next.sleepSetOn;
   if (!gratitude) delete next.gratitudeRun;
   if (next.monthBudget === undefined) delete next.monthBudget;
+  if (!next.prefs) delete next.prefs;
+  if (!next.extras) delete next.extras;
   return next;
 }
 
 /**
  * True when nothing has been changed since the demo was created, however many
  * days have passed. Its history starts six days before the day it was made.
+ * It may be today's demo or an earlier one the browser still holds.
  */
 export function isUntouchedDemo(state: PlannerState): boolean {
   const first = Object.keys(state.days).sort()[0];
   if (!first) return false;
-  const demo = rollTo(createInitialState(addDays(first, 6)), state.currentDate);
-  // A demo from before Sticky never had its examples
-  if (state.sticky === undefined) delete demo.sticky;
-  return diffDocs(toDocs(demo), toDocs(state)).length === 0;
+  const made = addDays(first, 6);
+  const docs = toDocs(state);
+  return [createInitialState, ...FROZEN_DEMOS].some((create) => {
+    const demo = rollTo(create(made), state.currentDate);
+    // A demo from before Sticky never had its examples
+    if (state.sticky === undefined) delete demo.sticky;
+    return diffDocs(toDocs(demo), docs).length === 0;
+  });
 }

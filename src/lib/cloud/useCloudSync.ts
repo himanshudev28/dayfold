@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { toKey } from "../dates";
 import { settle } from "../day";
+import { inTurn, type Lead } from "../lead";
 import { loadState, STORAGE_KEY } from "../persist";
 import type { PlannerState } from "../types";
 import {
@@ -21,6 +22,7 @@ import { createRemote } from "./remote";
 import { isUntouchedDemo, toDocs } from "./shape";
 import {
   createSync,
+  firstCopy,
   firstPlanner,
   hasBase,
   metaOf,
@@ -28,12 +30,13 @@ import {
   ownerOf,
   readUserCopy,
   removeUserData,
-  saveUserCopy,
   userKey,
   type Remote,
   type SyncReport,
+  type Turn,
 } from "./sync";
 import { createUsage } from "./usage";
+import { prefsOf } from "../planner-docs";
 import { removeThisDevice } from "../push/device";
 
 const LAST_UID_KEY = "dayfold_last_uid";
@@ -42,6 +45,9 @@ const todaysUsage = () => createUsage(window.localStorage, USAGE_KEY, () => toKe
 /** Waits between attempts to open an account: doubled each time, up to the last. */
 const FIRST_WAIT = 60 * 1000;
 const MAX_WAIT = 15 * 60 * 1000;
+/** As in auth.ts: someone was signed in here. */
+const HINT_KEY = "dayfold_signed_in";
+const turnOf = (uid: string): Turn => (work) => inTurn(`dayfold-open:${uid}`, work);
 const OFF: SyncReport = { syncStatus: "off", syncMessage: null, lastSyncedAt: null, pendingCount: 0 };
 
 /** The signed-in copy to show straight away on reload, before Firebase has loaded. */
@@ -67,6 +73,17 @@ function bringDrafts(store: Storage, uid: string) {
   }
 }
 
+/** The lead of the planner on screen, as sync needs it. */
+export interface Seat extends Pick<Lead, "holds" | "take" | "write" | "sending" | "settling"> {
+  /** Lets go of the planner on screen, before another one is shown. */
+  leave(): void;
+  /** Starts on the planner now on screen. */
+  sit(): void;
+  /** Called by the store when this window gets or loses the lead. */
+  onLead: () => void;
+  onLost: () => void;
+}
+
 interface Options {
   hydrated: boolean;
   state: PlannerState;
@@ -81,10 +98,12 @@ interface Options {
   /** Closes anything that refers to the planner being swapped out. */
   onSwap: () => void;
   notify: (title: string, subtitle: string) => void;
+  /** Left out, this window leads. */
+  seat?: Seat;
 }
 
 export function useCloudSync(options: Options) {
-  const { hydrated, state, stateRef, setState, keyRef, canSave, writer, onSwap, notify } = options;
+  const { hydrated, state, stateRef, setState, keyRef, canSave, writer, onSwap, notify, seat } = options;
   const [account, setAccount] = useState<CloudUser | null>(null);
   /** From the last visit, until Firebase says who is signed in. */
   const [remembered, setRemembered] = useState("");
@@ -93,6 +112,8 @@ export function useCloudSync(options: Options) {
 
   const accountRef = useRef<CloudUser | null>(null);
   const engine = useRef<ReturnType<typeof createSync> | null>(null);
+  /** What to sync the planner on screen with. Only the leading window does. */
+  const source = useRef<{ uid: string; remote: Remote } | null>(null);
   const remoteRef = useRef<Remote | null>(null);
   const unwatch = useRef<Promise<() => void> | null>(null);
   const opening = useRef<string | null>(null);
@@ -113,11 +134,13 @@ export function useCloudSync(options: Options) {
   const show = useCallback(
     (key: string, next: PlannerState) => {
       writer.flush(); // the planner being left, under its own key
+      seat?.leave();
       keyRef.current = key;
       onSwap();
       setState(settle(next, new Date(), toKey));
+      seat?.sit();
     },
-    [keyRef, onSwap, setState, writer],
+    [keyRef, onSwap, seat, setState, writer],
   );
 
   /** Forgets the attempts to open an account that failed. */
@@ -128,32 +151,64 @@ export function useCloudSync(options: Options) {
     unreadable.current = false;
   }, []);
 
+  const stopEngine = useCallback(() => {
+    engine.current?.stop();
+    engine.current = null;
+  }, []);
+
+  /** A window without the lead tells from storage how far the one that has it is. */
+  const reportStored = useCallback(() => {
+    const uid = source.current?.uid;
+    if (!uid || engine.current || keyRef.current !== userKey(uid)) return;
+    const count = countChanges(diffDocs(metaOf(window.localStorage, uid).base, toDocs(stateRef.current)));
+    setReport({ ...OFF, syncStatus: !navigator.onLine ? "offline" : count ? "saving" : "saved", pendingCount: count });
+  }, [keyRef, setReport, stateRef]);
+
+  const startEngine = useCallback(() => {
+    stopEngine();
+    const { uid, remote } = source.current ?? {};
+    if (!uid || !remote || keyRef.current !== userKey(uid)) return;
+    if (seat && !seat.holds()) return reportStored();
+    // Signed out in another window, which took the copy away: this one is about to hear of it
+    if (seat && window.localStorage.getItem(userKey(uid)) === null) return;
+    engine.current = createSync({
+      uid,
+      remote,
+      store: window.localStorage,
+      usage: todaysUsage(),
+      lead: seat,
+      host: {
+        get: () => stateRef.current,
+        set: setState,
+        online: () => navigator.onLine,
+        visible: () => document.visibilityState === "visible",
+        report: setReport,
+      },
+    });
+    engine.current.start();
+  }, [keyRef, reportStored, seat, setReport, setState, stateRef, stopEngine]);
+
+  useEffect(() => {
+    if (!seat) return;
+    seat.onLead = startEngine;
+    seat.onLost = stopEngine;
+  }, [seat, startEngine, stopEngine]);
+
   const run = useCallback(
     (uid: string, remote: Remote) => {
       stopRetrying();
-      engine.current?.stop();
       window.localStorage.setItem(LAST_UID_KEY, uid);
-      engine.current = createSync({
-        uid,
-        remote,
-        store: window.localStorage,
-        usage: todaysUsage(),
-        host: {
-          get: () => stateRef.current,
-          set: setState,
-          online: () => navigator.onLine,
-          visible: () => document.visibilityState === "visible",
-          report: setReport,
-        },
-      });
-      engine.current.start();
+      source.current = { uid, remote };
+      startEngine();
     },
-    [setReport, setState, stateRef, stopRetrying],
+    [startEngine, stopRetrying],
   );
 
-  const toGuest = useCallback(() => {
-    engine.current?.stop();
-    engine.current = null;
+  /** `next`: someone else is signed in already, so the hint is theirs. */
+  const toGuest = useCallback((next = false) => {
+    const leaving = ownerOf(keyRef.current) ?? accountRef.current?.uid;
+    stopEngine();
+    source.current = null;
     remoteRef.current = null;
     accountRef.current = null;
     opening.current = null;
@@ -163,11 +218,14 @@ export function useCloudSync(options: Options) {
     setRemembered("");
     setFirstSignIn(null);
     setReport(OFF);
+    // Nobody is signed in here any more, unless another window has signed someone else in
+    const last = window.localStorage.getItem(LAST_UID_KEY);
+    if (!next && (!last || last === leaving)) window.localStorage.removeItem(HINT_KEY);
     if (keyRef.current === STORAGE_KEY) return;
     const loaded = loadState(window.localStorage, toKey(new Date()));
     canSave.current = loaded.canSave;
     show(STORAGE_KEY, loaded.state);
-  }, [canSave, keyRef, setReport, show, stopRetrying]);
+  }, [canSave, keyRef, setReport, show, stopEngine, stopRetrying]);
 
   /** The guest planner as stored: the only thing that may go into a new account. */
   const storedGuest = useCallback(() => {
@@ -179,6 +237,8 @@ export function useCloudSync(options: Options) {
   const open = useCallback(
     async (uid: string) => {
       if (opening.current === uid || engine.current || awaitingChoice.current) return;
+      // Open here, and synced by the window that leads
+      if (source.current?.uid === uid && keyRef.current === userKey(uid)) return reportStored();
       opening.current = uid;
       const current = () => accountRef.current?.uid === uid;
       setReport({ ...OFF, syncStatus: "starting" });
@@ -198,12 +258,12 @@ export function useCloudSync(options: Options) {
           run(uid, remote);
           return;
         }
-        const found = await openAccount(remote, store, uid, stateRef.current, todaysUsage());
+        const found = await openAccount(remote, store, uid, stateRef.current, todaysUsage(), turnOf(uid));
         if (!current()) return;
         const changed = !isUntouchedDemo(storedGuest());
         if (found.kind === "cloud") {
           show(userKey(uid), found.state);
-          if (changed) {
+          if (changed && !found.there) {
             notify("Opened your saved planner", "What you did before signing in stays on this device.");
           }
           run(uid, remote);
@@ -236,7 +296,7 @@ export function useCloudSync(options: Options) {
         if (opening.current === uid) opening.current = null;
       }
     },
-    [keyRef, notify, run, setReport, show, stateRef, storedGuest],
+    [keyRef, notify, reportStored, run, setReport, show, stateRef, storedGuest],
   );
 
   const onUser = useCallback(
@@ -257,7 +317,7 @@ export function useCloudSync(options: Options) {
         return;
       }
       // Never one person's planner on screen under another's account
-      if ((owner && owner !== user.uid) || (accountRef.current && accountRef.current.uid !== user.uid)) toGuest();
+      if ((owner && owner !== user.uid) || (accountRef.current && accountRef.current.uid !== user.uid)) toGuest(true);
       accountRef.current = user;
       setAccount(user);
       void open(user.uid);
@@ -285,7 +345,8 @@ export function useCloudSync(options: Options) {
 
   useEffect(() => {
     const wake = () => {
-      engine.current?.wake();
+      if (engine.current) engine.current.wake();
+      else reportStored();
       if (!navigator.onLine) return;
       if (accountRef.current) {
         // Back online is worth another try; an account that cannot be read waits its turn
@@ -297,6 +358,12 @@ export function useCloudSync(options: Options) {
       if (e.key === keyRef.current && e.newValue === null && ownerOf(keyRef.current)) toGuest();
       // Renamed in another tab. Only while that tab has the same person signed in
       const mine = accountRef.current;
+      // The question was answered in another window
+      if (mine && awaitingChoice.current && e.key === userKey(mine.uid) && e.newValue !== null) {
+        awaitingChoice.current = false;
+        setFirstSignIn(null);
+        void open(mine.uid);
+      }
       if (e.key === NAME_KEY && e.newValue && mine && window.localStorage.getItem(LAST_UID_KEY) === mine.uid) {
         accountRef.current = { ...mine, name: e.newValue };
         setAccount(accountRef.current);
@@ -311,11 +378,12 @@ export function useCloudSync(options: Options) {
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("storage", onStorage);
     };
-  }, [keyRef, open, toGuest, watch]);
+  }, [keyRef, open, reportStored, toGuest, watch]);
 
   useEffect(() => {
-    engine.current?.changed();
-  }, [state]);
+    if (engine.current) engine.current.changed();
+    else reportStored();
+  }, [reportStored, state]);
 
   const signIn = useCallback(async () => {
     const user = await signInWithGoogle(); // AuthError reaches the caller
@@ -338,20 +406,23 @@ export function useCloudSync(options: Options) {
       choosing.current = true;
       try {
         const store = window.localStorage;
+        await seat?.take(); // another window may hold an edit that is not stored yet
         const guest = storedGuest();
         // Another device may have filled the account while the question was open
-        const found = await openAccount(remote, store, uid, guest, todaysUsage());
+        const turn = turnOf(uid);
+        const found = await openAccount(remote, store, uid, guest, todaysUsage(), turn);
         if (accountRef.current?.uid !== uid || !awaitingChoice.current) return;
-        const next = found.kind === "cloud" ? found.state : firstPlanner(choice, guest);
-        if (found.kind === "empty" && !saveUserCopy(store, uid, next, {}, null)) {
+        const first = found.kind === "empty" && (await turn(() => firstCopy(store, uid, firstPlanner(choice, guest), {}, null)));
+        if (accountRef.current?.uid !== uid || !awaitingChoice.current) return;
+        if (first === null) {
           notify("Could not start sync", "Browser storage is full or blocked.");
           return;
         }
-        if (found.kind === "empty" && choice === "bring") bringDrafts(store, uid);
+        if (first && !first.there && choice === "bring") bringDrafts(store, uid);
         awaitingChoice.current = false;
         setFirstSignIn(null);
-        show(userKey(uid), next);
-        if (found.kind === "cloud") {
+        show(userKey(uid), first ? first.state : (found as { state: PlannerState }).state);
+        if (found.kind === "cloud" && !found.there) {
           notify("This account already has a planner", "It was opened. What is on this device stays here.");
         }
         run(uid, remote);
@@ -361,7 +432,7 @@ export function useCloudSync(options: Options) {
         choosing.current = false;
       }
     },
-    [notify, run, show, storedGuest],
+    [notify, run, seat, show, storedGuest],
   );
 
   /** Changes not yet online, for when no engine is running. */
@@ -374,6 +445,7 @@ export function useCloudSync(options: Options) {
   const signOut = useCallback(
     async (force = false) => {
       const uid = accountRef.current?.uid;
+      await seat?.take(); // with what another window has not sent yet
       writer.flush();
       // With the first question still open there is nothing of this account on the device
       if (!force && !awaitingChoice.current) {
@@ -393,20 +465,20 @@ export function useCloudSync(options: Options) {
       } finally {
         signingOut.current = false;
       }
-      engine.current?.stop();
+      stopEngine();
       writer.cancel(); // or it would write the copy back
       if (uid) removeUserData(window.localStorage, uid);
       window.localStorage.removeItem(LAST_UID_KEY);
       toGuest();
       return { ok: true, pending: 0 };
     },
-    [keyRef, notify, toGuest, unsaved, writer],
+    [keyRef, notify, seat, stopEngine, toGuest, unsaved, writer],
   );
 
   return {
     account,
     /** First name to greet with, "" for a guest. */
-    greetName: firstName(account ? account.name : remembered),
+    greetName: firstName(prefsOf(state).name ?? (account ? account.name : remembered)),
     saveName,
     ...report,
     firstSignIn,

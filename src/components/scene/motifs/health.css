@@ -1,0 +1,62 @@
+/* A lakeside park. Moving: 4 tree crowns, cyclist, 2 ducks, 2 ripples, 3 birds = 12. */
+.dl-scene[data-scene] { --he-halo: 0; }
+.dl-scene[data-scene="dawn"] { --he-bank: #7c9b8c; --he-lawn: #a3b47c; --he-path: #f4c7a2; --he-lake: #8a78c4; --he-glint: #ffe3da; --he-trunk: #6c3f52; --he-leaf-a: #4f8a75; --he-leaf-b: #6ea57c; --he-leaf-c: #e58aa0; --he-bench: #6c3f52; --he-post: #4a2a55; --he-lamp: #ffe9c9; --he-ink: #3a2246; }
+.dl-scene[data-scene="day"] { --he-bank: #3f9c6a; --he-lawn: #79c463; --he-path: #f2d79c; --he-lake: #2f8fd6; --he-glint: #d8f1ff; --he-trunk: #7a4a35; --he-leaf-a: #1f7f5c; --he-leaf-b: #38a05e; --he-leaf-c: #f2a93b; --he-bench: #8a4d34; --he-post: #2f3d5c; --he-lamp: #f4f7ff; --he-ink: #26304f; }
+.dl-scene[data-scene="dusk"] { --he-bank: #43406f; --he-lawn: #56558a; --he-path: #d98595; --he-lake: #6b4aa6; --he-glint: #ffb59c; --he-trunk: #2e1a42; --he-leaf-a: #332e66; --he-leaf-b: #4a3f7c; --he-leaf-c: #a04a84; --he-bench: #2a1840; --he-post: #22163c; --he-lamp: #ffd27a; --he-ink: #1f1236; --he-halo: 0.3; }
+.dl-scene[data-scene="night"] { --he-bank: #19345a; --he-lawn: #213f60; --he-path: #52649c; --he-lake: #1c2f72; --he-glint: #8fa6ea; --he-trunk: #0f1a36; --he-leaf-a: #14304e; --he-leaf-b: #1c3d5c; --he-leaf-c: #2c3870; --he-bench: #0d1733; --he-post: #8794cc; --he-lamp: #ffcf6b; --he-ink: #b8c4f2; --he-halo: 0.35; }
+
+.dl-health-post { fill: none; stroke: var(--he-post); stroke-width: 3; }
+.dl-health-halo { fill: #ffd27a; opacity: var(--he-halo); }
+.dl-health-lamp { fill: var(--he-lamp); }
+.dl-health-wheel { fill: none; stroke: var(--he-ink); stroke-width: 2.5; }
+.dl-health-frame { fill: none; stroke: #e8475a; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.dl-health-leg { fill: none; stroke: var(--he-ink); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.dl-health-arm { fill: none; stroke: #8a5238; stroke-width: 3; stroke-linecap: round; }
+.dl-health-water { stroke: var(--he-glint); stroke-width: 2; opacity: 0.7; }
+.dl-health-glint { fill: var(--he-glint); opacity: 0.75; }
+.dl-health-birdfill { fill: var(--he-ink); }
+
+.dl-health-tree,
+.dl-health-rider,
+.dl-health-duck,
+.dl-health-ripple,
+.dl-health-bird { position: absolute; }
+.dl-health-tree { animation: dl-health-sway ease-in-out infinite alternate; }
+.dl-health-rider { animation: dl-health-ride ease-in-out infinite; }
+.dl-health-duck { animation: dl-health-bob ease-in-out infinite; }
+.dl-health-ripple { animation: dl-health-ripple ease-in-out infinite alternate; }
+.dl-health-bird { animation: dl-health-soar ease-in-out infinite alternate; }
+
+/* Each ends either side of rest, so the still drawing is the middle of the move */
+@keyframes dl-health-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+/* out facing right, turn round, back facing left: nothing travels tail first */
+@keyframes dl-health-ride {
+  0% { transform: translateX(-46px) scaleX(1); }
+  50% { transform: translateX(46px) scaleX(1); }
+  50.01% { transform: translateX(46px) scaleX(-1); }
+  100% { transform: translateX(-46px) scaleX(-1); }
+}
+@keyframes dl-health-bob {
+  0% { transform: translate(-7px, -1px) scaleX(1); }
+  50% { transform: translate(7px, 1px) scaleX(1); }
+  50.01% { transform: translate(7px, 1px) scaleX(-1); }
+  100% { transform: translate(-7px, -1px) scaleX(-1); }
+}
+@keyframes dl-health-ripple {
+  from { transform: translateX(-10px); opacity: 0.35; }
+  to { transform: translateX(10px); opacity: 1; }
+}
+@keyframes dl-health-soar { from { transform: translate(-18px, 5px); } to { transform: translate(18px, -5px); } }
+
+/* On a phone the frame's spot for the sun or moon is behind this drawing: hang it higher */
+@container (width < 640px) {
+  .dl-scene:has(.dl-health-rider) .dl-scene-orb { right: 0 !important; top: 4px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-health-tree,
+  .dl-health-rider,
+  .dl-health-duck,
+  .dl-health-ripple,
+  .dl-health-bird { animation: none; }
+}

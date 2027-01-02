@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 
 /**
  * Observes `.dl-card` elements inside `main` and smoothly reveals them as they
- * enter the viewport, matching SmartDuke's exact `opacity: 0, translateY(18px), scale(0.985)`
- * -> `opacity: 1, translateY(0), scale(1)` scroll-reveal choreography.
- * Cards already visible above the fold receive staggered immediate entrance.
+ * enter the viewport: `opacity: 0, translateY(18px), scale(0.985)`
+ * -> `opacity: 1, translateY(0), scale(1)`.
+ * Cards in view when a page opens are left alone: the page's own entrance
+ * (.dl-stagger) brings them in, and a second fade here made them blink.
+ * A layout effect, so nothing is painted and then hidden again.
  */
 export function ScrollRevealObserver({
   containerRef,
@@ -15,9 +17,11 @@ export function ScrollRevealObserver({
   containerRef: React.RefObject<HTMLElement | null>;
   activeView: string;
 }) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = containerRef.current;
     if (!root) return;
+    // A new page starts at its top, before it is measured here
+    root.scrollTo({ top: 0, behavior: "auto" });
 
     const prefersReduced =
       typeof window !== "undefined" &&
@@ -64,11 +68,11 @@ export function ScrollRevealObserver({
       }
     );
 
-    const register = () => {
+    const register = (arriving: boolean) => {
       const rootRect = root.getBoundingClientRect();
       const cards = root.querySelectorAll<HTMLElement>(".dl-card");
       cards.forEach((el) => {
-        if (seen.has(el)) return;
+        if (seen.has(el) || el.dataset.dlRevealed === "1") return;
         seen.add(el);
         const r = el.getBoundingClientRect();
         // Skip small KPI pastel tiles or nested cards that shouldn't start hidden
@@ -77,6 +81,7 @@ export function ScrollRevealObserver({
         }
         const alreadyInView = r.top < rootRect.bottom - 16 && r.bottom > rootRect.top;
         if (alreadyInView) {
+          if (arriving) return;
           el.style.opacity = "0";
           el.style.transform = "translateY(14px) scale(0.988)";
           const delay = Math.min(revealIdx * 55, 260);
@@ -90,10 +95,10 @@ export function ScrollRevealObserver({
       });
     };
 
-    // Wait one tick so the new view's DOM mounts before measuring rects
-    const raf = requestAnimationFrame(() => register());
+    register(true);
 
-    const mo = new MutationObserver(() => register());
+    // Cards added later: disconnected in the commit that swaps the page, so it never sees the next one's
+    const mo = new MutationObserver(() => register(false));
     mo.observe(root, { childList: true, subtree: true });
 
     // Safety fallback: if a user jumps rapidly, ensure visible cards always reveal
@@ -111,7 +116,6 @@ export function ScrollRevealObserver({
     root.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
-      cancelAnimationFrame(raf);
       io.disconnect();
       mo.disconnect();
       root.removeEventListener("scroll", onScroll);

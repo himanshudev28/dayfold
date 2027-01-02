@@ -1,0 +1,55 @@
+/* Close the day: the postcard, its nine figures and their bars (Modals.tsx) */
+.cd-postcard {
+  transform: rotate(-1.5deg);
+  animation: cd-card 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.cd-stat {
+  animation: cd-stat 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i) * 55ms + 150ms);
+}
+.cd-bar {
+  transform-origin: left;
+  animation: cd-bar 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--i) * 55ms + 150ms);
+}
+@keyframes cd-card {
+  from { opacity: 0; transform: translateY(24px) rotate(-3deg); }
+  to { opacity: 1; transform: rotate(-1.5deg); }
+}
+@keyframes cd-stat {
+  from { opacity: 0; transform: translateY(8px); }
+}
+/* No "to": the bar grows to the width set on it */
+@keyframes cd-bar {
+  from { transform: scaleX(0); }
+}
+/* The night that falls behind the postcard (NightScene.tsx). Opacity and transform only */
+.cd-night {
+  animation: cd-night 1.2s ease-out both;
+}
+.cd-star {
+  animation: cd-star 3.2s ease-in-out infinite;
+  animation-delay: calc(var(--i) * -0.7s);
+}
+.cd-blades {
+  animation: cd-blades 24s linear infinite;
+}
+@keyframes cd-night {
+  from { opacity: 0; }
+}
+@keyframes cd-star {
+  50% { opacity: 0.25; }
+}
+@keyframes cd-blades {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-night,
+  .cd-star,
+  .cd-blades,
+  .cd-postcard,
+  .cd-stat,
+  .cd-bar {
+    animation: none;
+  }
+}

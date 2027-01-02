@@ -1,0 +1,143 @@
+/* The scenery banner's frame. Motifs bring their own CSS. */
+.dl-scene {
+  position: relative;
+  z-index: 20; /* a control's menu opens over the cards below */
+  display: flex;
+  container-type: inline-size;
+  min-height: 220px;
+  border-radius: 28px;
+  color: #fff;
+}
+.dl-scene-art {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  user-select: none;
+  isolation: isolate;
+}
+.dl-scene-art > *,
+.dl-scene-motif > * { position: absolute; }
+.dl-scene-motif,
+.dl-scene-shade,
+.dl-scene-dim { inset: 0; }
+.dl-scene-motif { overflow: hidden; }
+.dl-scene-far { right: 0; bottom: 0; }
+.dl-scene-stars { right: 0; top: 0; }
+.dl-scene-clouds { right: 0; top: 0; }
+.dl-scene-orb { width: 84px; height: 84px; }
+
+/* Solid behind the words, gone before the motif's busiest part */
+.dl-scene-shade {
+  background: linear-gradient(
+    90deg,
+    rgb(var(--scene-shade) / var(--scene-shade-a)) 0,
+    rgb(var(--scene-shade) / var(--scene-shade-a)) 50%,
+    rgb(var(--scene-shade) / 0) 76%
+  );
+}
+.dl-scene-dim { display: none; background: var(--scene-dim); }
+.dl[data-theme="dark"] .dl-scene-dim { display: block; }
+
+.dl-scene-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+  padding: 28px 32px 24px;
+}
+.dl-scene-words { max-width: calc(50% - 32px); min-width: 0; overflow-wrap: anywhere; }
+.dl-scene-title {
+  font-size: clamp(44px, 7cqw, 68px);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.dl-scene-line { margin-top: 12px; font-size: 16px; font-weight: 500; }
+.dl-scene-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+
+/* The one control style on a banner: flat and see-through, never blurred */
+.dl-scene-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  border-radius: 999px;
+  background: rgb(11 16 48 / 0.62);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+div.dl-scene-glass { padding: 0 3px; gap: 0; }
+.dl-scene-glass > button {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+/* Inside a wrapper the pill is drawn 36px high; the finger still gets 44px */
+.dl-scene-glass > button { position: relative; }
+.dl-scene-glass > button::after { content: ""; position: absolute; inset: -4px 0; }
+.dl-scene-glass > button[aria-pressed="true"] { background: #fff; color: #0e1530; }
+button.dl-scene-glass,
+select.dl-scene-glass { cursor: pointer; }
+button.dl-scene-glass,
+select.dl-scene-glass,
+.dl-scene-glass > button { transition: background-color 0.15s, transform 0.16s cubic-bezier(0.23, 1, 0.32, 1); }
+button.dl-scene-glass:active,
+.dl-scene-glass > button:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  button.dl-scene-glass:hover,
+  select.dl-scene-glass:hover { background: rgb(11 16 48 / 0.78); }
+  .dl-scene-glass > button:not([aria-pressed="true"]):hover { background: rgb(255 255 255 / 0.14); }
+}
+select.dl-scene-glass option { background: #fff; color: #0e1530; }
+.dl-scene :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.dl-scene [role="menu"] :focus-visible { outline-color: var(--dl-primary); outline-offset: -2px; }
+
+/* Motion: a motif marks up to four movers; paused means no layers and no frames */
+.dl-scene:not([data-paused]) .dl-scene-motif [data-lift] { will-change: transform; }
+.dl-scene[data-paused] .dl-scene-motif * { animation-play-state: paused !important; }
+
+/* The words run to half the banner: under 880px the far pieces would meet them */
+@container (width < 880px) {
+  .dl-scene-motif [data-far] { display: none; }
+}
+
+@container (width < 640px) {
+  .dl-scene-body { padding: 20px 20px 18px; }
+  .dl-scene-words { max-width: calc(100% - 68px); }
+  .dl-scene-title { font-size: 42px; }
+  .dl-scene-line { margin-top: 8px; font-size: 15px; }
+  .dl-scene-shade {
+    background: linear-gradient(
+      90deg,
+      rgb(var(--scene-shade) / var(--scene-shade-a)) 0,
+      rgb(var(--scene-shade) / var(--scene-shade-a)) calc(100% - 72px),
+      rgb(var(--scene-shade) / 0.1) 100%
+    );
+  }
+  .dl-scene-motif [data-wide] { display: none; }
+  .dl-scene-orb { right: 0 !important; top: 122px !important; transform: scale(0.72); transform-origin: 100% 0; }
+}
+@media (max-width: 639px) {
+  .dl-scene { min-height: 200px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-scene-motif * { animation: none !important; will-change: auto !important; }
+  .dl-scene-glass,
+  .dl-scene-glass > button { transition: none; }
+}
+@media print {
+  .dl-scene { display: none; }
+}

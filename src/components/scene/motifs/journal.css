@@ -1,0 +1,58 @@
+/* A writing desk. Moving: 3 leaves, 3 steam, ribbon, 2 sprigs = 9. */
+.dl-scene[data-scene="dawn"] { --jr-wall: #8f6bb0; --jr-trim: #ffe0c2; --jr-top: #c9785c; --jr-front: #8c4650; --jr-edge: #f3ab82; --jr-tree: #7a4f8c; --jr-steam: rgb(255 246 236 / 0.85); }
+.dl-scene[data-scene="day"] { --jr-wall: #e8906c; --jr-trim: #fff1d2; --jr-top: #b97a4a; --jr-front: #85502f; --jr-edge: #e3ab72; --jr-tree: #2f9d77; --jr-steam: rgb(255 255 255 / 0.9); }
+.dl-scene[data-scene="dusk"] { --jr-wall: #7d3f6e; --jr-trim: #f2ad8e; --jr-top: #7c4057; --jr-front: #4e2545; --jr-edge: #b56370; --jr-tree: #43285f; --jr-steam: rgb(255 226 208 / 0.75); }
+.dl-scene[data-scene="night"] { --jr-wall: #2b3570; --jr-trim: #7483c0; --jr-top: #43305c; --jr-front: #251b42; --jr-edge: #6b558c; --jr-tree: #141d48; --jr-steam: rgb(205 216 255 / 0.6); }
+
+.dl-journal-set { position: absolute; right: 0; bottom: 0; display: block; }
+.dl-journal-wall { fill: var(--jr-wall); }
+.dl-journal-trim { fill: var(--jr-trim); }
+.dl-journal-bar { fill: none; stroke: var(--jr-trim); stroke-width: 4; }
+.dl-journal-tree { fill: var(--jr-tree); }
+.dl-journal-top { fill: var(--jr-top); }
+.dl-journal-front { fill: var(--jr-front); }
+.dl-journal-edge { fill: var(--jr-edge); }
+.dl-journal-grain { fill: none; stroke: var(--jr-front); stroke-width: 2; stroke-linecap: round; opacity: 0.55; }
+.dl-journal-paper { fill: #fff6e2; }
+.dl-journal-cork { fill: #c48b55; }
+.dl-journal-note { fill: #ffd86b; }
+.dl-journal-red { fill: #e0486a; }
+.dl-journal-cover { fill: #3e4fb8; }
+.dl-journal-writing { fill: none; stroke: #6a5a86; stroke-width: 1.2; stroke-linecap: round; }
+.dl-journal-blue { fill: #2a9d8f; }
+.dl-journal-gold { fill: #f0c253; }
+.dl-journal-cup { fill: #e0486a; }
+.dl-journal-chai { fill: #a8652f; }
+.dl-journal-handle { fill: none; stroke: #e0486a; stroke-width: 4; }
+.dl-journal-wisp { fill: none; stroke: var(--jr-steam); stroke-width: 2.5; stroke-linecap: round; }
+.dl-journal-pot { fill: #d2603f; }
+.dl-journal-potrim { fill: #ea8259; }
+.dl-journal-stalk { fill: none; stroke: #2d7f58; stroke-width: 2.5; stroke-linecap: round; }
+.dl-journal-leafg { fill: #3fae72; }
+.dl-journal-leafh { fill: #7ccf7a; }
+.dl-journal-leafa { fill: #ffb03d; }
+.dl-journal-leafb { fill: #ff7a6b; }
+.dl-journal-leafc { fill: #ffd86b; }
+
+.dl-journal-leaf { animation: dl-journal-drift ease-in-out infinite; }
+.dl-journal-steam { opacity: 0.75; animation: dl-journal-steam ease-out infinite; }
+.dl-journal-ribbon,
+.dl-journal-sprig { animation: dl-journal-sway ease-in-out infinite alternate; }
+
+@keyframes dl-journal-drift {
+  0%, 100% { transform: translate(12px, -14px) rotate(-25deg); }
+  50% { transform: translate(-18px, 20px) rotate(40deg); }
+}
+@keyframes dl-journal-steam {
+  0% { transform: translateY(8px) scale(0.8, 0.7); opacity: 0; }
+  35% { opacity: 0.95; }
+  100% { transform: translateY(-16px) scale(1.15); opacity: 0; }
+}
+@keyframes dl-journal-sway { from { transform: rotate(-3.5deg); } to { transform: rotate(3.5deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .dl-journal-leaf,
+  .dl-journal-steam,
+  .dl-journal-ribbon,
+  .dl-journal-sprig { animation: none; }
+}

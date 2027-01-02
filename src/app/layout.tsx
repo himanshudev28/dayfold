@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Instrument_Serif } from "next/font/google";
-import { DARK_START } from "@/components/shell/darkStart";
+import { ACCOUNT_START, DARK_START } from "@/components/shell/darkStart";
 import "./globals.css";
 
 const geist = Geist({
@@ -19,7 +19,7 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "Day Planner — your day on one calm screen",
+  title: "Dayfold",
   description:
     "A personal day planner: timeline, top three, focus timer, habits and notes.",
   applicationName: "Dayfold",
@@ -56,7 +56,7 @@ export default function RootLayout({
       <body
         className={`${geist.variable} ${instrumentSerif.variable} antialiased`}
       >
-        <script dangerouslySetInnerHTML={{ __html: DARK_START }} />
+        <script dangerouslySetInnerHTML={{ __html: DARK_START + ACCOUNT_START }} />
         {children}
       </body>
     </html>

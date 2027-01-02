@@ -8,6 +8,9 @@ import { createEmptyState, createInitialState } from "../src/lib/seed";
 import type { CalendarEvent, PlannerState, ScheduleBlock } from "../src/lib/types";
 
 const TODAY = "2026-12-28"; // a Monday
+// The fixed times below are worked out when this file loads, so the zone is set first.
+const zone = process.env.TZ;
+process.env.TZ = "Asia/Kolkata";
 const at = (day: string, time: string) => new Date(`${day}T${time}:00`).getTime();
 const MORNING = at(TODAY, "07:00");
 
@@ -37,7 +40,6 @@ const local = (ms: number) => {
 const show = (state: PlannerState, now = MORNING, kinds: NudgeKind[] = KINDS) =>
   buildReminders(state, now, kinds).map((r) => `${local(r.at)} ${r.title}`);
 
-const zone = process.env.TZ;
 beforeEach(() => { process.env.TZ = "Asia/Kolkata"; });
 afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
 

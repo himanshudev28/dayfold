@@ -107,6 +107,8 @@ class AppFiles {
 }
 
 const nextConfig: NextConfig = {
+  // Only the signed-in test build sets this (scripts/e2e-signedin.mjs), to leave .next alone
+  distDir: process.env.DAYFOLD_DIST_DIR || ".next",
   images: {
     unoptimized: true,
   },

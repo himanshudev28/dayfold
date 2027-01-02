@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseNumber, parseQuickAdd } from "../src/lib/quickAdd";
+import { destination, parseNumber, parseQuickAdd, receipt } from "../src/lib/quickAdd";
 
 // Saturday 26 December 2026, 10:00
 const TODAY = "2026-12-26";
@@ -18,7 +18,7 @@ describe("suggestions in the Quick Add window", () => {
     ["Book flights by Friday", { kind: "task", title: "Book flights", date: "2027-01-01" }],
     ["Feeling great today", { kind: "mood", mood: 4 }],
     ["2 glasses of water", { kind: "water", glasses: 2 }],
-    ["Note: ask Leo about the brief", { kind: "note", text: "ask Leo about the brief" }],
+    ["Note: ask Kabir about the brief", { kind: "note", text: "ask Kabir about the brief" }],
   ])("%s", (text, expected) => {
     expect(run(text)).toEqual(expected);
   });
@@ -46,7 +46,7 @@ describe("the picked mode wins", () => {
     expect(run("ran a bit", "Health").kind).toBe("needs-input");
     expect(run("not great", "Mood")).toEqual({ kind: "mood", mood: 1 });
     expect(run("purple", "Mood").kind).toBe("needs-input");
-    expect(run("Meditate", "Habit")).toEqual({ kind: "task", title: "Meditate" });
+    expect(run("Meditate", "Habit")).toEqual({ kind: "habit", name: "Meditate" });
   });
 });
 
@@ -135,7 +135,7 @@ describe("dates, times and durations", () => {
     expect(run("Pay fees on 31 Feb")).toEqual({ kind: "task", title: "Pay fees on 31 Feb" });
   });
   it("keeps a time in a task's name, since a task has none", () => {
-    expect(run("Call Leo tomorrow at 6", "Task")).toEqual({ kind: "task", title: "Call Leo at 6", date: "2026-12-27" });
+    expect(run("Call Maa tomorrow at 6", "Task")).toEqual({ kind: "task", title: "Call Maa at 6", date: "2026-12-27" });
   });
   it.each([
     ["Deep work for 45m", "45m"],
@@ -214,5 +214,33 @@ describe("expense labels", () => {
       expect(run(text, "Expense").kind, text).toBe("needs-input");
     }
     expect(run("Netflix ₹649 on 28 dec").kind).toBe("needs-input");
+  });
+});
+
+describe("what is said about an entry", () => {
+  const day = "2027-01-01";
+  const read = (line: string) => {
+    const r = parseQuickAdd(line, "Auto", day, 12 * 60);
+    if (r.kind === "needs-input") throw new Error(r.message);
+    return r;
+  };
+
+  it("names where it goes", () => {
+    expect(destination(read("gym"), day)).toBe("Today · Today's list");
+    expect(destination(read("Dinner tomorrow at 8pm"), day)).toBe("Sat 2 Jan 20:00 · Calendar");
+    expect(destination(read("Coffee ₹4.50"), day)).toBe("Money · ₹4.50");
+  });
+
+  it("confirms with the page to open", () => {
+    expect(receipt(read("Dinner tomorrow at 8pm"), day)).toEqual({
+      text: "Dinner is on Sat 2 Jan at 20:00.",
+      open: "calendar",
+    });
+    expect(receipt(read("Note: ask Kabir"), day).open).toBe("notes");
+  });
+
+  it("does not claim a log that could not happen", () => {
+    expect(receipt(read("2 glasses of water"), day, { water: true }).text).toBe("Already at 12 glasses today.");
+    expect(receipt(read("Read 20 pages"), day, { reading: true }).text).toMatch(/^Nothing logged/);
   });
 });

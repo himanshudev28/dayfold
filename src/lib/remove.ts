@@ -2,14 +2,15 @@
 import { diffDays } from "./dates";
 import { rollBirthday } from "./day";
 import type {
-  BillItem, BirthdayItem, CalendarEvent, ContactBubble, FamilyMember, GoalExtras, GoalItem, JournalEntry, PlannerState, PlantItem, SavingsJar, TaskItem,
+  BillItem, BirthdayItem, CalendarEvent, ContactBubble, FamilyMember, GoalExtras, GoalItem, JournalEntry, PlannerState, PlantItem, SavingsJar, TaskItem, WorkoutExercise,
 } from "./types";
 
 type Item =
-  | TaskItem | CalendarEvent | JournalEntry | BillItem | SavingsJar | BirthdayItem | FamilyMember | ContactBubble | PlantItem | GoalItem;
+  | TaskItem | CalendarEvent | JournalEntry | BillItem | SavingsJar | BirthdayItem | FamilyMember | ContactBubble | PlantItem | GoalItem
+  | WorkoutExercise;
 type List =
   | "tasks" | "laterTasks" | "calendarEvents" | "journalEntries" | "bills" | "savingsJars" | "birthdays"
-  | "family" | "contacts" | "plants" | "goals";
+  | "family" | "contacts" | "plants" | "goals" | "exercises";
 
 export interface RemovedItem {
   list: List;
@@ -65,13 +66,15 @@ function takeWithEvents(state: PlannerState, list: "bills" | "birthdays", id: st
   };
 }
 
-export type OwnKind = "bill" | "jar" | "birthday" | "member" | "contact" | "plant" | "goal";
+export type OwnKind = "bill" | "jar" | "birthday" | "member" | "contact" | "plant" | "goal" | "exercise";
 
 /** The first in the family is whose planner this is. */
 export const canDeleteMember = (state: PlannerState, id: string) => state.family[0]?.id !== id;
 
 export function removeOwn(state: PlannerState, kind: OwnKind, id: string): { state: PlannerState; removed: RemovedItem } | null {
   if (kind === "jar") return take(state, "savingsJars", id);
+  // Today's ticks are part of the exercise, so Undo brings them back with it
+  if (kind === "exercise") return take(state, "exercises", id);
   if (kind === "member") return canDeleteMember(state, id) ? take(state, "family", id) : null;
   if (kind === "contact" || kind === "plant") {
     const result = take(state, kind === "contact" ? "contacts" : "plants", id);

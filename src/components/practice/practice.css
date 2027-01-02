@@ -1,0 +1,2 @@
+/* The banner rings its focus in white; on the dropdown's pale list that would not show */
+.dl-scene .dl-practice-list:focus-visible { outline: 2px solid var(--dl-primary); outline-offset: 2px; }
