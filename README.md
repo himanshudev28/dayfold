@@ -1,14 +1,33 @@
+<div align="center">
+
 # Dayfold
 
-Your day on one calm screen. Dayfold is a day planner that brings your schedule, to-dos, goals, health, practice, money, family, books and journal together.
+**Your day on one calm screen: a day planner that brings your schedule, to-dos, goals, health, practice, money, family, books and journal together, on ten calm pages.**
 
-**Live: [dayfold-nine.vercel.app](https://dayfold-nine.vercel.app)**
+[![Live Demo](https://img.shields.io/badge/Live_Demo-dayfold--nine.vercel.app-3451e8?style=for-the-badge&logo=vercel&logoColor=white)](https://dayfold-nine.vercel.app)
+[![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Framer Motion](https://img.shields.io/badge/Framer_Motion-0055FF?style=for-the-badge&logo=framer&logoColor=white)](https://www.framer.com/motion/)
+
+[Live Demo](https://dayfold-nine.vercel.app) · [Preview](#preview) · [Pages](#pages) · [Your data](#your-data) · [Architecture](#architecture) · [Getting Started](#getting-started)
+
+</div>
+
+---
 
 It opens with a sample day. No account is needed, and what you change is saved in your browser.
 
+## Preview
+
+### Light theme
 ![Today in the light theme](docs/screenshots/today.jpg)
 
+### Dark theme
 ![Today in the dark theme](docs/screenshots/today-dark.jpg)
+
+---
 
 ## Pages
 
@@ -67,6 +86,8 @@ Each page has its own cut-paper scenery banner that follows the time of day.
 | :---: | :---: |
 | ![Settings](docs/screenshots/settings.jpg) | <img src="docs/screenshots/today-phone.jpg" alt="Today on a phone" width="300"> |
 
+---
+
 ## Your data
 
 - Works without an account. The planner stays in your browser.
@@ -74,6 +95,8 @@ Each page has its own cut-paper scenery banner that follows the time of day.
 - Download a backup, or restore one, in Settings.
 - Install it as an app from Settings. It opens without internet.
 - Phone alerts are optional and need a one-time setup by whoever hosts the app.
+
+---
 
 ## Keyboard shortcuts
 
@@ -88,7 +111,19 @@ Each page has its own cut-paper scenery banner that follows the time of day.
 | `Space`, `←`, `→` in the practice player | Pause or resume, go back, go on |
 | Arrow keys or `Page Up` / `Page Down` in the PDF reader | Turn the page |
 
-## Getting started
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["You"] --> UI["Next.js 15 App Router (ten pages)"]
+    UI --> M["Framer Motion (drag and drop, scenery)"]
+    UI --> LS["Saved in the browser (works offline)"]
+    UI -. "Optional" .-> AUTH["Google sign-in and Firestore sync"]
+```
+
+## Getting Started
 
 ```bash
 git clone https://github.com/himanshudev28/dayfold.git
@@ -99,16 +134,15 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
-### Sign-in, sync and phone alerts (optional)
-
-Copy `.env.example` to `.env.local`. For sign-in and sync, create a Firebase project with Google sign-in and Firestore, publish `firestore.rules` and fill in the four Firebase values. For phone alerts, follow [docs/PHONE-ALERTS.md](docs/PHONE-ALERTS.md).
+<details>
+<summary><b>Tests, builds and optional cloud sync</b></summary>
 
 ### Tests and builds
 
 ```bash
 npx tsc --noEmit           # type check
 npm run lint               # ESLint
-npm test                   # unit tests
+npm test                   # unit tests, including a multi-device sync simulation
 npm run test:rules         # Firestore privacy rules on the local emulator (needs Java)
 npm run build              # production build
 npm run start              # serve the production build
@@ -119,15 +153,46 @@ npm run test:e2e:signedin  # signed-in browser tests, while the line above is ru
 
 To take the pictures in this file again, start the app and run `node scripts/screenshots.mjs http://localhost:3000` (needs Google Chrome).
 
-## Built with
+### Sign-in, sync and phone alerts (optional)
 
-- Next.js 15 (App Router), React 19, TypeScript
-- Tailwind CSS 4 and Framer Motion
-- Firebase Authentication and Cloud Firestore (optional)
-- PDF.js, Web Push and Lucide icons
-- Vitest and Playwright
+Without these the app runs in this browser only. Copy `.env.example` to `.env.local`. For sign-in and sync, create a Firebase project with Google sign-in and Firestore, publish `firestore.rules` and fill in the four Firebase values:
 
-## Documentation
+```bash
+NEXT_PUBLIC_FIREBASE_API_KEY=
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=
+NEXT_PUBLIC_FIREBASE_APP_ID=
+```
 
+For phone alerts, follow [docs/PHONE-ALERTS.md](docs/PHONE-ALERTS.md).
+
+</details>
+
+<details>
+<summary><b>Tech stack and repository documentation</b></summary>
+
+### Tech stack
+- **Next.js 15** (App Router) · **React 19** · **TypeScript**
+- **Tailwind CSS v4** and **Framer Motion**
+- **Firebase** Authentication and Cloud Firestore (optional sign-in and sync)
+- **PDF.js**, Web Push and **Lucide React** icons
+- **Vitest** and **Playwright** for tests
+- **Geist** and **Instrument Serif** via `next/font/google`
+
+### Documentation
 - [Before and after a release](docs/RELEASE.md)
 - [Turn on phone alerts](docs/PHONE-ALERTS.md)
+
+---
+
+*Inspired by [smartduke.studio/demo/day-planner](https://smartduke.studio/demo/day-planner). Dayfold is its own build: the code, the cut-paper scenery, the pictures and the sample content are made for this project.*
+
+</details>
+
+---
+
+<div align="center">
+
+Built by **[Himanshu Singh](https://github.com/himanshudev28)** · [Open Dayfold](https://dayfold-nine.vercel.app)
+
+</div>
