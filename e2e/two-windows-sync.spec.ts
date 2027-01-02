@@ -168,6 +168,85 @@ test("the window with the lead is frozen or does not answer, and nothing is lost
   await saved(a, b);
 });
 
+test("a window in view hears from another device when the one that leads is put out of view", async ({ page, context, consoleErrors }) => {
+  const { server, a, b } = await windows(context, page, consoleErrors);
+  await saved(a, b);
+  await tap(a);
+  await expect.poll(() => day(server).waterGlasses, { timeout: 20_000 }).toBe(1);
+  await saved(a, b);
+  await a.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  server.apply([{ doc: Object.keys(server.docs).find((n) => n.startsWith("days/"))!, changes: [{ path: ["waterGlasses"], value: 7 }] }]);
+  await expect.poll(async () => [(await shown(a)).water, (await shown(b)).water], { timeout: 10_000 }).toEqual([7, 7]);
+});
+
+test("with storage full the windows fall silent, and none goes back to less than it showed", async ({ page, context, consoleErrors }) => {
+  const { a, b } = await windows(context, page, consoleErrors, false);
+  await tap(a);
+  await expect.poll(async () => (await shown(b)).water).toBe((await shown(a)).water);
+  const { water } = await shown(a);
+  const count = (w: Page) => w.evaluate(() => (window as unknown as { busy: number }).busy);
+  for (const w of [a, b]) {
+    await w.evaluate((key) => {
+      const page = window as unknown as { busy: number };
+      page.busy = 0;
+      const { setItem } = Storage.prototype;
+      Storage.prototype.setItem = function (k, v) {
+        if (k !== key && !k.includes(":left:")) return setItem.call(this, k, v);
+        page.busy += 1;
+        throw new DOMException("full", "QuotaExceededError");
+      };
+      const { postMessage } = BroadcastChannel.prototype;
+      BroadcastChannel.prototype.postMessage = function (m) {
+        page.busy += 1;
+        return postMessage.call(this, m);
+      };
+    }, STORAGE_KEY);
+  }
+  for (const [i, w] of [a, b, a].entries()) {
+    await tap(w);
+    await expect.poll(async () => (await shown(w)).water).toBe(water + i + 1);
+    await w.waitForTimeout(1200);
+  }
+  await a.waitForTimeout(2000);
+  const before = (await count(a)) + (await count(b));
+  await a.waitForTimeout(5000);
+  expect((await count(a)) + (await count(b))).toBe(before);
+  expect([(await shown(a)).water, (await shown(b)).water]).toEqual([water + 3, water + 2]);
+});
+
+test("what is added the moment the page opens is there once when the stored planner cannot be read", async ({ page, context }) => {
+  await browser(context);
+  await page.goto(ADDRESS);
+  await expect(page.locator("pre")).toBeVisible();
+  for (const raw of ['{"broken', '{"currentDate":1}']) {
+    const other = await context.newPage();
+    await other.addInitScript(
+      ([key, broken]) => {
+        localStorage.clear();
+        localStorage.setItem(key, broken);
+        const wait = setInterval(() => {
+          if (!window.planner) return;
+          clearInterval(wait);
+          Object.assign(window, { steps: window.planner.state.steps });
+          window.planner.addSteps(10);
+          window.planner.addTask("once");
+        }, 1);
+      },
+      [STORAGE_KEY, raw] as const,
+    );
+    await page.goto("about:blank");
+    await other.goto(ADDRESS);
+    await other.waitForTimeout(2000);
+    const was = await other.evaluate(() => (window as unknown as { steps: number }).steps);
+    const now = await shown(other);
+    expect([now.steps - was, now.tasks.filter((t: string) => t === "once").length], raw).toEqual([10, 1]);
+    await other.close();
+  }
+});
+
 test("a focus timer that ends is credited once", async ({ page, context, consoleErrors }) => {
   const { a, b } = await windows(context, page, consoleErrors);
   await saved(a, b);

@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { MotionConfig } from "framer-motion";
 import { INITIAL_STATE } from "@/lib/seed";
 import { isUntouchedDemo } from "@/lib/cloud/shape";
+import { dayBlocks } from "@/lib/plan/link";
 import { accentCss, chosenLook, DARK_QUERY, followLook, pageShown, themeFor, type Seen } from "@/lib/look";
 import { prefsOf, setPref } from "@/lib/planner-docs";
 import { PlannerProvider, usePlanner } from "@/lib/store";
@@ -122,9 +123,8 @@ function WorkspaceShell() {
     cancelReset,
   ]);
 
-  const selectedBlock = selectedBlockId
-    ? state.blocks.find((b) => b.id === selectedBlockId) || null
-    : null;
+  // A planned block shows its task's title and tick
+  const selectedBlock = selectedBlockId ? (dayBlocks(state).find((b) => b.id === selectedBlockId) ?? null) : null;
 
   useEffect(() => {
     document.body.setAttribute("data-theme", state.theme);
@@ -220,7 +220,7 @@ function WorkspaceShell() {
         )}
         <Suspense fallback={null}>
           <div key={page} className="dl-stagger">
-            {/* Settings holds nothing of the planner's, so it stays */}
+            {/* Settings shows its own waiting state for the parts that are the planner's, so it stays */}
             {held && page !== "settings" ? (
               <LoadingView onUseDevice={() => setUseDevice(true)} />
             ) : (

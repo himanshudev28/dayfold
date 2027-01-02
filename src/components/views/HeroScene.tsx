@@ -3,7 +3,9 @@
 import { scrollBehavior } from "@/components/shared/announce";
 import React, { useEffect, useRef, useState } from "react";
 import { Cloud, CloudMoon, CloudMoonRain, CloudRain, Moon, MoonStar, Sun, Sunrise, Sunset, UserRound } from "lucide-react";
+import { prefsOf } from "@/lib/planner-docs";
 import { usePlanner } from "@/lib/store";
+import { pageShown } from "@/lib/look";
 import { useNow } from "@/lib/useNow";
 import { formatDayMonth, formatMonth, formatWeekday, weekdayIndex } from "@/lib/dates";
 import { TONE_HEX } from "@/lib/seed";
@@ -255,6 +257,11 @@ export function HeroScene() {
     return () => seen.disconnect();
   }, []);
 
+  // A name or picture chosen in Settings wins over the account's; "" means the initial
+  const own = prefsOf(state);
+  const photo = own.photo ?? account?.photo;
+  const initial = (own.name ?? greetName).charAt(0).toUpperCase();
+
   const todayIdx = weekdayIndex(todayKey);
   const habitsDone = state.habits.filter((h) => h.days[todayIdx] || h.doneToday).length;
 
@@ -271,9 +278,12 @@ export function HeroScene() {
   const live = getDayStatus(plan, liveNowMin);
   const blocksLeft = live.ahead.length;
   const noun = events.length > 0 ? "thing" : "block";
-  // An event has no drawer of its own: it is changed in the Calendar
-  const openItem = (id: string) =>
-    events.some((e) => e.id === id) ? setActiveView("calendar") : setSelectedBlockId(id);
+  // An event has no drawer of its own: it is changed in the Calendar, and with that page
+  // hidden the tap goes to Your day, which shows it
+  const openItem = (id: string) => {
+    if (!events.some((e) => e.id === id)) return setSelectedBlockId(id);
+    return pageShown(state, "calendar") ? setActiveView("calendar") : scrollToSection("today-timeline");
+  };
 
   // A previewed scene of the demo is staged, so it always pins one of the demo's
   // blocks; the live one, and anyone's own day, may have none (free time).
@@ -702,16 +712,16 @@ export function HeroScene() {
               />
               <button
                 type="button"
-                aria-label="Settings"
-                title="Settings"
+                aria-label="Your profile and settings"
+                title="Your profile and settings"
                 onClick={() => setActiveView("settings")}
                 className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full"
               >
                 <span className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-white/25 bg-white/15 text-[15px] font-bold text-white backdrop-blur-md">
-                  {account?.photo ? (
-                    <img src={account.photo} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-                  ) : greetName ? (
-                    greetName.charAt(0).toUpperCase()
+                  {photo ? (
+                    <img src={photo} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                  ) : initial ? (
+                    initial
                   ) : (
                     <UserRound className="h-[18px] w-[18px]" />
                   )}
@@ -885,7 +895,7 @@ export function HeroScene() {
               <span className="text-[12px] font-semibold" style={{ color: readout.color }}>
                 {readout.eyebrow}
               </span>
-              <span className="mt-0.5 line-clamp-2 text-[12.5px] font-semibold leading-tight text-[#0e1530]">
+              <span className="mt-0.5 line-clamp-1 text-[12.5px] font-semibold leading-tight text-[#0e1530] @min-[600px]:line-clamp-2">
                 {readout.title}
               </span>
               <span className="dl-dial-main dl-font-display mt-1 whitespace-nowrap text-[30px] leading-none tabular-nums text-[#0e1530]">

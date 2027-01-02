@@ -1,10 +1,11 @@
 /** Which pop-up is worth showing right now. Pure, and only ever built from the planner's own data. */
 import { dueIn, paidUpTo, tapMonth } from "./bills";
 import { addDays, monthKey, weekdayIndex } from "./dates";
+import { pageShown } from "./look";
 import { formatMoney } from "./money";
 import { dayBlocks } from "./plan/link";
 import { prefsOf } from "./planner-docs";
-import type { PlannerState } from "./types";
+import type { PlannerState, ViewId } from "./types";
 
 export type NudgeKind = "water" | "plant" | "block" | "bill" | "habit" | "focus" | "birthday" | "task";
 
@@ -15,6 +16,13 @@ export interface Nudge {
   title: string;
   body: string;
 }
+
+/** The page each kind belongs to: a hidden page raises nothing. The rest are Today's, which is always shown. */
+const PAGE_OF: Partial<Record<NudgeKind, ViewId>> = { water: "health", plant: "family", bill: "money", birthday: "family" };
+export const nudgePageShown = (state: Pick<PlannerState, "prefs">, kind: NudgeKind) => {
+  const page = PAGE_OF[kind];
+  return !page || pageShown(state, page);
+};
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const span = (min: number) => {
@@ -137,7 +145,7 @@ export function nudgeCandidates(
     });
   }
 
-  return out;
+  return out.filter((n) => nudgePageShown(state, n.kind));
 }
 
 /** The next allowed one after `lastId`, taking turns; never `lastId` again straight away. */

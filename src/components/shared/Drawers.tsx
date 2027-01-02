@@ -117,47 +117,6 @@ export function CountUp({
   );
 }
 
-/** Page title block: eyebrow, word-by-word headline, intro line and an optional right-hand widget. */
-export function PageHead({
-  eyebrow,
-  title,
-  intro,
-  children,
-}: {
-  eyebrow: string;
-  title: string;
-  intro: string;
-  children?: React.ReactNode;
-}) {
-  const reduced = useReducedMotion();
-  return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 pt-2 sm:pt-4">
-      <div className="min-w-0">
-        <p className="dl-eyebrow">{eyebrow}</p>
-        <h1 className="dl-display mt-1 text-[40px] leading-[1.02] sm:text-[52px]" aria-label={title}>
-          {title.split(" ").map((word, i) => (
-            <React.Fragment key={`${word}-${i}`}>
-              {i > 0 && " "}
-              <span aria-hidden="true" className="inline-block overflow-hidden pb-[0.08em] align-bottom">
-                <motion.span
-                  className="inline-block"
-                  initial={reduced ? false : { y: "110%" }}
-                  animate={{ y: 0 }}
-                  transition={{ duration: 0.7, delay: 0.05 + i * 0.06, ease: EASE_OUT }}
-                >
-                  {word}
-                </motion.span>
-              </span>
-            </React.Fragment>
-          ))}
-        </h1>
-        <p className="mt-2 max-w-[560px] text-[14.5px] text-[var(--dl-ink-2)]">{intro}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
-
 /** Icon tile + serif title + one-line subtitle, with an optional right slot. */
 export function CardHead({
   icon: Icon,

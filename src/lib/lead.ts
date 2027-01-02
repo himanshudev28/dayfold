@@ -33,12 +33,9 @@ export const PATIENCE = 1000;
 const STALE = PATIENCE / 2;
 /** Time for news that is waiting here to come in. A window that was asleep has a pile of it. */
 const BACKLOG = 100;
-/**
- * How long an edit is remembered once it was saved. Long, since a window may sleep in
- * between. After this it counts as passed on, also if its window has dropped off the list.
- */
-const RECENT = 60 * 1000;
-/** Windows named in a mark. */
+/** How long an edit is remembered once it was saved. Long, since a window may sleep in between. */
+const RECENT = 10 * 60 * 1000;
+/** Windows named in a mark. Those that saved last: one that saves goes to the end, and the first drop off. */
 const MAX_WINDOWS = 40;
 
 export const leadKey = (key: string) => `${key}:lead`;
@@ -74,6 +71,8 @@ interface Made {
   at: number;
   /** Saves it was in before it had to be made again. Some window may still go on from one of those. */
   was?: Span[];
+  /** What was ahead of it in the list of windows when it was first saved. */
+  ahead?: Mark[1];
   /** It was left behind by another page, under this name. */
   note?: string;
 }
@@ -90,6 +89,8 @@ type Message =
   | { wait: string }
   /** `next` are others that have asked. */
   | { give: string; at: number; record: string; next: string[] }
+  /** The leading window is not in view any more. */
+  | { hidden: string }
   /** A window has let go, or knows a newer planner than storage has: `record`. */
   | { gone: string; record?: string };
 
@@ -113,8 +114,8 @@ export interface LeadHost {
   stop(): void;
   /** What is on screen with what was agreed with the server, as it would be stored. */
   record(mark: Mark): string;
-  /** Puts a stored planner on screen, and takes over what goes with it. */
-  adopt(raw: string): void;
+  /** Puts a stored planner on screen, and takes over what goes with it. False when it cannot be read: then all stays as it was. */
+  adopt(raw: string): boolean | void;
   /** The lead is here and the stored planner is on screen: brings it up to today, before the edits. */
   ready(): void;
   /** The edits are made: credits what ended meanwhile, starts syncing, and saves if what is on screen is not stored yet. */
@@ -157,6 +158,8 @@ export function createLead(options: {
    * by a window that woke and did not know yet that it had lost the lead.
    */
   let best: string | null = null;
+  /** The planner last told to others because storage had an older one, and how things stood then. */
+  let told: unknown[] = [];
 
   /**
    * The edits made here, until they are old: each was saved here as save `n`, or left behind
@@ -177,6 +180,8 @@ export function createLead(options: {
   /** Leads are numbered. The highest seen, and this window's last. */
   let seen = 0;
   let term = 0;
+  /** When this lead began. */
+  let since = 0;
 
   const stored = () => store.getItem(key);
   const keep = (raw: string | null | undefined) => {
@@ -199,6 +204,7 @@ export function createLead(options: {
 
   function sign() {
     wrote = false;
+    since = Date.now();
     fence();
     // By the clock, so that it is later than a lead this window has not heard of yet
     term = seen = Math.max(seen + 1, Date.now());
@@ -226,8 +232,10 @@ export function createLead(options: {
   function lacks(there: Mark[1] | undefined, x: Made) {
     if (!there) return x.n === null; // an older Dayfold's, made from what was stored
     if ((x.note && there[x.note]) || spans(x).some((span) => within(there, span))) return false;
-    // Not in the list of windows any more, after so long: it was
-    return x.n === null || there[x.as] !== undefined || Date.now() - x.at < RECENT;
+    if (x.n === null || there[x.as] !== undefined) return true;
+    // Its window is not in the list. It can only have dropped off a full one, and after all that were ahead of it
+    if (Object.keys(there).length < MAX_WINDOWS) return true;
+    return Object.entries(x.ahead ?? {}).some(([by, n]) => there[by] === n) || Date.now() - x.at < RECENT;
   }
   /** The edits made here that are not in `raw`, nor known to be on their way into it. */
   function missing(raw: string | null) {
@@ -257,17 +265,22 @@ export function createLead(options: {
     if (missing(raw).length) return void take();
     if (!taking && raw !== null) adopt(raw);
     if (raw === null || raw === stored()) return;
-    // Storage has an older one, and a page that opens now knows no better. So tell, and put it right
+    /* Storage has an older one, and a page that opens now knows no better. So tell, and put it
+       right. Once: when storage is full it stays like this */
+    const now = [raw, stored(), seen];
+    if (now.every((x, i) => x === told[i])) return;
+    told = now;
     post({ gone: id, record: raw });
     soon();
   }
-  function adopt(raw: string) {
-    host.adopt(raw);
+  function adopt(raw: string): boolean {
     const mark = markOf(raw);
+    seen = Math.max(seen, mark?.[2] ?? 0);
+    if (host.adopt(raw) === false) return false;
     best = mark && raw;
     // A planner without a mark is an older Dayfold's, made from what was stored
     if (mark) [, has] = mark;
-    seen = Math.max(seen, mark?.[2] ?? 0);
+    return true;
   }
 
   function hold(how: LockOptions): Promise<boolean> {
@@ -308,10 +321,16 @@ export function createLead(options: {
     begin(raw);
     const [next, ...rest] = asked.splice(0);
     if (next) give(next, rest);
+    else hidden();
   }
-  /** Goes on from `raw` as the leading window, with what it lacks of the edits made here. */
-  function begin(raw: string | null) {
-    if (raw !== null) adopt(raw);
+  /** This window leads and may be out of view. Then it does not listen to the server, so one that can be seen takes over. */
+  function hidden() {
+    if (!host.visible() && !alone && holds()) post({ hidden: id });
+  }
+  /** Goes on from that stored planner as the leading window, with what it lacks of the edits made here. */
+  function begin(from: string | null) {
+    // One that cannot be read leaves on screen what is there, with the edits
+    const raw = from !== null && adopt(from) ? from : null;
     leading = true;
     if (!alone) sign();
     floor = has;
@@ -320,14 +339,14 @@ export function createLead(options: {
     const before = has;
     mine = mine.map((x) => {
       if (!lacks(raw !== null && !markOf(raw) ? undefined : before, x)) return x;
-      // With nothing stored, all there is is on screen, the edits too
+      // With nothing to go on from, all there is is on screen, the edits too
       if (raw !== null) host.apply(x.edit);
       if (x.note) has = { ...has, [x.note]: 1 };
       const was: Span[] = x.n === null ? (x.was ?? []) : [...(x.was ?? []), [x.as, x.n, x.as === id ? saves + 1 : null]];
       return { ...x, as: id, n: null, was };
     });
     mine.push(...left);
-    if (found.length || mine.some((x) => x.n === null) || raw !== stored()) clear(found);
+    if (found.length || mine.some((x) => x.n === null) || from !== stored()) clear(found);
     host.start();
   }
   function collected() {
@@ -388,7 +407,9 @@ export function createLead(options: {
   function give(to: string, next: string[] = []) {
     if (!host.save()) written();
     host.stop();
-    post({ give: to, at: Date.now(), record: host.record(markNow()), next });
+    const record = host.record(markNow());
+    keep(record); // when it could not be stored, this is the only one there is
+    post({ give: to, at: Date.now(), record, next });
     leading = false;
     // The other takes the lock from here, so no third window gets in between
     const mine = release;
@@ -402,7 +423,9 @@ export function createLead(options: {
     saves = has[id];
     wrote = true;
     const now = Date.now();
-    for (const x of mine) if (x.n === null) [x.n, x.at] = [saves, now];
+    const { [id]: own, ...ahead } = has;
+    void own;
+    for (const x of mine) if (x.n === null) [x.n, x.at, x.ahead] = [saves, now, x.ahead ?? ahead];
     const old = mine.filter((x) => now - x.at >= RECENT);
     forgotten = Math.max(forgotten, ...old.filter((x) => x.as === id).map((x) => x.n!));
     mine = mine.filter((x) => !old.includes(x));
@@ -534,6 +557,8 @@ export function createLead(options: {
       }
     } else if ("wait" in message) {
       if (message.wait === id) waiting?.again();
+    } else if ("hidden" in message) {
+      if (!holds() && host.visible()) void take();
     } else if ("give" in message) {
       const { give: to, at, record, next } = message;
       // Also when it is for another, or too late: its window may be gone, and this the only word of it
@@ -584,11 +609,15 @@ export function createLead(options: {
         continue; // no room: it waits here, for as long as the page lives
       }
       before.push(...edits);
-      if (difference) for (const x of made) [x.was, x.as, x.n, x.at] = [spans(x), as, 1, Date.now()];
+      if (difference) for (const x of made) [x.was, x.as, x.n, x.at, x.ahead] = [spans(x), as, 1, Date.now(), x.ahead ?? has];
     }
     post({ gone: id });
   }
-  const farewell = () => post({ gone: id, ...(holds() && { record: host.record(markNow()) }) });
+  function farewell() {
+    const record = holds() ? host.record(markNow()) : undefined;
+    keep(record);
+    post({ gone: id, ...(record !== undefined && { record }) });
+  }
   function letGo() {
     farewell();
     leading = false;
@@ -626,6 +655,13 @@ export function createLead(options: {
     sending() {
       floor = has;
     },
+    /**
+     * For how long nothing should be sent yet. Two windows may have gone for the lead at the same
+     * time. The one that loses it may not know yet, and the other would not know what was sent.
+     */
+    settling: () => (alone ? 0 : Math.min(PATIENCE, Math.max(0, since + PATIENCE - Date.now()))),
+    /** Call when this window has gone out of view. Save first. */
+    hidden,
     /**
      * Another window wrote this planner or the fence. True when that window runs a
      * Dayfold from before there was a lead: then its planner has to be taken.

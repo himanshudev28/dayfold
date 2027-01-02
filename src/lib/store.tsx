@@ -354,7 +354,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
   };
   const [writer] = useState(() => createWriter(() => persist.current()));
 
-  /** Puts a planner another window stored, or handed over, on screen. `older`: by a Dayfold that knows no lead. */
+  /** Puts a planner another window stored, or handed over, on screen. `older`: by a Dayfold that knows no lead. False when it cannot be read. */
   const takeStored = useCallback((raw: string, older = !markOf(raw)) => {
     const key = keyRef.current;
     const owner = ownerOf(key);
@@ -370,7 +370,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       }
       theirs = loaded.problem && loaded.problem !== "newer" && loaded.problem !== "repaired" ? null : loaded.state;
     }
-    if (!theirs) return;
+    if (!theirs) return false;
     // A window still on an older Dayfold dropped the Sticky list or the budget: then it is written back
     // From before the edits that wait, or they would be made twice. The leading window has none
     const here = leadRef.current?.holds() ? stateRef.current : (adopted.current ?? stateRef.current);
@@ -378,6 +378,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     if (next === theirs) fromOtherTab.current = theirs;
     adopted.current = next;
     replace(next);
+    return true;
   }, [replace]);
 
   /** Moves the planner to today and credits a focus timer that has run out. Only the leading window does. */
@@ -403,6 +404,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     take: () => leadRef.current?.take() ?? Promise.resolve(true),
     write: (put) => (leadRef.current ? leadRef.current.write(put) : put()),
     sending: () => leadRef.current?.sending(),
+    settling: () => leadRef.current?.settling() ?? 0,
     onLead: () => {},
     onLost: () => {},
     leave() {
@@ -525,7 +527,11 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       leaving.current = false;
       void (visible() ? leadRef.current?.take() : leadRef.current?.join());
     };
-    const onVisible = () => (visible() ? take() : writer.flush());
+    const onVisible = () => {
+      if (visible()) return take();
+      writer.flush();
+      if (!leaving.current) leadRef.current?.hidden();
+    };
     const onHide = () => {
       leaving.current = true;
       writer.flush();

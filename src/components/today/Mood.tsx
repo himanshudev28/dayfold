@@ -7,7 +7,7 @@ import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { WEEKDAY_SHORT, addDays, weekdayIndex } from "@/lib/dates";
 import { recordFor } from "@/lib/day";
 import { usePlanner } from "@/lib/store";
-import { cardShown } from "@/lib/today/cards";
+import { cardShown, pageShown } from "@/lib/today/cards";
 import "./todayCards.css";
 
 const MOOD_TIPS = [
@@ -58,6 +58,7 @@ export function Mood() {
               </p>
             </div>
           </div>
+          {pageShown(state, "journal") && (
           <a
             href="#journal"
             onClick={(e) => {
@@ -69,6 +70,7 @@ export function Mood() {
             Journal
             <ArrowUpRight className="h-3 w-3" />
           </a>
+          )}
         </div>
 
         <div

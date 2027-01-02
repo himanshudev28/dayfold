@@ -31,9 +31,12 @@ afterEach(() => {
 
 const steps = (n: number): Edit => (s) => ({ ...s, steps: s.steps + n });
 const glass: Edit = (s) => addGlasses(s, 1, "09:00");
+/** The days gone by too: a random day may go on past midnight. */
+const total = (now: number, s: PlannerState, of: (d: PlannerState["days"][string]) => number | undefined) =>
+  Object.values(s.days).reduce((sum, d) => sum + (of(d) ?? 0), now);
 const values = (s: PlannerState) => ({
-  steps: s.steps, water: s.waterGlasses, minutes: s.focusMinutesToday, flowers: s.gardenFlowers.reduce((a, b) => a + b, 0), day: s.currentDate, points: s.level * 100 + s.xp,
-  tasks: s.tasks.map((t) => t.id).sort().join(),
+  steps: total(s.steps, s, (d) => d.steps), water: total(s.waterGlasses, s, (d) => d.waterGlasses), minutes: total(s.focusMinutesToday, s, (d) => d.focusMinutes), flowers: s.gardenFlowers.reduce((a, b) => a + b, 0), day: s.currentDate, points: s.level * 100 + s.xp,
+  tasks: [...new Set([...s.tasks, ...Object.values(s.days).flatMap((d) => d.tasks ?? [])].map((t) => t.id))].sort().join(),
 });
 const disk = (w: World, key: string): PlannerState => {
   const value = JSON.parse(w.disk.get(key)!);
@@ -97,6 +100,86 @@ describe("the lead", () => {
     await t.world.pass(60_000);
     expect([t.a, t.b, t.phone!].map((w) => w.state.waterGlasses)).toEqual([6, 6, 6]);
     expect(t.server!.docs[`days/${DAY}`].waterGlasses).toBe(6);
+  });
+
+  it("goes to a window that can be seen when the one that has it is hidden, or nobody would listen to the server", async () => {
+    const t = await two();
+    t.b.focus();
+    await t.world.pass(500);
+    t.a.focus();
+    await t.world.pass(500);
+    expect([t.a.visible, t.b.visible, t.a.lead.holds()]).toEqual([true, true, true]);
+    t.a.edit(steps(10));
+    t.a.hide();
+    await t.world.pass(1000);
+    expect([t.a.lead.holds(), t.b.lead.holds()]).toEqual([false, true]);
+    t.phone!.edit(steps(5));
+    await t.world.pass(10_000);
+    expect([t.a, t.b, t.phone!].map((w) => w.state.steps)).toEqual([15, 15, 15]);
+    // With none in view it stays where it is
+    t.b.hide();
+    await t.world.pass(1000);
+    expect(t.b.lead.holds()).toBe(true);
+  });
+
+  it("with storage full, windows do not tell each other the same for ever, nor go back to an older planner", async () => {
+    for (const guest of [true, false]) for (const count of [2, 3]) {
+      const b = browser(5, { guest, delay: [1, 10] });
+      const tabs = Array.from({ length: count }, (_, i) => Tab.open(b.world, b.key, b.server, 200, i === 0));
+      await b.world.pass(1000);
+      tabs[0].edit(steps(10));
+      await b.world.pass(5000);
+      let busy = 0;
+      const room: (() => void)[] = [];
+      for (const t of tabs) {
+        const { setItem } = t.win.store;
+        room.push(() => void (t.win.store.setItem = setItem));
+        t.win.store.setItem = (k, v) => {
+          if (k !== b.key && !k.includes(":left:")) return setItem(k, v);
+          busy += 1;
+          throw new Error("full");
+        };
+        for (const c of t.win.channels as Set<{ postMessage?: (m: unknown) => void }>) {
+          const post = c.postMessage!;
+          c.postMessage = (m) => (busy++, post(m));
+        }
+      }
+      tabs[0].edit(steps(1));
+      await b.world.pass(2000);
+      tabs[1].edit(steps(100));
+      await b.world.pass(2000);
+      expect(tabs.map((t) => t.state.steps).slice(0, 2)).toEqual([11, 111]);
+      tabs[0].edit(steps(1000));
+      await b.world.pass(5000);
+      expect(tabs.map((t) => t.state.steps).slice(0, 2)).toEqual([1111, 111]);
+      expect(tabs[0].lead.holds()).toBe(true);
+      busy = 0;
+      await b.world.pass(60_000);
+      expect(busy, `${count} windows`).toBeLessThan(guest ? 3 : 30); // sync tries again now and then
+      // There is room again
+      room.forEach((again) => again());
+      tabs[1].edit(steps(10_000));
+      await b.world.pass(5000);
+      expect([...tabs.map((t) => t.state), disk(b.world, b.key)].map((s) => s.steps)).toEqual(Array(count + 1).fill(11_111));
+      b.world.restore();
+    }
+  });
+
+  it("what is added before the lead has come is there once, also when the stored planner cannot be read", async () => {
+    for (const raw of ['{"broken', '{"currentDate":1}', `{"mark":["old",{"old":3},5],"broken`]) {
+      const b = browser(1, { guest: true });
+      b.world.disk.set(b.key, raw);
+      const t = Tab.open(b.world, b.key, null);
+      const was = values(t.state);
+      t.edit(steps(10));
+      t.edit(addTask("once"));
+      await b.world.pass(2000);
+      for (const s of [t.state, disk(b.world, b.key)]) {
+        expect(values(s).steps).toBe(was.steps + 10);
+        expect(s.tasks.filter((x) => x.id === "once")).toHaveLength(1);
+      }
+      b.world.restore();
+    }
   });
 
   it("is the guest planner's too", async () => {
@@ -266,6 +349,45 @@ describe("the lead", () => {
     t.lead.close();
   });
 
+  it("an edit saved long ago is not lost to a window that wakes after that and saves", async () => {
+    for (const [secs, others] of [[30, 1], [61, 1], [3600, 1], [3600, 60]]) {
+      const at = Date.now();
+      // Every page that saved is named, until the list is full
+      const before = Object.fromEntries(Array.from({ length: others }, (_, i) => [`was${i}`, 1]).slice(-39));
+      const t = single(planner("first", { ...before, first: 1 }, at - 5000, 20));
+      void t.lead.take();
+      await vi.advanceTimersByTimeAsync(1000);
+      t.lead.edit(steps(1));
+      t.lead.write((mark) => (t.store.setItem(KEY, JSON.stringify({ mark, steps: t.on.steps })), true));
+      await vi.advanceTimersByTimeAsync(secs * 1000);
+      // It hung with an edit of its own, and has not heard that it lost the lead
+      const late = planner("first", { ...before, first: 2 }, at - 5000, 30);
+      t.store.setItem(KEY, late);
+      t.lead.heard(KEY, late);
+      expect([t.on.steps, t.lead.holds()], `${secs} s, ${others} others`).toEqual([31, true]);
+      t.lead.close();
+    }
+  });
+
+  it("does not make an edit again that is in a planner so many windows later that its own is not named any more", async () => {
+    const t = single(planner("first", { first: 1 }, Date.now() - 5000, 20));
+    void t.lead.take();
+    await vi.advanceTimersByTimeAsync(1000);
+    t.lead.edit(steps(1));
+    t.lead.write((mark) => (t.store.setItem(KEY, JSON.stringify({ mark, steps: t.on.steps })), true));
+    await vi.advanceTimersByTimeAsync(3600_000);
+    const later = Date.now();
+    const theirs = planner("w39", Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`w${i}`, 1])), later, 61);
+    t.store.setItem(leadKey(KEY), `${later}:w39`);
+    t.store.setItem(KEY, theirs);
+    t.lead.heard(KEY, theirs);
+    await vi.advanceTimersByTimeAsync(1000);
+    void t.lead.take();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([t.on.steps, t.lead.holds()]).toEqual([61, true]);
+    t.lead.close();
+  });
+
   it("knows an edit by every save it was in", async () => {
     const at = Date.now();
     const t = single(planner("first", { first: 1 }, at - 5000, 20));
@@ -367,12 +489,25 @@ interface Chances {
   freeze?: number;
   close?: number;
   delay?: [number, number];
+  /** The longest a window does not answer, and the longest it is frozen. */
+  asleep?: [number, number];
+  /** At times nothing happens for a minute or so. */
+  quiet?: number;
+  /** The day ends half a minute after the start. */
+  midnight?: boolean;
+  /** So many windows have saved this planner before. */
+  before?: number;
 }
 
 /** One random day. Returns what was done and where it ended up. */
-async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, delay }: Chances) {
+async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, delay, asleep = [6000, 20_000], quiet = 0, midnight, before }: Chances) {
+  vi.setSystemTime(midnight ? new Date(2027, 2, 10, 23, 59, 30) : new Date(2027, 2, 10, 9));
   const b = browser(seed, { guest, delay });
   const { r, world: w, key, server, phone } = b;
+  if (before) {
+    const has = Object.fromEntries(Array.from({ length: before }, (_, i) => [`was${i}`, 1]));
+    w.disk.set(key, JSON.stringify({ mark: [`was${before - 1}`, has, Date.now() - 100_000], ...JSON.parse(w.disk.get(key)!) }));
+  }
   const net = r.pick(50, 1500);
   const windows = () => Tab.of(w);
   const open = () => Tab.open(w, key, server, net, r.chance(0.7));
@@ -383,7 +518,7 @@ async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, dela
   const log: string[] = [];
   const note = (what: string) => log.push(`${Date.now() % 1e7} ${what}`);
 
-  const want = { steps: 0, water: 0, minutes: 0, flowers: 0, day: DAY, points: createEmptyState(DAY).level * 100 + createEmptyState(DAY).xp, tasks: [] as string[] };
+  const want = { steps: 0, water: 0, minutes: 0, flowers: 0, day: midnight ? "2027-03-11" : DAY, points: createEmptyState(DAY).level * 100 + createEmptyState(DAY).xp, tasks: [] as string[] };
   let timerUntil = 0;
   for (let k = r.pick(10, 40); k > 0; k -= 1) {
     const all = windows();
@@ -401,7 +536,8 @@ async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, dela
         tab.edit(glass);
       } else if (tab !== phone && d < 0.68 && Date.now() > timerUntil) {
         const ms = r.pick(200, 8000);
-        timerUntil = Date.now() + ms + 20_000;
+        // A planner has one timer. This one may be set in a window that sleeps, and get there when it wakes
+        timerUntil = Date.now() + ms + Math.max(...asleep);
         want.minutes += 25;
         want.flowers += 1;
         want.points += 18;
@@ -425,11 +561,11 @@ async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, dela
     if (r.chance(stall) && other.win.awake) {
       note(`stall ${m}`);
       other.stall();
-      w.later(r.pick(50, 6000), () => other.wake());
+      w.later(r.pick(50, asleep[0]), () => other.wake());
     } else if (r.chance(freeze) && other.win.awake) {
       note(`freeze ${m}`);
       other.freeze();
-      w.later(r.pick(50, 20_000), () => other.wake());
+      w.later(r.pick(50, asleep[1]), () => other.wake());
     } else if (r.chance(close) && other.win.awake) {
       note(`close ${m}`);
       other.close();
@@ -438,10 +574,10 @@ async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, dela
         open();
       }
     }
-    await w.pass(r.pick(0, 3) === 0 ? r.pick(500, 6000) : r.pick(0, 400));
+    await w.pass(r.chance(quiet) ? r.pick(20_000, 90_000) : r.pick(0, 3) === 0 ? r.pick(500, 6000) : r.pick(0, 400));
   }
   windows().forEach((t) => (t.connect(true), t.wake()));
-  await w.pass(25_000);
+  await w.pass(Math.max(25_000, ...asleep.map((ms) => ms + 5000)));
   windows()[0].focus();
   phone?.focus();
   await w.pass(150_000);
@@ -449,10 +585,13 @@ async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, dela
   const right = JSON.stringify({ ...want, tasks: want.tasks.sort().join() });
   const got = [...windows(), ...(phone ? [phone] : [])].map((t) => values(t.state));
   got.push(values(disk(w, key)));
-  const online = server?.docs[`days/${DAY}`] as { steps?: number; waterGlasses?: number } | undefined;
+  const online = { steps: 0, waterGlasses: 0, focusMinutes: 0 };
+  for (const [name, doc] of Object.entries(server?.docs ?? {})) {
+    if (name.startsWith("days/")) for (const k of Object.keys(online) as (keyof typeof online)[]) online[k] += Number(doc[k] ?? 0);
+  }
   const ok =
     got.every((g) => JSON.stringify(g) === right) &&
-    (!server || ((online?.steps ?? 0) === want.steps && (online?.waterGlasses ?? 0) === want.water)) &&
+    (!server || (online.steps === want.steps && online.waterGlasses === want.water && online.focusMinutes === want.minutes)) &&
     windows().filter((t) => t.lead.holds()).length === 1;
   const unsent = phone ? Object.keys(metaOf(windows().find((t) => t.lead.holds())?.win.store ?? memory(), "u").inFlight).length : 0;
   w.restore();
@@ -460,8 +599,11 @@ async function run(seed: number, { guest, stall = 0, freeze = 0, close = 0, dela
 }
 
 describe("random days", () => {
-  // LEAD_RUNS=200 for a long look
+  // LEAD_RUNS=200 for a long look, and LEAD_FROM=1000 for other days
+  const from = Number(process.env.LEAD_FROM ?? 0);
   const days = Number(process.env.LEAD_RUNS ?? 5);
+  const LONG: Chances = { asleep: [150_000, 200_000], quiet: 0.2, stall: 0.15, freeze: 0.1, close: 0.05 };
+  const VERY_SLOW: Chances = { stall: 0.2, freeze: 0.2, close: 0.2, delay: [20, 300] };
   const cases: [string, Chances][] = [
     ["the lead handed over", {}],
     ["the lead stolen from a window that does not answer", { stall: 0.15 }],
@@ -470,14 +612,23 @@ describe("random days", () => {
     ["all of it, on a guest planner", { guest: true, stall: 0.1, freeze: 0.1, close: 0.1 }],
     ["all of it, signed in", { stall: 0.1, freeze: 0.1, close: 0.1 }],
     ["all of it, in a slow browser", { stall: 0.1, freeze: 0.1, close: 0.1, delay: [10, 120] }],
+    ["windows asleep for minutes, signed in", { ...LONG, stall: 0.1, close: 0.05 }],
+    ["windows asleep for minutes, past midnight, on a guest planner", { ...LONG, guest: true, midnight: true }],
+    ["windows asleep for minutes, with a full list of earlier ones", { ...LONG, guest: true, before: 40, delay: [10, 120] }],
+    ["all of it, in a very slow browser", VERY_SLOW],
   ];
+  // Found by an audit: an edit lost to a window that hung for over a minute, and a focus session sent by two windows
+  it.each([[57_721_511_164, { ...LONG, guest: true, midnight: true }], [75_910_331_172, VERY_SLOW]] as [number, Chances][])("day %i is exact", async (seed, chances) => {
+    const { ok, report } = await run(seed, chances);
+    expect(ok, JSON.stringify(report, null, 1)).toBe(true);
+  }, 60_000);
+
   for (const [i, [name, chances]] of cases.entries()) {
     it(`${name}: everything done is there, once`, async () => {
       const bad: unknown[] = [];
       for (let n = 1; n <= days; n += 1) {
         vi.clearAllTimers(); // puts the clock right too, so the day is set after it
-        vi.setSystemTime(new Date(2027, 2, 10, 9));
-        const { ok, report } = await run((i * 100_000 + n) * 7919, chances);
+        const { ok, report } = await run((i * 100_000 + n + from) * 7919, chances);
         if (!ok) bad.push(report);
       }
       if (process.env.LEAD_RUNS) console.log(`${name}: ${days - bad.length} of ${days} exact`);

@@ -10,6 +10,7 @@ import { addMonths, billDue, dueIn, paidUpTo } from "@/lib/bills";
 import { billLook, jarSteps } from "@/lib/items";
 import { budgetOf, CURRENCY, formatMoney, parseAmount } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
+import { pageShown } from "@/lib/look";
 import type { ExpenseItem, PlannerState, SavingsJar, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
 import { MoneyListDrawer, type MoneyList } from "@/components/money/MoneyListDrawer";
@@ -680,7 +681,7 @@ export function MoneyView() {
               // One jar's link takes a second line: the others leave room for it, so the jars stay level
               twoLines={state.savingsJars.some((j) => j.id === "j1")}
               onDeposit={(n) => depositJar(jar.id, n)}
-              onOpenPlans={jar.id === "j1" ? () => setActiveView("plans") : undefined}
+              onOpenPlans={jar.id === "j1" && pageShown(state, "plans") ? () => setActiveView("plans") : undefined}
               onEdit={() => setEditing({ kind: "jar", id: jar.id })}
             />
           ))}
@@ -743,10 +744,10 @@ export function MoneyView() {
               <defs>
                 <linearGradient id="dl-trend-area" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#7c5cff" stopOpacity="0.32" />
-                  <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
+                  <stop offset="100%" stopColor="var(--dl-primary)" stopOpacity="0" />
                 </linearGradient>
                 <linearGradient id="dl-trend-line" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="#3451e8" />
+                  <stop offset="0%" stopColor="var(--dl-primary)" />
                   <stop offset="60%" stopColor="#7c5cff" />
                   <stop offset="100%" stopColor="#c55cf5" />
                 </linearGradient>
@@ -792,7 +793,7 @@ export function MoneyView() {
                   x2={trend.points[month].x}
                   y1="18"
                   y2="166"
-                  stroke="#3451e8"
+                  stroke="var(--dl-primary)"
                   strokeWidth="1.5"
                   strokeDasharray="3 4"
                 />

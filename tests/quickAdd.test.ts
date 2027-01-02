@@ -18,7 +18,7 @@ describe("suggestions in the Quick Add window", () => {
     ["Book flights by Friday", { kind: "task", title: "Book flights", date: "2027-01-01" }],
     ["Feeling great today", { kind: "mood", mood: 4 }],
     ["2 glasses of water", { kind: "water", glasses: 2 }],
-    ["Note: ask Leo about the brief", { kind: "note", text: "ask Leo about the brief" }],
+    ["Note: ask Kabir about the brief", { kind: "note", text: "ask Kabir about the brief" }],
   ])("%s", (text, expected) => {
     expect(run(text)).toEqual(expected);
   });
@@ -46,7 +46,7 @@ describe("the picked mode wins", () => {
     expect(run("ran a bit", "Health").kind).toBe("needs-input");
     expect(run("not great", "Mood")).toEqual({ kind: "mood", mood: 1 });
     expect(run("purple", "Mood").kind).toBe("needs-input");
-    expect(run("Meditate", "Habit")).toEqual({ kind: "task", title: "Meditate" });
+    expect(run("Meditate", "Habit")).toEqual({ kind: "habit", name: "Meditate" });
   });
 });
 
@@ -135,7 +135,7 @@ describe("dates, times and durations", () => {
     expect(run("Pay fees on 31 Feb")).toEqual({ kind: "task", title: "Pay fees on 31 Feb" });
   });
   it("keeps a time in a task's name, since a task has none", () => {
-    expect(run("Call Leo tomorrow at 6", "Task")).toEqual({ kind: "task", title: "Call Leo at 6", date: "2026-12-27" });
+    expect(run("Call Maa tomorrow at 6", "Task")).toEqual({ kind: "task", title: "Call Maa at 6", date: "2026-12-27" });
   });
   it.each([
     ["Deep work for 45m", "45m"],
@@ -236,7 +236,7 @@ describe("what is said about an entry", () => {
       text: "Dinner is on Sat 2 Jan at 20:00.",
       open: "calendar",
     });
-    expect(receipt(read("Note: ask Leo"), day).open).toBe("notes");
+    expect(receipt(read("Note: ask Kabir"), day).open).toBe("notes");
   });
 
   it("does not claim a log that could not happen", () => {

@@ -31,14 +31,17 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
+import { requestDay } from "@/lib/calendar/pendingDay";
 import { formatMonth, formatWeekday, fromKey, weekdayIndex } from "@/lib/dates";
 import { find, type FindResult } from "@/lib/find";
+import { pageShown, visiblePages } from "@/lib/look";
 import { formatMoney } from "@/lib/money";
 import { allows, useNotifyPrefs } from "@/lib/notify";
 import { notAgain, nudgeDue, pickNudge, type Nudge, type NudgeKind } from "@/lib/nudges";
 import { destination, parseQuickAdd as readQuickAdd, receipt } from "@/lib/quickAdd";
 import { dayBlocks } from "@/lib/plan/link";
-import { usePlanner } from "@/lib/store";
+import { newId, usePlanner } from "@/lib/store";
+import { addHabit, removeHabit } from "@/lib/today/habits";
 import { NAV_ITEMS, SETTINGS_ITEM } from "./AppRail";
 import { BlockAlert } from "./BlockAlert";
 import { NightScene } from "./NightScene";
@@ -62,14 +65,14 @@ const QUICK_MODES = [
 const FOUND_ICONS: Record<FindResult["kind"], typeof Clock> = { task: CheckSquare, block: Clock, event: Calendar };
 
 const QUICK_SUGGESTIONS = [
-  "Call mum tomorrow at 6",
-  "Coffee ₹4.50",
+  "Call Maa tomorrow at 6",
+  "Chai ₹20",
   "Read 20 pages",
   "Yoga every Monday at 7",
   "Book flights by Friday",
   "Feeling great today",
   "2 glasses of water",
-  "Note: ask Leo about the brief",
+  "Note: ask Kabir about the brief",
 ];
 
 export function QuickAddModal() {
@@ -79,12 +82,23 @@ export function QuickAddModal() {
 }
 
 function QuickAddWindow() {
-  const { quickAddOpen, setQuickAddOpen, parseQuickAdd, dismissToast, todayKey, state, setActiveView, setNotesDrawerOpen } =
-    usePlanner();
+  const {
+    quickAddOpen,
+    setQuickAddOpen,
+    parseQuickAdd,
+    dismissToast,
+    change,
+    todayKey,
+    state,
+    setActiveView,
+    setNotesDrawerOpen,
+  } = usePlanner();
   const [problem, setProblem] = useState("");
   const [mode, setMode] = useState("Auto");
   const [input, setInput] = useState("");
   const [done, setDone] = useState<ReturnType<typeof receipt> | null>(null);
+  // A habit's Undo sits in the band: a pop-up's button is out of reach of Tab while this window is open
+  const [undo, setUndo] = useState<(() => void) | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const ref = useDialog<HTMLDivElement>(quickAddOpen, () => setQuickAddOpen(false), "", true);
 
@@ -98,15 +112,28 @@ function QuickAddWindow() {
       setDone(null);
       return;
     }
+    setUndo(null);
     setDone(
       receipt(read, todayKey, {
         water: state.waterGlasses >= 12,
         reading: !state.books.some((b) => b.status === "reading"),
       })
     );
-    parseQuickAdd(input, mode, true);
-    // The band below confirms it: the pop-up the add raised would say it twice
-    dismissToast();
+    if (read.kind === "habit") {
+      // A habit has its own module
+      const id = newId("h");
+      const name = read.name;
+      change((s) => addHabit(s, id, { name, target: "", icon: "move", tone: "sky" }));
+      setUndo(() => () => {
+        change((s) => removeHabit(s, id)?.state ?? null);
+        setDone(null);
+        field.current?.focus();
+      });
+    } else {
+      parseQuickAdd(input, mode, true);
+      // The band below confirms it: the pop-up the add raised would say it twice
+      dismissToast();
+    }
     // Ready for the next one
     setInput("");
     field.current?.focus();
@@ -191,7 +218,7 @@ function QuickAddWindow() {
               ref={field}
               data-autofocus
               type="text"
-              placeholder='Try "Call mum tomorrow at 6" or "Coffee ₹4.50"'
+              placeholder='Try "Call Maa tomorrow at 6" or "Chai ₹20"'
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
@@ -248,6 +275,15 @@ function QuickAddWindow() {
               <span className="min-w-0 flex-1 text-[12.5px] text-[var(--dl-ink)] [overflow-wrap:anywhere]">
                 {done.text}
               </span>
+              {undo && (
+                <button
+                  type="button"
+                  onClick={undo}
+                  className="-my-3 min-h-11 min-w-11 shrink-0 cursor-pointer text-[12.5px] font-semibold text-[var(--dl-primary)]"
+                >
+                  Undo
+                </button>
+              )}
               <button
                 type="button"
                 onClick={openPage}
@@ -306,6 +342,14 @@ function PaletteWindow() {
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(0);
   const ref = useDialog<HTMLDivElement>(commandOpen, () => setCommandOpen(false), "", true);
+  // A found event's day is asked for only once the palette has handed focus back (useDialog's
+  // cleanup, which runs first): the day's drawer would otherwise lose the focus it just took
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (commandOpen || !asked.current) return;
+    requestDay(asked.current);
+    asked.current = null;
+  }, [commandOpen]);
 
   const q = query.trim().toLowerCase();
 
@@ -323,7 +367,8 @@ function PaletteWindow() {
   }
   const matches = (words: string) => !q || words.toLowerCase().includes(q);
 
-  const pages: Row[] = [...NAV_ITEMS, SETTINGS_ITEM]
+  // A page hidden in Settings is not offered: choosing it would only lead to Today
+  const pages: Row[] = visiblePages(state, [...NAV_ITEMS, SETTINGS_ITEM])
     .filter((i) => matches(i.label))
     .map((item) => ({
       key: item.id,
@@ -394,16 +439,19 @@ function PaletteWindow() {
   const found: Row[] =
     mode === "loading"
       ? []
-      : find(state, query).map((item) => ({
-          key: `found:${item.kind}:${item.id}:${item.date}`,
-          label: item.title,
-          icon: FOUND_ICONS[item.kind],
-          to: item.when,
-          run: () => {
-            setActiveView(item.view);
-            setCommandOpen(false);
-          },
-        }));
+      : find(state, query)
+          .filter((item) => pageShown(state, item.view))
+          .map((item) => ({
+            key: `found:${item.kind}:${item.id}:${item.date}`,
+            label: item.title,
+            icon: FOUND_ICONS[item.kind],
+            to: item.when,
+            run: () => {
+              if (item.view === "calendar") asked.current = item.date;
+              setActiveView(item.view);
+              setCommandOpen(false);
+            },
+          }));
 
   // Anything typed can be added. Its section comes after these, so Enter on "health"
   // still goes to Health and on "water" still logs a glass, and before Found, so

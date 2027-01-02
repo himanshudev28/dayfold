@@ -43,13 +43,13 @@ export function Switch({
       <span
         className={`flex h-8 w-[52px] items-center rounded-full border-[1.5px] p-[2.5px] transition-colors duration-200 ${
           on
-            ? "border-[var(--dl-primary)] bg-[var(--dl-primary)]"
+            ? "border-[var(--dl-fill)] bg-[var(--dl-fill)]"
             : "border-[var(--dl-ink-3)] bg-[var(--dl-surface)]"
         }`}
       >
         <span
           className={`h-6 w-6 rounded-full transition-transform duration-200 ${
-            on ? "translate-x-5 bg-[#fff]" : "bg-[var(--dl-ink-3)]"
+            on ? "translate-x-5 bg-[var(--dl-on-fill)]" : "bg-[var(--dl-ink-3)]"
           }`}
         />
       </span>

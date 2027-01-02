@@ -9,7 +9,7 @@ for (const theme of ["light", "dark"] as const) {
     const main = page.locator("main");
     await expect(page.getByRole("heading", { level: 1, name: "Look after you, today" })).toBeVisible();
     await expect(main).toContainText("This week's meals");
-    for (const meal of ["Lentil soup", "Chickpea curry", "Pasta primavera", "Salmon + greens", "Veggie tacos", "Shakshuka", "Roast + veg"]) {
+    for (const meal of ["Poha", "Dal and rice", "Rajma chawal", "Paneer bhurji wraps", "Vegetable pulao", "Dosa with chutney", "Khichdi"]) {
       await expect(main.getByRole("button", { name: `Edit ${meal}` })).toBeVisible();
     }
     await expect(main.getByRole("button", { name: /Upper body \+ core ?, rename workout/ })).toBeVisible();

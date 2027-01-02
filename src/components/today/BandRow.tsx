@@ -40,7 +40,8 @@ interface Props {
   bind: (item: DragItem) => React.DOMAttributes<HTMLElement>;
   onKey: (e: React.KeyboardEvent, block: ScheduleBlock) => void;
   onOpen: (id: string) => void;
-  onOpenEvent: () => void;
+  /** Absent while the Calendar page is hidden: an event is then only shown. */
+  onOpenEvent?: () => void;
 }
 
 /** One lane of "Your day": its free time, its blocks and, on the row holding now, the line. */
@@ -143,20 +144,14 @@ export function BandRow(props: Props) {
                 </span>
               )}
               {event ? (
-                <button
-                  type="button"
-                  onClick={props.onOpenEvent}
-                  aria-label={`${label}, calendar event. Opens the Calendar`}
-                  data-past={past || undefined}
-                  className="dl-event h-full w-full cursor-pointer overflow-hidden rounded-[12px] border-[1.5px] border-dashed text-left"
-                  style={{
-                    background: `var(--dl-soft-${b.tone})`,
-                    borderColor: `var(--dl-tone-${b.tone})`,
-                    color: `var(--dl-tone-${b.tone})`,
-                  }}
+                <EventBox
+                  onOpen={props.onOpenEvent}
+                  label={label}
+                  past={past}
+                  tone={b.tone}
                 >
                   {text}
-                </button>
+                </EventBox>
               ) : (
                 <div
                   role="button"
@@ -221,5 +216,22 @@ export function BandRow(props: Props) {
         )}
       </div>
     </div>
+  );
+}
+
+/** A calendar event in the lane: a button to the Calendar, or only a box while that page is hidden. */
+function EventBox(p: { onOpen?: () => void; label: string; past: boolean; tone: ScheduleBlock["tone"]; children: React.ReactNode }) {
+  const Box = p.onOpen ? "button" : "div";
+  return (
+    <Box
+      {...(p.onOpen
+        ? { type: "button" as const, onClick: p.onOpen, "aria-label": `${p.label}, calendar event. Opens the Calendar` }
+        : { role: "group", "aria-label": `${p.label}, calendar event` })}
+      data-past={p.past || undefined}
+      className={`dl-event h-full w-full overflow-hidden rounded-[12px] border-[1.5px] border-dashed text-left ${p.onOpen ? "cursor-pointer" : ""}`}
+      style={{ background: `var(--dl-soft-${p.tone})`, borderColor: `var(--dl-tone-${p.tone})`, color: `var(--dl-tone-${p.tone})` }}
+    >
+      {p.children}
+    </Box>
   );
 }

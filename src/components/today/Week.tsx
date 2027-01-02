@@ -75,7 +75,7 @@ export function Week() {
                       bar.hours <= 0
                         ? "var(--dl-line)"
                         : bar.active
-                        ? chosen ? "var(--dl-primary-2)" : "var(--dl-tone-blue)"
+                        ? chosen ? "var(--dl-primary-2)" : "var(--dl-primary)"
                         : chosen ? "var(--dl-tone-sky)" : "color-mix(in srgb, var(--dl-tone-sky) 50%, var(--dl-surface))",
                   }}
                 />
@@ -89,9 +89,9 @@ export function Week() {
               </span>
               <span
                 className={`mt-1 flex h-6 w-6 items-center justify-center rounded-full text-[11.5px] font-semibold ${
-                  bar.active ? "text-white" : "text-[var(--dl-ink-2)]"
+                  bar.active ? "" : "text-[var(--dl-ink-2)]"
                 }`}
-                style={bar.active ? { background: "#3451e8" } : undefined}
+                style={bar.active ? { background: "var(--dl-fill)", color: "var(--dl-on-fill)" } : undefined}
               >
                 {bar.date}
               </span>

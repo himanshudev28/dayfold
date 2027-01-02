@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { newId, usePlanner } from "@/lib/store";
+import { pageShown } from "@/lib/look";
 import {
   WEEKDAY_SHORT,
   addDays,
@@ -670,8 +671,8 @@ export function PlansView() {
                       <stop offset="100%" stopColor="#6a4ae8" />
                     </linearGradient>
                     <linearGradient id="mcAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#3451e8" stopOpacity="0.22" />
-                      <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
+                      <stop offset="0%" stopColor="var(--dl-primary)" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="var(--dl-primary)" stopOpacity="0" />
                     </linearGradient>
                   </defs>
                   {[0, 0.5, 1].map((share) => {
@@ -683,7 +684,7 @@ export function PlansView() {
                           {share * barTop}
                         </text>
                         {lineTop !== barTop && (
-                          <text x="598" y={y + 4} textAnchor="end" fill="var(--dl-tone-blue)">
+                          <text x="598" y={y + 4} textAnchor="end" fill="var(--dl-primary)">
                             {share * lineTop}
                           </text>
                         )}
@@ -762,7 +763,7 @@ export function PlansView() {
                   <polyline
                     points={linePoints}
                     fill="none"
-                    stroke="#3451e8"
+                    stroke="var(--dl-primary)"
                     strokeWidth="2.4"
                     strokeLinejoin="round"
                     strokeLinecap="round"
@@ -775,7 +776,7 @@ export function PlansView() {
                       cy={chartY(val, lineTop)}
                       r="3.5"
                       fill="#ffffff"
-                      stroke="#3451e8"
+                      stroke="var(--dl-primary)"
                       strokeWidth="2"
                       pointerEvents="none"
                     />
@@ -1005,8 +1006,7 @@ export function PlansView() {
                 <button
                   type="submit"
                   aria-label="Add plan"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white cursor-pointer"
-                  style={{ background: "#8296ff" }}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--dl-fill)] text-[var(--dl-on-fill)] cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
@@ -1057,7 +1057,7 @@ export function PlansView() {
                       </span>
                       <span
                         className={`flex h-6 min-w-6 items-center justify-center rounded-full text-[11.5px] font-bold ${
-                          col.today ? "bg-[var(--dl-primary)] text-white" : "text-[var(--dl-ink)]"
+                          col.today ? "bg-[var(--dl-fill)] text-[var(--dl-on-fill)]" : "text-[var(--dl-ink)]"
                         }`}
                       >
                         {col.num}
@@ -1194,13 +1194,15 @@ export function PlansView() {
             </div>
           </section>
 
-          <button
-            type="button"
-            onClick={() => setActiveView("calendar")}
-            className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
-          >
-            Open this week in Calendar <ArrowUpRight className="h-3.5 w-3.5" />
-          </button>
+          {pageShown(state, "calendar") && (
+            <button
+              type="button"
+              onClick={() => setActiveView("calendar")}
+              className="dl-btn-ghost inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-semibold cursor-pointer"
+            >
+              Open this week in Calendar <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       )}
 
@@ -1237,8 +1239,9 @@ export function PlansView() {
                   <h3 className="text-[12px] font-semibold text-[var(--dl-ink-3)]">
                     Week {weekNumber(start)} · {formatDayMonth(start)}
                   </h3>
-                  <span className="rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
-                    Saved
+                  {/* The week's word, where one was chosen */}
+                  <span className="min-w-0 truncate rounded-full bg-[var(--dl-soft-sky)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--dl-tone-sky)]">
+                    {review.word || "Saved"}
                   </span>
                 </div>
                 {metrics.length > 0 && (

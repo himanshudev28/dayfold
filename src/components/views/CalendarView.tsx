@@ -24,6 +24,8 @@ import { CATEGORY_TONE } from "@/lib/items";
 import { prefsOf } from "@/lib/planner-docs";
 import { gridMonth, gridWeek } from "@/lib/calendar/grid";
 import * as ev from "@/lib/calendar/events";
+import { onDayRequested, takeRequestedDay } from "@/lib/calendar/pendingDay";
+import { dayBlocks } from "@/lib/plan/link";
 import type { ImportedEvent } from "@/lib/ics";
 import { SceneBanner } from "@/components/scene/SceneBanner";
 import { CalendarMotif } from "@/components/scene/motifs/calendar";
@@ -111,10 +113,11 @@ function eventMeta(ev: CalendarEvent) {
 }
 
 export function buildItems(
-  { calendarEvents, tasks, laterTasks, blocks, bills, birthdays, days }: PlannerState,
+  state: PlannerState,
   todayKey: string,
   months: string[]
 ) {
+  const { calendarEvents, tasks, laterTasks, bills, birthdays, days } = state;
   const byDate = new Map<string, CalItem[]>();
   const push = (date: string, item: CalItem) => {
     const list = byDate.get(date);
@@ -162,7 +165,8 @@ export function buildItems(
       billId: ev.billId,
     });
   }
-  for (const b of blocks) {
+  // A planned block takes its title and tick from its task, and goes when the task does
+  for (const b of dayBlocks(state)) {
     push(todayKey, {
       key: `block-${b.id}`,
       id: b.id,
@@ -196,7 +200,7 @@ export function buildItems(
         meta: "All day · Finished",
       });
     }
-    for (const b of record.blocks) {
+    for (const b of dayBlocks(state, record.date)) {
       push(record.date, {
         key: `record-${record.date}-${b.id}`,
         id: b.id,
@@ -764,6 +768,21 @@ export function CalendarView() {
     setSelectedDate(date);
     setDay({ expanded, focusAdd });
   };
+  // A day asked for from elsewhere (the command palette), on arrival or while the page is open
+  useEffect(() => {
+    const openAsked = () => {
+      const date = takeRequestedDay();
+      if (!date) return;
+      setSheet(null);
+      setQuick(null);
+      setReviewOpen(false);
+      setCursor(date);
+      setSelectedDate(date);
+      setDay({ expanded: null, focusAdd: false });
+    };
+    openAsked();
+    return onDayRequested(openAsked);
+  }, [setCursor, setSelectedDate]);
   const addUpcoming = () => {
     const date = selectedDate <= todayKey ? addDays(todayKey, 1) : selectedDate;
     setCursor(date);
@@ -1204,7 +1223,7 @@ export function CalendarView() {
                             ? "text-[var(--dl-ink-3)] opacity-60"
                             : "text-[var(--dl-ink)]"
                         }`}
-                        style={isToday ? { background: "#3451e8" } : undefined}
+                        style={isToday ? { background: "var(--dl-fill)", color: "var(--dl-on-fill)" } : undefined}
                       >
                         {day}
                       </span>
@@ -1285,7 +1304,7 @@ export function CalendarView() {
                           ? "bg-[var(--dl-primary-soft)] text-[var(--dl-primary)]"
                           : "text-[var(--dl-ink)]"
                       }`}
-                      style={isToday ? { background: "#3451e8" } : undefined}
+                      style={isToday ? { background: "var(--dl-fill)", color: "var(--dl-on-fill)" } : undefined}
                     >
                       {day}
                     </span>

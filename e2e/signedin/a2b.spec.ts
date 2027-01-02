@@ -3,7 +3,7 @@ import { openAccount, savedAccount } from "../signedin-helpers";
 import type { Page } from "@playwright/test";
 
 const review = async (page: Page) => {
-  await page.getByRole("tab", { name: "Weekly review" }).click();
+  await page.getByRole("tab", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: /^(Start|Edit) review$/ }).click();
   return page.getByRole("dialog", { name: "Weekly review" });
 };

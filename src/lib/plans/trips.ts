@@ -12,7 +12,7 @@ const PICTURE_TONES: Record<TripPicture, ToneKey> = {
   beach: "sky", hills: "green", city: "violet", race: "coral", event: "pink",
 };
 
-export type Trip = TripItem & { picture?: string };
+export type Trip = TripItem;
 
 export const MAX_NIGHTS = 365;
 

@@ -12,13 +12,13 @@ import { cut, keptDoc } from "../prefs";
 import type { PlannerState } from "../types";
 
 export const BUILT_IN_MEALS: (Meal & { day: string })[] = [
-  { id: "mon", day: "Mon", name: "Lentil soup", ingredients: ["Red lentils", "Carrots", "Onions"] },
-  { id: "tue", day: "Tue", name: "Chickpea curry", ingredients: ["Chickpeas", "Coconut milk", "Spinach", "Onions", "Rice"] },
-  { id: "wed", day: "Wed", name: "Pasta primavera", ingredients: ["Pasta", "Courgette", "Parmesan", "Broccoli", "Peas"] },
-  { id: "thu", day: "Thu", name: "Salmon + greens", ingredients: ["Salmon", "Broccoli", "Lemons", "Potatoes"] },
-  { id: "fri", day: "Fri", name: "Veggie tacos", ingredients: ["Tortillas", "Black beans", "Avocados", "Tomatoes"] },
-  { id: "sat", day: "Sat", name: "Shakshuka", ingredients: ["Tomatoes", "Onions", "Spinach"] },
-  { id: "sun", day: "Sun", name: "Roast + veg", ingredients: ["Potatoes", "Carrots", "Courgette", "Peas"] },
+  { id: "mon", day: "Mon", name: "Poha", ingredients: ["Poha", "Onions", "Peanuts", "Curry leaves", "Green chillies"] },
+  { id: "tue", day: "Tue", name: "Dal and rice", ingredients: ["Toor dal", "Rice", "Tomatoes", "Ghee"] },
+  { id: "wed", day: "Wed", name: "Rajma chawal", ingredients: ["Rajma", "Basmati rice", "Onions", "Tomatoes", "Ginger"] },
+  { id: "thu", day: "Thu", name: "Paneer bhurji wraps", ingredients: ["Paneer", "Atta", "Capsicum", "Onions", "Tomatoes"] },
+  { id: "fri", day: "Fri", name: "Vegetable pulao", ingredients: ["Basmati rice", "Carrots", "Beans", "Peas", "Ghee"] },
+  { id: "sat", day: "Sat", name: "Dosa with chutney", ingredients: ["Dosa batter", "Coconut", "Green chillies", "Curry leaves"] },
+  { id: "sun", day: "Sun", name: "Khichdi", ingredients: ["Rice", "Moong dal", "Ghee", "Ginger"] },
 ];
 
 export const MEAL_NAME_MAX = 60;

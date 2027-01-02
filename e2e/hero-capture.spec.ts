@@ -33,9 +33,13 @@ test("by keyboard: chips, Enter adds all at once, and Undo leaves the data as it
   await expect(bar).toHaveCount(0);
   await settle(page);
   const undone = await saved(page);
-  for (const key of ["tasks", "laterTasks", "calendarEvents", "expenses", "waterGlasses", "waterLastTime", "books", "xp", "blocks"]) {
+  for (const key of ["tasks", "laterTasks", "calendarEvents", "expenses", "waterGlasses", "waterLastTime", "xp", "blocks"]) {
     expect(undone[key], key).toEqual(before[key]);
   }
+  // Undo keeps the mark of the furthest page counted, put back to where the book was
+  const books = (list: { currentPage: number; readTo?: number }[]) =>
+    list.map((book) => ({ ...book, readTo: Math.max(book.currentPage, book.readTo ?? 0) }));
+  expect(books(undone.books), "books").toEqual(books(before.books));
   expect(undone.extras?.set?.pagesRead ?? {}).toEqual(before.extras?.set?.pagesRead ?? {});
 });
 
@@ -73,7 +77,7 @@ test("the example stands still under reduced motion", async ({ page }) => {
   await page.clock.install({ time: NOW });
   await open(page);
   await page.clock.fastForward("00:13");
-  await expect(page.locator(".dl-capture-example")).toHaveText("Call Mum tomorrow at 6");
+  await expect(page.locator(".dl-capture-example")).toHaveText("Call Maa tomorrow at 6");
 });
 
 for (const dark of [false, true]) {

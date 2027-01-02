@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { soundsOn } from "@/lib/sounds";
 
 interface BurstInstance {
   id: number;
@@ -32,7 +33,8 @@ const BURST_COLORS = [
 let audioCtx: AudioContext | null = null;
 export function playChime(pitch = 660) {
   try {
-    if (typeof window === "undefined") return;
+    // The "Sounds" switch in Settings
+    if (typeof window === "undefined" || !soundsOn()) return;
     const Ctx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

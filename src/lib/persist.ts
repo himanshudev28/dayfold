@@ -224,7 +224,14 @@ const CHECKS: Record<Exclude<keyof PlannerState, "schemaVersion">, Check> = {
   packed: dict(bool, anyKey, (v) => typeof v === "boolean"),
   plannedMeals: strings,
   weeklyReviews: dict(
-    shape({ highlight: str, nextFocus: str, priorities: optional(strings), word: optional(str) }),
+    // Nothing filled in: a blank made here would count as this device's edit at the next sync
+    shape({
+      highlight: optional(str),
+      nextFocus: optional(str),
+      willChange: optional(str),
+      priorities: optional(strings),
+      word: optional(str),
+    }),
     isDateKey,
     isObj,
   ),

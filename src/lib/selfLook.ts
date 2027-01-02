@@ -6,18 +6,21 @@ import type { FamilyMember } from "./types";
 export const SELF_ID = "maya";
 
 /**
- * A name they typed in wins, then their Google first name, then "You". A signed-in
- * person is pictured by their Google photo or not at all ("" shows the first
- * letter): the portrait stored with the member is the demo's.
+ * A name or picture chosen in Settings wins. Otherwise a name they typed in, then
+ * their Google first name, then "You". A signed-in person is pictured by their
+ * Google photo or not at all ("" shows the first letter): the portrait stored
+ * with the member is the demo's.
  */
 export function selfLook(
   member: Pick<FamilyMember, "name" | "avatar" | "edited">,
   account: Pick<CloudUser, "name" | "photo"> | null,
+  /** prefsOf(state). A photo of "" means "show the first letter". */
+  chosen: { name?: string; photo?: string } = {},
 ): { name: string; avatar: string } {
   // `edited` is also set by a change of role alone, which leaves the placeholder "You" in place
   const typed = member.edited && member.name !== "You" ? member.name : "";
   return {
-    name: typed || account?.name.trim().split(/\s+/)[0] || "You",
-    avatar: account ? (account.photo ?? "") : member.avatar,
+    name: chosen.name || typed || account?.name.trim().split(/\s+/)[0] || "You",
+    avatar: chosen.photo ?? (account ? (account.photo ?? "") : member.avatar),
   };
 }

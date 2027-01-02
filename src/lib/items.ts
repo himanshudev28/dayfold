@@ -114,8 +114,11 @@ export function jarSteps(jar: SavingsJar): number[] {
 }
 
 function saveJar(state: PlannerState, id: string, v: ItemValues["jar"]): PlannerState {
-  const own = { ...v, saved: Math.min(v.saved, v.target), presets: [25, 100, v.monthly] };
-  return state.savingsJars.some((j) => j.id === id)
+  const old = state.savingsJars.find((j) => j.id === id);
+  // The first two stay: the demo's jars show them as their quick buttons
+  const presets = [...(old?.presets.slice(0, 2) ?? [25, 100]), v.monthly];
+  const own = { ...v, saved: Math.min(v.saved, v.target), presets };
+  return old
     ? { ...state, savingsJars: state.savingsJars.map((j) => (j.id === id ? { ...j, ...own } : j)) }
     : { ...state, savingsJars: [...state.savingsJars, { id, subtitle: "", tone: nextTone(state.savingsJars), ...own }] };
 }

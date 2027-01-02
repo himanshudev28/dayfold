@@ -162,6 +162,8 @@ export function merge3(
 ): Json | undefined {
   if (equal(local, base)) return server;
   if (equal(server, base)) return local;
+  // An older window fills a weekly review's missing lines with "": nobody typed that
+  if (local === "" && base === undefined && (key === "highlight" || key === "nextFocus")) return server;
   const all = [base, local, server].filter((v) => v !== undefined);
   if (all.every((v) => typeof v === "number")) {
     const [b, l, s] = [base, local, server] as (number | undefined)[];

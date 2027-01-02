@@ -940,7 +940,6 @@ a:hover > .dl-hop-icon {
 /* Only "from": what the element has of its own is where it lands */
 @keyframes dl-cal-fade { from { opacity: 0; } }
 @keyframes dl-cal-grid { from { opacity: 0; transform: translateY(6px); } }
-.dl-cal-title-in { animation: dl-cal-fade 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .dl-cal-grid-in { animation: dl-cal-grid 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .dl-cal-ev { animation: dl-cal-fade 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .dl-cal-print { display: none; }

@@ -183,7 +183,7 @@ export function createSync(options: {
   store: Store;
   usage: ReturnType<typeof createUsage>;
   /** Left out, nobody else writes this copy. */
-  lead?: Pick<Lead, "holds" | "write" | "sending">;
+  lead?: Pick<Lead, "holds" | "write" | "sending" | "settling">;
 }) {
   const { uid, remote, host, store, usage, lead } = options;
   const meta = () => metaOf(store, uid);
@@ -553,6 +553,9 @@ export function createSync(options: {
     pushing = (async () => {
       let problem: { error: unknown } | null = null;
       const tried = new Set<string>();
+      // Another window may be taking the lead at this very moment: what is sent now it would not know of
+      const early = lead?.settling() ?? 0;
+      if (early) await new Promise((resolve) => setTimeout(resolve, early));
       for (;;) {
         // Grouped afresh: a task may have been ticked while the last one was on its way
         const names = grouped(sendable(), Object.keys(meta().inFlight)).find((group) => !group.some((n) => tried.has(n)));

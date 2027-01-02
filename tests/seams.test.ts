@@ -93,9 +93,9 @@ describe("the budget", () => {
 describe("adding", () => {
   it("puts a task on today, or keeps it for its day", () => {
     const now = addTask(empty, { id: "a", title: "  Call Ma  " });
-    expect(now.tasks).toEqual([{ id: "a", title: "Call Ma", category: "Work", duration: DEFAULT_TASK_LENGTH, done: false, starred: false }]);
+    expect(now.tasks).toEqual([{ id: "a", title: "Call Ma", category: "Work", duration: DEFAULT_TASK_LENGTH, done: false, starred: false, date: now.currentDate }]);
     expect(DEFAULT_TASK_LENGTH).toBe("30m");
-    expect(addTask(empty, { id: "a", title: "x", date: "2026-12-31" }).tasks[0]).not.toHaveProperty("date");
+    expect(addTask(empty, { id: "a", title: "x", date: "2026-12-31" }).tasks[0]).toHaveProperty("date", empty.currentDate);
     const later = addTask(addTask(empty, { id: "b", title: "B", date: "2027-01-09" }), { id: "c", title: "C", date: "2027-01-03" });
     expect(later.tasks).toEqual([]);
     expect(later.laterTasks.map((t) => [t.id, t.date])).toEqual([["c", "2027-01-03"], ["b", "2027-01-09"]]);

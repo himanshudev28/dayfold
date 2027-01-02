@@ -15,7 +15,7 @@
   color: #0e1530;
   box-shadow: 0 10px 30px -14px rgba(10, 16, 48, 0.6);
 }
-.dl-capture:focus-within { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 7px #3451e8; }
+.dl-capture:focus-within { outline: 3px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 7px var(--dl-fill); }
 .dl-capture[data-off] { opacity: 0.6; }
 .dl-capture-input {
   width: 100%;
@@ -48,8 +48,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  background: #3451e8;
-  color: #fff;
+  background: var(--dl-fill);
+  color: var(--dl-on-fill);
   cursor: pointer;
   transition: opacity 0.15s ease-out, transform 0.15s cubic-bezier(0.23, 1, 0.32, 1);
 }
@@ -73,7 +73,7 @@
 }
 .dl-cchip[data-needs] { background: #fff3d1; color: #6b4600; }
 .dl-cchip-act { min-height: 32px; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.45); background: rgba(11, 16, 48, 0.55); color: #fff; }
-.dl-cchip-act[aria-pressed="true"] { background: #3451e8; }
+.dl-cchip-act[aria-pressed="true"] { background: var(--dl-fill); color: var(--dl-on-fill); }
 
 /* ---------- the added bar ---------- */
 .dl-added {
@@ -94,8 +94,8 @@
 @starting-style {
   .dl-added { opacity: 0; transform: translateY(8px); }
 }
-.dl-added-act { min-width: 52px; min-height: 40px; padding: 0 10px; border-radius: 999px; color: #3451e8; cursor: pointer; }
-.dl-added-act:hover { background: #e8ecff; }
+.dl-added-act { min-width: 52px; min-height: 40px; padding: 0 10px; border-radius: 999px; color: var(--dl-primary); cursor: pointer; }
+.dl-added-act:hover { background: var(--dl-primary-soft); }
 
 /* ---------- close the day ---------- */
 .dl-close-day {
@@ -158,9 +158,9 @@
   font-weight: 600;
   cursor: pointer;
 }
-.dl-scene-item:hover, .dl-scene-item:focus-visible { background: #e8ecff; }
-.dl-scene-item:focus-visible { outline: 2px solid #3451e8; outline-offset: -2px; }
-.dl-scene-item[aria-checked="true"] { background: #3451e8; color: #fff; }
+.dl-scene-item:hover, .dl-scene-item:focus-visible { background: var(--dl-primary-soft); }
+.dl-scene-item:focus-visible { outline: 2px solid var(--dl-primary); outline-offset: -2px; }
+.dl-scene-item[aria-checked="true"] { background: var(--dl-fill); color: var(--dl-on-fill); }
 
 /* ---------- dark ---------- */
 .dl[data-theme="dark"] :is(.dl-capture, .dl-added, .dl-scene-menu) {
@@ -168,17 +168,17 @@
   color: #eef0f8;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14), 0 14px 34px -14px rgba(0, 0, 0, 0.8);
 }
-.dl[data-theme="dark"] .dl-capture:focus-within { outline-color: #8ea0ff; box-shadow: 0 0 0 7px rgba(11, 16, 48, 0.7); }
+.dl[data-theme="dark"] .dl-capture:focus-within { outline-color: color-mix(in srgb, var(--dl-primary) 45%, white); box-shadow: 0 0 0 7px rgba(11, 16, 48, 0.7); }
 .dl[data-theme="dark"] .dl-capture-example { color: #a4abc6; }
-.dl[data-theme="dark"] .dl-capture-send { background: #5f78ff; }
 .dl[data-theme="dark"] .dl-cchip { background: #171d36; color: #eef0f8; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14); }
 .dl[data-theme="dark"] .dl-cchip[data-needs] { background: #3a2c08; color: #ffd873; }
-.dl[data-theme="dark"] .dl-cchip-act[aria-pressed="true"] { background: #4a63f0; color: #fff; }
-.dl[data-theme="dark"] .dl-added-act { color: #a9b8ff; }
+.dl[data-theme="dark"] .dl-cchip-act[aria-pressed="true"] { background: var(--dl-fill); color: var(--dl-on-fill); }
+/* The hero keeps the light variables, so the accent is paled here for the dark box */
+.dl[data-theme="dark"] .dl-added-act { color: color-mix(in srgb, var(--dl-primary) 45%, white); }
 .dl[data-theme="dark"] .dl-added-act:hover { background: #262f55; }
 .dl[data-theme="dark"] .dl-scene-head { color: #a4abc6; }
 .dl[data-theme="dark"] :is(.dl-scene-item:hover, .dl-scene-item:focus-visible) { background: #262f55; }
-.dl[data-theme="dark"] .dl-scene-item[aria-checked="true"] { background: #4a63f0; color: #fff; }
+.dl[data-theme="dark"] .dl-scene-item[aria-checked="true"] { background: var(--dl-fill); color: var(--dl-on-fill); }
 .dl[data-theme="dark"] .dl-close-day { background: rgba(6, 9, 28, 0.6); border-color: rgba(255, 255, 255, 0.18); }
 .dl[data-theme="dark"] .dl-close-day:hover { background: rgba(6, 9, 28, 0.8); }
 

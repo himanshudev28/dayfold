@@ -6,10 +6,12 @@
 import * as add from "./add";
 import { addGlasses, gainXp } from "./day";
 import { destination, parseQuickAdd, type QuickAddResult } from "./quickAdd";
+import { turnedBy, turnTo, undoTurn, type Turned } from "./library/pages";
+import { addHabit, removeHabit } from "./today/habits";
 import type { PlannerState } from "./types";
 
 export const CAPTURE_EXAMPLES: readonly string[] = [
-  "Call Mum tomorrow at 6",
+  "Call Maa tomorrow at 6",
   "Chai ₹20",
   "Finish slides for 45 min",
   "2 glasses of water",
@@ -105,6 +107,8 @@ function chipFor(item: Added, todayKey: string): string {
       return `${MOODS[item.mood]} · ${to.join(" · ")}`;
     case "goal":
       return `${item.title} · ${to.join(" · ")}`;
+    case "habit":
+      return `${item.name} · ${to.join(" · ")}`;
     case "note":
       return `${item.text} · ${to.join(" · ")}`;
   }
@@ -130,21 +134,20 @@ export function readCapture(
 
 /* ---------- adding ---------- */
 
-/** Keeps a per-day total of pages read; `pages` is negative when an entry is undone. */
+/** No longer called: turning the page counts the day's pages itself (library/pages.ts). */
 export type CountPages = (state: PlannerState, date: string, pages: number) => PlannerState;
 
 type Step =
-  | { kind: "task" | "event" | "expense" | "note"; id: string }
+  | { kind: "task" | "event" | "expense" | "note" | "habit"; id: string }
   | { kind: "goal"; id: string; selected: string }
   | { kind: "water"; added: number; at: string; lastTime: string }
-  | { kind: "pages"; bookId: string; from: number; to: number; pages: number }
+  | ({ kind: "pages" } & Turned)
   | { kind: "mood"; from: number | null; to: number };
 
 export interface CaptureUndo {
   day: string;
   planner?: string;
   steps: Step[];
-  countPages?: CountPages;
 }
 
 export interface ApplyOptions {
@@ -158,7 +161,7 @@ export interface ApplyOptions {
 
 type Outcome = { state: PlannerState; step: Step } | { message: string };
 
-function applyOne(state: PlannerState, item: Added, { newId, at, countPages }: ApplyOptions): Outcome {
+function applyOne(state: PlannerState, item: Added, { newId, at }: ApplyOptions): Outcome {
   switch (item.kind) {
     case "task": {
       const id = newId("t");
@@ -196,13 +199,13 @@ function applyOne(state: PlannerState, item: Added, { newId, at, countPages }: A
     case "reading": {
       const book = state.books.find((b) => b.status === "reading");
       if (!book) return { message: NO_BOOK };
-      const next = add.addPages(state, item.pages);
-      const to = next.books.find((b) => b.id === book.id)!.currentPage;
-      if (to === book.currentPage) return { message: LAST_PAGE };
-      return {
-        state: countPages ? countPages(next, state.currentDate, item.pages) : next,
-        step: { kind: "pages", bookId: book.id, from: book.currentPage, to, pages: item.pages },
-      };
+      const turned = turnedBy(state, book.id, book.currentPage + item.pages);
+      if (!turned) return { message: LAST_PAGE };
+      return { state: turnTo(state, book.id, turned.to), step: { kind: "pages", ...turned } };
+    }
+    case "habit": {
+      const id = newId("h");
+      return { state: addHabit(state, id, { name: item.name, target: "", icon: "move", tone: "sky" }), step: { kind: "habit", id } };
     }
     case "mood":
       return { state: { ...state, todayMood: item.mood }, step: { kind: "mood", from: state.todayMood, to: item.mood } };
@@ -228,7 +231,7 @@ export function applyCapture(state: PlannerState, items: CaptureItem[], options:
     added.push(item);
     steps.push(outcome.step);
   }
-  const undo: CaptureUndo = { day: state.currentDate, planner: options.planner, steps, countPages: options.countPages };
+  const undo: CaptureUndo = { day: state.currentDate, planner: options.planner, steps };
   return { state: next, undo, added, left };
 }
 
@@ -238,7 +241,7 @@ export function applyCapture(state: PlannerState, items: CaptureItem[], options:
 const without = <T extends { id: string }>(list: T[], id: string) =>
   list.some((x) => x.id === id) ? list.filter((x) => x.id !== id) : list;
 
-function undoOne(state: PlannerState, step: Step, { day, countPages }: CaptureUndo): PlannerState {
+function undoOne(state: PlannerState, step: Step): PlannerState {
   switch (step.kind) {
     case "task": {
       // Finished today's tasks are still in `tasks`, marked done
@@ -267,11 +270,10 @@ function undoOne(state: PlannerState, step: Step, { day, countPages }: CaptureUn
       const next = addGlasses(state, -step.added, step.at);
       return state.waterLastTime === step.at ? { ...next, waterLastTime: step.lastTime } : next;
     }
-    case "pages": {
-      const book = state.books.find((b) => b.id === step.bookId);
-      const next = book?.currentPage === step.to ? add.setBookPage(state, step.bookId, step.from) : state;
-      return countPages ? countPages(next, day, -step.pages) : next;
-    }
+    case "pages":
+      return undoTurn(state, step);
+    case "habit":
+      return removeHabit(state, step.id)?.state ?? state;
     case "mood":
       return state.todayMood === step.to ? { ...state, todayMood: step.from } : state;
   }
@@ -281,5 +283,5 @@ function undoOne(state: PlannerState, step: Step, { day, countPages }: CaptureUn
 export function undoCapture(state: PlannerState, undo: CaptureUndo, planner?: string): PlannerState {
   if (state.currentDate !== undo.day || planner !== undo.planner) return state;
   // Last first, so two entries of one kind unwind to where they began
-  return undo.steps.reduceRight((next, step) => undoOne(next, step, undo), state);
+  return undo.steps.reduceRight(undoOne, state);
 }

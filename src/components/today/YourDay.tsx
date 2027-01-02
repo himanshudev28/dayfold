@@ -11,6 +11,7 @@ import { applyPlan, busyToday, planDay, toPlan, undoPlan } from "@/lib/plan/plan
 import { prefsOf } from "@/lib/planner-docs";
 import { formatDuration, getDayStatus, todaysEvents } from "@/lib/schedule";
 import { formatTimeHHMM, usePlanner } from "@/lib/store";
+import { pageShown } from "@/lib/look";
 import type { TaskItem } from "@/lib/types";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useNow } from "@/lib/useNow";
@@ -301,7 +302,7 @@ export function YourDay() {
           startsFor={(minutes) => freeStarts(busyToday(state), minutes, Math.max(liveNowMin, 6 * 60))}
           onRemove={remove}
           onOpen={setSelectedBlockId}
-          onOpenEvent={() => setActiveView("calendar")}
+          onOpenEvent={pageShown(state, "calendar") ? () => setActiveView("calendar") : undefined}
         />
       </div>
     </section>

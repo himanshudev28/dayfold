@@ -73,7 +73,7 @@ function bringDrafts(store: Storage, uid: string) {
 }
 
 /** The lead of the planner on screen, as sync needs it. */
-export interface Seat extends Pick<Lead, "holds" | "take" | "write" | "sending"> {
+export interface Seat extends Pick<Lead, "holds" | "take" | "write" | "sending" | "settling"> {
   /** Lets go of the planner on screen, before another one is shown. */
   leave(): void;
   /** Starts on the planner now on screen. */

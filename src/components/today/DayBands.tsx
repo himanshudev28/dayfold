@@ -31,7 +31,8 @@ export interface BandsProps {
   startsFor: (durationMin: number) => number[];
   onRemove: (id: string) => void;
   onOpen: (id: string) => void;
-  onOpenEvent: () => void;
+  /** Absent while the Calendar page is hidden: an event is then only shown. */
+  onOpenEvent?: () => void;
 }
 
 /** The chips to plan and the three bands of the day (six rows on a phone). */

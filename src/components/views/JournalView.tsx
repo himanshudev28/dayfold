@@ -312,7 +312,7 @@ function GoodThings({
         icon={Heart}
         tone="coral"
         title="Three good things"
-        sub="A small daily habit that adds up"
+        sub="A small daily habit"
         right={
           <div className="flex items-center gap-0.5 sm:gap-1">
             <button
@@ -553,7 +553,7 @@ function MoodChart({
           icon={ChartLine}
           tone="sky"
           title="Mood, last 30 days"
-          sub="Hover the line. Tap a day to open it."
+          sub="Tap a day to open it"
         />
         <div className="grid shrink-0 grid-cols-2 gap-2 sm:w-[220px]">
           <StatTile tone="sky" label="Average" value={logged.length ? <CountUp value={average} format={(n) => n.toFixed(1)} /> : "–"} />
@@ -573,11 +573,11 @@ function MoodChart({
         >
           <defs>
             <linearGradient id="jr-area" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#3451e8" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="#3451e8" stopOpacity="0" />
+              <stop offset="0%" stopColor="var(--dl-primary)" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="var(--dl-primary)" stopOpacity="0" />
             </linearGradient>
             <linearGradient id="jr-line" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#3451e8" />
+              <stop offset="0%" stopColor="var(--dl-primary)" />
               <stop offset="60%" stopColor="#7c5cff" />
               <stop offset="100%" stopColor="#c55cf5" />
             </linearGradient>
@@ -853,7 +853,7 @@ function Entries({
                 aria-pressed={on}
                 onClick={() => setQuery(on ? "" : `#${t}`)}
                 className="dl-chip dl-chip-grey cursor-pointer"
-                style={on ? { background: "#3451e8", color: "#fff" } : undefined}
+                style={on ? { background: "var(--dl-fill)", color: "var(--dl-on-fill)" } : undefined}
               >
                 #{t}
               </button>

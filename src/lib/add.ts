@@ -9,7 +9,10 @@ import type { CalendarEvent, ExpenseItem, QuickNote, PlannerState } from "./type
 /** The length of a task that was not given one. */
 export const DEFAULT_TASK_LENGTH = "30m";
 
-/** A task for a later day waits in `laterTasks` until then. */
+/**
+ * A task for a later day waits in `laterTasks` until then. One for today is
+ * dated too, so that a look back can tell it was on the list and not finished.
+ */
 export function addTask(
   state: PlannerState,
   {
@@ -26,7 +29,7 @@ export function addTask(
   const today = state.currentDate;
   return date !== undefined && date > today
     ? { ...state, laterTasks: splitByDate([...state.laterTasks, { ...task, date }], today).later }
-    : { ...state, tasks: [...state.tasks, task] };
+    : { ...state, tasks: [...state.tasks, { ...task, date: today }] };
 }
 
 export function addEvent(

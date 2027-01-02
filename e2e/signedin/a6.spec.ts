@@ -51,7 +51,12 @@ for (const [name, theme, viewport] of [
       await openAccount(page, account(theme), "/#today");
       await expect(card(page, "Needs attention").getByText("Nothing needs you right now.")).toBeVisible();
 
-      const words = await main(page).innerText();
+      // The type box's examples are the app's own words, the same for everyone
+      const words = await main(page).evaluate((node) => {
+        const el = node as HTMLElement;
+        const examples = [...el.querySelectorAll<HTMLElement>(".dl-capture-example")].map((x) => x.innerText);
+        return examples.reduce((text, example) => text.replace(example, ""), el.innerText);
+      });
       for (const word of DEMO_WORDS) expect(words).not.toContain(word);
       expect(words).not.toMatch(/₹1,500\b|₹45,000|p\. 0\/|4,280|All clear/);
       expect(words).toContain("No book yet");

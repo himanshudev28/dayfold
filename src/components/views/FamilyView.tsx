@@ -28,11 +28,13 @@ import { FamilyMotif } from "@/components/scene/motifs/family";
 import { GiftIdeas } from "@/components/family/GiftIdeas";
 import { JobForm } from "@/components/family/JobForm";
 import { ListDrawer, type OpenList } from "@/components/family/ListDrawer";
+import { SelfForm } from "@/components/family/SelfForm";
 import { EmptyLine } from "@/components/shared/EmptyLine";
 import { passTurn, weekHelpedOf, weekNotStarted } from "@/lib/family/turns";
 import { addDays } from "@/lib/dates";
 import { birthdayLabel } from "@/lib/day";
 import { callEvery } from "@/lib/items";
+import { prefsOf } from "@/lib/planner-docs";
 import { SELF_ID, selfLook } from "@/lib/selfLook";
 import type { ContactBubble, FamilyMember, PlantItem, SharedListItem, ToneKey } from "@/lib/types";
 import { triggerBurst } from "@/components/shared/ConfettiBurst";
@@ -84,7 +86,7 @@ export function FamilyView() {
   } = usePlanner();
   const family = state.family.map((m) => {
     if (m.id !== SELF_ID) return m;
-    const look = selfLook(m, account);
+    const look = selfLook(m, account, prefsOf(state));
     // The portrait saved with "You" is the demo's, and is shown only with the demo
     return { ...m, ...look, avatar: !demo && look.avatar.startsWith("/family/") ? "" : look.avatar };
   });
@@ -95,6 +97,7 @@ export function FamilyView() {
   const [litCake, setLitCake] = useState<string | null>(null);
   const [job, setJob] = useState<{ id?: string } | null>(null);
   const [openList, setOpenList] = useState<OpenList | null>(null);
+  const [selfOpen, setSelfOpen] = useState(false);
   /** Birthdays whose gift ideas were opened or shut by hand; the next one starts open. */
   const [giftsOpen, setGiftsOpen] = useState<Record<string, boolean>>({});
   const addJobButton = useRef<HTMLButtonElement>(null);
@@ -202,7 +205,8 @@ export function FamilyView() {
                 index={i}
                 up={state.turnChores.filter((c) => memberById(c.currentId).id === m.id).length}
                 toDo={state.sharedLists.filter((c) => c.list === "chores" && !c.done && memberById(c.assigneeId).id === m.id).length}
-                onEdit={() => setEditing({ kind: "member", id: m.id })}
+                // The shared form cannot change a name chosen in Settings
+                onEdit={() => (m.id === SELF_ID && prefsOf(state).name ? setSelfOpen(true) : setEditing({ kind: "member", id: m.id }))}
               />
             ))}
           </div>
@@ -398,13 +402,13 @@ export function FamilyView() {
                     aria-selected={tab === t}
                     onClick={() => setTab(t)}
                     className="relative h-7 cursor-pointer rounded-full px-3 text-[12px] font-semibold capitalize transition-colors"
-                    style={{ color: tab === t ? "#fff" : "var(--dl-ink-2)" }}
+                    style={{ color: tab === t ? "var(--dl-on-fill)" : "var(--dl-ink-2)" }}
                   >
                     {tab === t && (
                       <motion.span
                         layoutId="dl-family-list"
                         className="absolute inset-0 rounded-full"
-                        style={{ background: "var(--dl-primary)" }}
+                        style={{ background: "var(--dl-fill)" }}
                         transition={{ type: "spring", stiffness: 420, damping: 32 }}
                       />
                     )}
@@ -765,6 +769,7 @@ export function FamilyView() {
           )
         }
       />
+      <SelfForm open={selfOpen} name={memberById(SELF_ID).name} onClose={() => setSelfOpen(false)} />
       <ListDrawer open={openList} family={family} assigneeId={person.id} onClose={() => setOpenList(null)} />
     </ViewRoot>
   );

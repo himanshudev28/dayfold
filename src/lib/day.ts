@@ -1,6 +1,7 @@
 /** Pure day logic: no React, no storage. */
 import { billOn, togglePaid } from "./bills";
 import { addDays, diffDays, formatDayMonth, monthKey, weekKeys, weekdayIndex } from "./dates";
+import { creditTaskFocus } from "./today/credit";
 import type { TaskItem, BirthdayItem, DayRecord, ExpenseItem, HabitItem, PlannerState, Run } from "./types";
 
 declare module "./types" {
@@ -415,6 +416,7 @@ export function settle(state: PlannerState, now: Date, toKeyOf: (d: Date) => str
     const endKey = toKeyOf(new Date(endsAt));
     if (endKey > next.currentDate) next = rollTo(next, endKey);
     next = creditFocus(next, mode);
+    next = creditTaskFocus(next, endKey, state.focusTimer.taskId, mode);
     next = { ...next, focusTimer: { ...next.focusTimer, endsAt: null, secondsLeft: mode * 60 } };
   }
   const today = toKeyOf(now);

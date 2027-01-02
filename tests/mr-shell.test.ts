@@ -116,7 +116,9 @@ import RootLayout from "../src/app/layout";
 import { DayPlannerApp } from "../src/components/DayPlannerApp";
 import { WeeklyReviewModal } from "../src/components/shell/WeeklyReviewModal";
 import { Dialog } from "../src/components/books/Dialog";
-import { FirstSignInDialog } from "../src/components/shell/Account";
+import { AccountPanel, FirstSignInDialog } from "../src/components/shell/Account";
+import { prefsOf, setPref } from "../src/lib/planner-docs";
+import type { PlannerState } from "../src/lib/types";
 import { CloseDayModal, CommandPalette, LiveToast, QuickAddModal } from "../src/components/shell/Modals";
 import { createInitialState, INITIAL_STATE } from "../src/lib/seed";
 
@@ -770,5 +772,44 @@ describe("the Day notes drawer", () => {
     await openNotes({ state: { ...state, notes: [{ id: "n", time: "09:00", text: link }] } });
     const note = inDrawer("p", /^https:/);
     expect(["min-w-0", "flex-1", "[overflow-wrap:anywhere]"].every((name) => has(note, name))).toBe(true);
+  });
+});
+
+/* Signed in there is no browser test: the build for it has no Firebase, so no account */
+describe("the account window and the name chosen in Settings", () => {
+  const account = { uid: "u1", name: "Test Person", email: "test@example.com", photo: "" };
+  const open = (mode: string) => {
+    const saveName = vi.fn(async () => {});
+    const now: Record<string, unknown> & { state: PlannerState } = {
+      account,
+      mode,
+      saveName,
+      syncStatus: "saved",
+      state: setPref(createInitialState(TODAY), "name", "Kabir"),
+      change: (fn: (s: PlannerState) => PlannerState) => (now.state = fn(now.state)),
+    };
+    planner.now = now;
+    show(AccountPanel, { open: true, onClose: nothing });
+    return { now, saveName };
+  };
+
+  it("shows the chosen name, and a new one is written where Settings reads it", async () => {
+    const { now, saveName } = open("own");
+    expect(text(find('[id="account-title"]'))).toBe("Kabir");
+    click(find("button", /^Change name$/));
+    const field = find("input", undefined);
+    (field.props.onChange as (e: unknown) => void)({ target: { value: " Asha " } });
+    draw();
+    (find("form").props.onSubmit as (e: unknown) => void)({ preventDefault: nothing });
+    await vi.advanceTimersByTimeAsync(1);
+    draw();
+    expect(saveName).toHaveBeenCalledWith(" Asha ");
+    expect(prefsOf(now.state).name).toBe("Asha");
+    expect(text(find('[id="account-title"]'))).toBe("Asha");
+  });
+
+  it("takes nothing from the planner behind while the account's is loading", () => {
+    open("loading");
+    expect(text(find('[id="account-title"]'))).toBe("Test Person");
   });
 });

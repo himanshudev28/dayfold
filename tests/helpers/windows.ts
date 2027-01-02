@@ -356,8 +356,9 @@ export class Tab {
         },
         record: (mark) => recordOf(store, this.key, this.state, mark),
         adopt: (record) => {
-          const next = owner ? readUserCopy(store, owner, today(), record) : this.parse(record);
+          const next = owner ? readUserCopy(store, owner, today(), record) : this.guest(record);
           if (next) this.stored = this.state = next;
+          return next !== null;
         },
         ready: () => this.settle(),
         visible: () => this.visible,
@@ -378,6 +379,11 @@ export class Tab {
     const { endsAt } = this.state.focusTimer;
     if (endsAt !== null) setTimeout(() => this.check(), Math.max(0, endsAt - Date.now()) + 5);
     void (this.visible ? this.lead.take() : this.lead.join());
+  }
+  /** A guest planner another window stored. Null when it cannot be read: then the demo is not put in its place. */
+  private guest(record: string) {
+    const { state, problem } = loadState({ getItem: (k) => (k === this.key ? record : null), setItem() {} }, today(), this.key);
+    return problem === null || problem === "repaired" ? state : null;
   }
   /** A stored planner, without taking over anything that goes with it. */
   private parse(record: string) {
@@ -466,6 +472,7 @@ export class Tab {
     this.win.act(() => {
       this.visible = false;
       if (this.lead.holds()) this.flush();
+      this.lead.hidden();
       this.engine?.wake();
     });
   }

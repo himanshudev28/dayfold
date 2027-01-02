@@ -11,6 +11,7 @@ export type QuickAddResult =
   | { kind: "reading"; pages: number }
   | { kind: "mood"; mood: 0 | 1 | 2 | 3 | 4 }
   | { kind: "goal"; title: string }
+  | { kind: "habit"; name: string }
   | { kind: "note"; text: string }
   | { kind: "needs-input"; message: string };
 
@@ -514,8 +515,11 @@ export function parseQuickAdd(raw: string, mode: string, todayKey: string, nowMi
       return note();
     case "Goal":
       return goal();
+    case "Habit": {
+      const name = tidy(text);
+      return name ? { kind: "habit", name } : needs("Name the habit in a few words.");
+    }
     case "Task":
-    case "Habit":
       return planned(text, "task", todayKey, nowMin);
     case "Event":
       return planned(text, "event", todayKey, nowMin);
@@ -593,6 +597,8 @@ export function destination(read: Added, todayKey: string): string {
       return "Journal · Mood";
     case "goal":
       return "Plans · Goals";
+    case "habit":
+      return "Today · Habits";
     case "note":
       return "Day notes";
   }
@@ -635,6 +641,8 @@ export function receipt(
       return { text: "Your mood is saved.", open: "journal" };
     case "goal":
       return { text: `${read.title} is on your goals.`, open: "plans" };
+    case "habit":
+      return { text: `${read.name} is on your habits.`, open: "today" };
     case "note":
       return { text: "Saved to Day notes.", open: "notes" };
   }

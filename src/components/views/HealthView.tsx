@@ -25,6 +25,7 @@ import { shownExercises } from "@/lib/exercises";
 import { GOALS, readGoal, setGoal, setNight as saveNightTimes, undoGoal, undoNight, type GoalKey, type Night } from "@/lib/health/goals";
 import { GYM_NAME_MAX, gymName, setGymName, undoGymName } from "@/lib/health/gym";
 import { extrasOf } from "@/lib/planner-docs";
+import { pageShown } from "@/lib/look";
 import { openPractice } from "@/lib/practice/open";
 import { usePlanner } from "@/lib/store";
 import type { ToneKey } from "@/lib/types";
@@ -709,7 +710,8 @@ export function HealthView() {
                 {workout || <span className="text-[var(--dl-ink-3)]">Name this workout</span>}
               </InlineEdit>
             </div>
-            {exercises.length > 0 && (
+            {/* The session lives on the Practice page, so there is none to start while that is hidden */}
+            {exercises.length > 0 && pageShown(state, "practice") && (
               <button
                 type="button"
                 onClick={() => openPractice("gym")}

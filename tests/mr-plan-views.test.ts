@@ -204,8 +204,11 @@ describe("Trips", () => {
       expect(text).toContain(`|${location}|`);
     }
     expect(text).toContain("|Goa trip|11 Jan 2027|");
-    expect(text).not.toContain("Ana's wedding");
-    expect(text).not.toContain("Half marathon");
+    // The trips panel only: the banner above it may name a goal
+    const panel = text.slice(text.indexOf("|Trips & events|"));
+    expect(panel).toContain("|Goa trip|");
+    expect(panel).not.toContain("Ana's wedding");
+    expect(panel).not.toContain("Half marathon");
   });
 
   it("are none in a planner that has none", () => {

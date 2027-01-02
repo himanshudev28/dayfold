@@ -1,3 +1,4 @@
+import { extrasOf } from "../src/lib/planner-docs";
 import { describe, expect, it } from "vitest";
 import {
   applyCapture,
@@ -33,7 +34,7 @@ const empty = () => freeze(createEmptyState(TODAY));
 describe("examples", () => {
   it("lists the five shown to the person", () => {
     expect(CAPTURE_EXAMPLES).toEqual([
-      "Call Mum tomorrow at 6",
+      "Call Maa tomorrow at 6",
       "Chai ₹20",
       "Finish slides for 45 min",
       "2 glasses of water",
@@ -42,7 +43,7 @@ describe("examples", () => {
   });
 
   it.each<[string, object, string]>([
-    ["Call Mum tomorrow at 6", { kind: "event", title: "Call Mum", date: "2027-01-02", time: "18:00" }, "Call Mum · Calendar · Sat 2 Jan 18:00"],
+    ["Call Maa tomorrow at 6", { kind: "event", title: "Call Maa", date: "2027-01-02", time: "18:00" }, "Call Maa · Calendar · Sat 2 Jan 18:00"],
     ["Chai ₹20", { kind: "expense", label: "Chai", amount: 20, category: "Food" }, "Chai · ₹20 · Food · today"],
     ["Finish slides for 45 min", { kind: "task", title: "Finish slides", duration: "45m" }, "Finish slides · Today's list"],
     ["2 glasses of water", { kind: "water", glasses: 2 }, "2 glasses · Health · Water"],
@@ -81,7 +82,7 @@ describe("the comma table", () => {
     ["call Sam, feeling good", ["call Sam", "feeling good"]],
     ["call Sam, 20 pages", ["call Sam", "20 pages"]],
     ["lunch, ₹200", ["lunch, ₹200"]],
-    ["Call Mum, tomorrow at 6", ["Call Mum, tomorrow at 6"]],
+    ["Call Maa, tomorrow at 6", ["Call Maa, tomorrow at 6"]],
     ["Dentist on Friday, 9 am", ["Dentist on Friday, 9 am"]],
     ["Party on 5 Jan, 2027", ["Party on 5 Jan, 2027"]],
     ["Pay Sam ₹1,200", ["Pay Sam ₹1,200"]],
@@ -168,7 +169,14 @@ describe("undo", () => {
   ])("puts %s back exactly", (_name, make) => {
     const before = make();
     const { state, undo } = apply(before, everything);
-    expect(undoCapture(state, undo)).toEqual(before);
+    const back = undoCapture(state, undo);
+    // The pages turned back leave an empty count and the furthest page counted behind
+    expect(extrasOf(back).pagesRead).toEqual(extrasOf(before).pagesRead);
+    const books = back.books.map(({ readTo, ...b }) => {
+      expect(readTo ?? b.currentPage).toBe(b.currentPage);
+      return b;
+    });
+    expect({ ...back, books, extras: before.extras }).toEqual(before);
   });
 
   it.each([11, 12])("takes back only the water really added, at %i", (glasses) => {
@@ -232,11 +240,22 @@ describe("undo", () => {
     expect(undoCapture(state, undo, "a").tasks).toEqual(demo().tasks);
   });
 
-  it("feeds a per-day pages total both ways", () => {
-    const calls: [string, number][] = [];
-    const countPages = (s: PlannerState, date: string, pages: number) => (calls.push([date, pages]), s);
-    const { state, undo } = apply(demo(), "10 pages", { countPages });
-    undoCapture(state, undo);
-    expect(calls).toEqual([[TODAY, 10], [TODAY, -10]]);
+  it("counts the day's pages once, only those really turned, and Undo takes them back", () => {
+    const before = demo();
+    const book = before.books.find((b) => b.status === "reading")!;
+    const read = (s: PlannerState) => extrasOf(s).pagesRead[TODAY] ?? 0;
+    const calls: unknown[] = [];
+    const countPages = (s: PlannerState) => (calls.push(s), s);
+    const { state, undo } = apply(before, "10 pages", { countPages });
+    expect(read(state)).toBe(10);
+    expect(calls).toEqual([]);
+    expect(read(undoCapture(state, undo))).toBe(0);
+
+    const end = apply(before, "999 pages");
+    expect(read(end.state)).toBe(book.pages - book.currentPage);
+    const back = undoCapture(end.state, end.undo);
+    expect(back.books.find((b) => b.id === book.id)!.currentPage).toBe(book.currentPage);
+    expect(read(back)).toBe(0);
   });
+
 });

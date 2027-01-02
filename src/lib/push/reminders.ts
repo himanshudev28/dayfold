@@ -7,7 +7,7 @@ import { billOn, dueIn, paidUpTo, tapMonth } from "../bills";
 import { addDays, formatDayMonth, monthKey, weekdayIndex } from "../dates";
 import { rollTo } from "../day";
 import { formatMoney } from "../money";
-import type { NudgeKind } from "../nudges";
+import { nudgePageShown, type NudgeKind } from "../nudges";
 import { dayBlocks } from "../plan/link";
 import { prefsOf } from "../planner-docs";
 import { KINDS } from "../notify";
@@ -104,9 +104,10 @@ export function planReminders(
   const today = state.currentDate;
   // How long before a block or appointment; at least 45, so it still comes before the start
   const lead = leadMin ?? prefsOf(state).lead;
+  const wanted = kinds.filter((k) => nudgePageShown(state, k));
   const out: Reminder[] = [];
   const add = (kind: NudgeKind, day: string, min: number, id: string, title: string, body: string) => {
-    if (kinds.includes(kind)) {
+    if (wanted.includes(kind)) {
       out.push({ id: id.slice(0, 200), at: timeOn(day, min, zone), kind, title: cut(title, 80), body: cut(body, 160) });
     }
   };

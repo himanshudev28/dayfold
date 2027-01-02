@@ -127,6 +127,8 @@ export interface TripItem {
   budget: number;
   saved: number;
   nights?: number;
+  /** One of TRIP_PICTURES; see pictureOf in plans/trips.ts. */
+  picture?: string;
 }
 
 export interface CalendarEvent {

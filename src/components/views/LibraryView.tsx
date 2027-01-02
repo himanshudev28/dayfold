@@ -447,7 +447,7 @@ export function LibraryView() {
                     change((s) => turnTo(s, book.id, page));
                   }}
                   className="dl-range mt-3 w-full"
-                  style={{ accentColor: "var(--dl-tone-blue)" }}
+                  style={{ accentColor: "var(--dl-primary)" }}
                 />
                 {/* The date rests on the pages-a-day goal */}
                 {(pace !== null || pagesLeft <= 0) && (

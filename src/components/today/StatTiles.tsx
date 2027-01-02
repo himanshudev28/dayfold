@@ -8,7 +8,7 @@ import { CountUp } from "@/components/shared/Drawers";
 import { billDue } from "@/components/views/billDue";
 import { budgetOf, formatMoney } from "@/lib/money";
 import { usePlanner } from "@/lib/store";
-import { shownTiles } from "@/lib/today/cards";
+import { pageShown, shownTiles } from "@/lib/today/cards";
 import "./todayCards.css";
 import type { ToneKey } from "@/lib/types";
 
@@ -90,7 +90,7 @@ export function StatTiles() {
   const bookPct = currentBook?.pages ? Math.round((currentBook.currentPage / currentBook.pages) * 100) : 0;
   // The stock cover stands in only in the demo, for one of its books that has no picture
   const bookCover =
-    localCover || currentBook?.cover || (demo && currentBook && !currentBook.fileHash ? "/covers/lantern-keeper.webp" : undefined);
+    localCover || currentBook?.cover || (demo && currentBook && !currentBook.fileHash ? "/covers/monsoon-clockmaker.webp" : undefined);
 
   const nextBill = state.bills
     .filter((b) => !b.paid)
@@ -99,7 +99,9 @@ export function StatTiles() {
   const nextTrip = state.trips
     .filter((t) => t.daysAway >= 0)
     .sort((a, b) => a.daysAway - b.daysAway)[0];
-  const nextBirthday = [...state.birthdays].sort((a, b) => a.daysLeft - b.daysLeft)[0];
+  // A hidden Family page takes its birthdays off Today too
+  const familyShown = pageShown(state, "family");
+  const nextBirthday = familyShown ? [...state.birthdays].sort((a, b) => a.daysLeft - b.daysLeft)[0] : undefined;
 
   const stepsGoal = state.stepsGoal.toLocaleString("en-US");
   const shown = shownTiles(state);
@@ -276,9 +278,9 @@ export function StatTiles() {
                 {nextBirthday.name} {nextBirthday.daysLeft === 0 ? "today" : `in ${nextBirthday.daysLeft}d`}
               </span>
             </>
-          ) : (
+          ) : familyShown ? (
             "No birthdays added"
-          )}
+          ) : null}
         </div>
         {/* fills over the four weeks before the trip */}
         <KpiBar tone="coral" pct={nextTrip ? ((28 - nextTrip.daysAway) / 28) * 100 : 0} />

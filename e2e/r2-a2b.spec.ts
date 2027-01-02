@@ -41,7 +41,7 @@ test("the keyboard stays in Close the day when the winding ends on its own", asy
 test("a guest's week counts as reviewed with nothing typed", async ({ page }) => {
   await open(page);
   await page.goto("/#plans");
-  await page.getByRole("tab", { name: "Weekly review" }).click();
+  await page.getByRole("tab", { name: "Review", exact: true }).click();
   await page.getByRole("button", { name: /^(Start|Edit) review$/ }).click();
   const dialog = page.getByRole("dialog", { name: "Weekly review" });
   for (let i = 0; i < 4; i++) await dialog.getByRole("button", { name: "Next", exact: true }).click();

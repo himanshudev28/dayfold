@@ -8,13 +8,6 @@ import { expect, test } from "../helpers";
 import { openAccount, savedAccount } from "../signedin-helpers";
 
 const empty = (theme: "light" | "dark" = "light"): PlannerState => ({ ...createEmptyState(toKey(new Date())), theme, habits: [] });
-/* The side panel's "Today so far" ring divides by the number of habits (DayNotesSidebar),
-   so no habits logs this once. Remove this filter when that is put right. */
-test.afterEach(({ consoleErrors }) => {
-  for (let i = consoleErrors.length - 1; i >= 0; i--) {
-    if (/Received NaN .*strokeDashoffset/.test(consoleErrors[i])) consoleErrors.splice(i, 1);
-  }
-});
 const habits = (page: Page) => page.locator("#today-habits");
 const noSideScroll = async (page: Page) =>
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
