@@ -43,9 +43,18 @@ for (const [name, theme, viewport, reducedMotion] of [
         { title: "Hampi", location: "Karnataka", daysAway: 12, nights: 3, picture: "hills" },
       ]);
       if (viewport.width < 500) {
-        for (const target of [edit, page.getByRole("button", { name: "Delete Hampi" }), page.getByRole("tab", { name: "Review" })]) {
+        for (const target of [edit, page.getByRole("button", { name: "Delete Hampi" })]) {
           expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         }
+        // A tab in the banner is drawn 36px tall and takes taps over 44px
+        const reach = await page.getByRole("tab", { name: "Review" }).evaluate((tab) => {
+          const box = tab.getBoundingClientRect();
+          const x = box.x + box.width / 2;
+          const mine = (y: number) => document.elementFromPoint(x, y)?.closest('[role="tab"]') === tab;
+          const extra = (44 - box.height) / 2;
+          return mine(box.top - extra + 1) && mine(box.bottom + extra - 1);
+        });
+        expect(reach).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       }
 
