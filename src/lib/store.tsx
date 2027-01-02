@@ -12,6 +12,8 @@ import React, {
 import * as add from "./add";
 import { billDue } from "./bills";
 import { formatMoney, keepBudget, resetBudget } from "./money";
+import { keepDocs } from "./planner-docs";
+import { turnTo, turnedBy } from "./library/pages";
 import { subscribeClock } from "./clock";
 import { createStore, useTracked } from "./tracked";
 import { createWriter } from "./writer";
@@ -52,7 +54,7 @@ import { CATEGORY_TONE, saveItem as save, type Editing, type ItemEdit } from "./
 import { plannerMode, showsDemo, type PlannerMode } from "./mode";
 import { backUpBeforeReset, loadState, saveState, STORAGE_KEY } from "./persist";
 import { removeEntry, removeEvent, removeOwn, removeTask, restoreItem, type OwnKind, type RemovedItem } from "./remove";
-import { createInitialState, INITIAL_STATE, SPANISH_CARDS } from "./seed";
+import { createInitialState, INITIAL_STATE } from "./seed";
 import {
   addSticky as stick, changeSticky, keepSticky, removeSticky as unstick, restoreSticky, type StickyChange,
 } from "./sticky";
@@ -196,7 +198,6 @@ interface PlannerContextValue {
   deleteBook: (bookId: string) => void;
   startQueuedBook: (bookId: string) => void;
   reorderBookQueue: (fromIdx: number, toIdx: number) => void;
-  answerFlashcard: (gotIt: boolean) => void;
   saveGratitude: (items: string[]) => void;
   addJournalEntry: (
     title: string,
@@ -243,6 +244,7 @@ const VALID_VIEWS: ViewId[] = [
   "calendar",
   "plans",
   "health",
+  "practice",
   "money",
   "family",
   "library",
@@ -361,7 +363,9 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     let theirs: PlannerState | null;
     if (owner) {
       // Together with what they have agreed with the server
-      theirs = readUserCopy(window.localStorage, owner, toKey(new Date()), raw);
+      // An older Dayfold saved without the choices and the extras: this window's stay, with what the server told since
+      const mine = older ? (leadRef.current?.holds() ? stateRef.current : (adopted.current ?? stateRef.current)) : undefined;
+      theirs = readUserCopy(window.localStorage, owner, toKey(new Date()), raw, mine);
     } else {
       const loaded = readGuest(raw);
       if (loaded.problem === "newer") {
@@ -374,7 +378,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     // A window still on an older Dayfold dropped the Sticky list or the budget: then it is written back
     // From before the edits that wait, or they would be made twice. The leading window has none
     const here = leadRef.current?.holds() ? stateRef.current : (adopted.current ?? stateRef.current);
-    const next = older ? keepBudget(keepSticky(theirs, here), here) : theirs;
+    const next = older ? keepDocs(keepBudget(keepSticky(theirs, here), here), here) : theirs;
     if (next === theirs) fromOtherTab.current = theirs;
     adopted.current = next;
     replace(next);
@@ -727,7 +731,7 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
       });
       return;
     }
-    edit((s) => resetBudget(createInitialState(toKey(new Date())), s));
+    edit((s) => keepDocs(resetBudget(createInitialState(toKey(new Date())), s), s));
     try {
       // Half-written Journal text goes with the notes it belongs to
       for (const name of ["entry", "good"]) window.localStorage.removeItem(`${STORAGE_KEY}_draft_${name}`);
@@ -1526,15 +1530,6 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [edit]);
 
-  const answerFlashcard = useCallback((gotIt: boolean) => {
-    edit((s) => ({
-      ...s,
-      flashcardIndex: (s.flashcardIndex + 1) % SPANISH_CARDS.length,
-      spanishXp: s.spanishXp + (gotIt ? 10 : 2),
-      spanishStreak: gotIt ? s.spanishStreak : s.spanishStreak,
-    }));
-  }, [edit]);
-
   const saveGratitude = useCallback(
     (items: string[]) => {
       edit((s) => saveGratitudeFor(s, items));
@@ -1675,11 +1670,19 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
           break;
         case "reading": {
           const book = stateRef.current.books.find((b) => b.status === "reading");
-          edit((s) => add.addPages(s, r.pages));
+          // Only the pages really turned: a book near its end takes fewer, and one at its end none
+          const turned = book && turnedBy(stateRef.current, book.id, book.currentPage + r.pages);
+          // Through the Library's own page turn, so the pages count in the day's reading
+          edit((s) => {
+            const reading = s.books.find((b) => b.status === "reading");
+            return reading ? turnTo(s, reading.id, reading.currentPage + r.pages) : s;
+          });
           showToast(
-            book
-              ? { title: `+${r.pages} pages logged`, subtitle: book.title, tone: "violet", icon: "sparkle" }
-              : { title: "Nothing logged", subtitle: "Start a book in the Library first.", tone: "coral", icon: "heart" }
+            !book
+              ? { title: "Nothing logged", subtitle: "Start a book in the Library first.", tone: "coral", icon: "heart" }
+              : turned
+                ? { title: `+${turned.to - turned.from} pages logged`, subtitle: book.title, tone: "violet", icon: "sparkle" }
+                : { title: "Nothing logged", subtitle: `${book.title} is already on its last page.`, tone: "coral", icon: "heart" }
           );
           break;
         }
@@ -1802,7 +1805,6 @@ export function PlannerProvider({ children }: { children: React.ReactNode }) {
     deleteBook,
     startQueuedBook,
     reorderBookQueue,
-    answerFlashcard,
     saveGratitude,
     addJournalEntry,
     deleteJournalEntry,

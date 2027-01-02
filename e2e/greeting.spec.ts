@@ -29,5 +29,5 @@ test("the visitor is spoken to as you on the Family page", async ({ page }) => {
   await expect(page.getByText(/You\s+are leading this week/)).toBeVisible();
   expect(await pageWords(page)).not.toMatch(/You is|You's/);
   await page.getByRole("button", { name: "School run done. Pass to You" }).click();
-  await expect(page.getByText("Your turn")).toBeVisible();
+  await expect(page.getByText("Your turn", { exact: true })).toBeVisible();
 });

@@ -34,7 +34,10 @@ test("the demo shows the starters without saving them, and the address opens the
   // Start picks the paused session up; another routine asks for a second press
   await page.keyboard.press("Enter");
   await expect(player.getByText("Rest, then")).toBeVisible();
+  // The keyboard is in the player before Escape, and the player is gone before the next key
+  await expect.poll(() => player.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press("Escape");
+  await expect(player).toHaveCount(0);
   await page.getByRole("button", { name: "Routine: Yoga" }).press("Enter");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");

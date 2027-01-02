@@ -71,14 +71,6 @@ function WorkspaceShell() {
   // A deferred switch keeps the old view on screen until the new one has arrived: no blank frame
   const shownView = useDeferredValue(activeView);
 
-  // "#practice" is not yet among the addresses the store reads for itself
-  useEffect(() => {
-    const read = () => window.location?.hash === "#practice" && setActiveView("practice");
-    read();
-    window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
-  }, [setActiveView]);
-
   useEffect(() => {
     const warm = () => (Object.keys(VIEW_LOADERS) as (keyof typeof VIEW_LOADERS)[]).forEach(preloadView);
     if (!("requestIdleCallback" in window)) {

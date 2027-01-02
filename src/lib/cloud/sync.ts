@@ -10,6 +10,7 @@ import { isDateKey, toKey } from "../dates";
 import { settle } from "../day";
 import { createEmptyState } from "../seed";
 import { keepBudget } from "../money";
+import { keepDocs } from "../planner-docs";
 import { stickyAfterRestore } from "../sticky";
 import type { Lead, Mark } from "../lead";
 import type { PlannerState } from "../types";
@@ -114,6 +115,8 @@ const errorText = (error: unknown) => {
 function label(name: string) {
   const [folder, id] = name.split("/");
   if (folder === "days") return `the day ${id}`;
+  if (id === "prefs") return "your settings";
+  if (id === "extras") return "your lists";
   return id.startsWith("journal-") ? `the ${id.slice(8)} journal` : id;
 }
 
@@ -784,8 +787,12 @@ export function importPlanner(
     ? backUpBeforeReset(store, current, `${userKey(uid)}:before_reset`)
     : backUpBeforeReset(store, current);
   if (!saved) return no("A backup of the current planner could not be saved, so nothing was changed.");
-  const next = keepBudget(
-    stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+  // A backup from before the choices and the extras says nothing about them, so the ones here stay
+  const next = keepDocs(
+    keepBudget(
+      stickyAfterRestore(state, current, () => `sk-${Date.now()}-${Math.random().toString(36).slice(2)}`),
+      current,
+    ),
     current,
   );
   return { ok: true, state: keepDevice(settle(next, new Date(), toKey), current) };

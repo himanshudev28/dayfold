@@ -36,6 +36,7 @@ import {
   type Turn,
 } from "./sync";
 import { createUsage } from "./usage";
+import { prefsOf } from "../planner-docs";
 import { removeThisDevice } from "../push/device";
 
 const LAST_UID_KEY = "dayfold_last_uid";
@@ -477,7 +478,7 @@ export function useCloudSync(options: Options) {
   return {
     account,
     /** First name to greet with, "" for a guest. */
-    greetName: firstName(account ? account.name : remembered),
+    greetName: firstName(prefsOf(state).name ?? (account ? account.name : remembered)),
     saveName,
     ...report,
     firstSignIn,

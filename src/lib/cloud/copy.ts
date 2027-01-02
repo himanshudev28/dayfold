@@ -114,19 +114,48 @@ function stickyBeside(store: Store, key: string, now: Doc | undefined) {
   return stickyFrom((merge3(was, stickyDoc(kept) ?? {}, now ?? was) ?? {}) as Doc);
 }
 
+type Kept = Pick<PlannerState, "prefs" | "extras">;
+
+/**
+ * The choices or the extras of a planner last saved by a Dayfold that does not know
+ * them: what this window holds, with what the server has told since. Only what the
+ * server last agreed would take back a change made here that has not been sent yet.
+ */
+function docBeside(name: "prefs" | "extras", found: Record_, was: Docs | undefined, here?: Kept) {
+  if (found.state[name] !== undefined) return undefined;
+  const now = found.base[`data/${name}`];
+  const mine = here?.[name] as Doc | undefined;
+  if (!mine) return now;
+  const before = (was?.[`data/${name}`] ?? {}) as Doc;
+  return (merge3(before, mine, now ?? before) ?? mine) as Doc;
+}
+
 /**
  * This user's copy, or null. Also takes over what is stored as agreed, so call
  * it only when its planner is the one about to go on screen. `raw` is the copy as
- * another window handed it over, which storage may not show yet.
+ * another window handed it over, which storage may not show yet. `here` is the
+ * planner on screen in this window, when the copy was saved by another one.
  */
-export function readUserCopy(store: Store, uid: string, todayKey: string, raw?: string | null): PlannerState | null {
+export function readUserCopy(
+  store: Store,
+  uid: string,
+  todayKey: string,
+  raw?: string | null,
+  here?: Kept,
+): PlannerState | null {
   const found = readRecord(store, uid, raw ?? undefined);
   if (!found) return null;
   const key = userKey(uid);
+  // What this window had agreed, before the stored copy takes its place below
+  const was = here && cacheOf(store).get(uid)?.base;
   const beside = found.state.sticky === undefined && stickyBeside(store, key, found.base["data/sticky"]);
   // An older Dayfold hears of the month's budget too, and saves without it
   const month = found.state.monthBudget ?? found.base["data/budget"]?.month;
-  const state = JSON.stringify({ ...found.state, ...beside, ...(month !== undefined && { monthBudget: month }) });
+  // The same for the choices and the extras
+  const prefs = docBeside("prefs", found, was, here);
+  const extras = docBeside("extras", found, was, here);
+  const docs = { ...(prefs && { prefs }), ...(extras && { extras }) };
+  const state = JSON.stringify({ ...docs, ...found.state, ...beside, ...(month !== undefined && { monthBudget: month }) });
   const loaded = loadState(
     { getItem: (k) => (k === key ? state : store.getItem(k)), setItem: (k, v) => store.setItem(k, v) },
     todayKey,

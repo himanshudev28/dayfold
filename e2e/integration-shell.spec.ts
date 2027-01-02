@@ -37,9 +37,10 @@ test("a found event picked on the open Calendar leaves the focus in the day's dr
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("combobox", { name: "Search and commands" }).fill("kiln");
   await page.getByRole("group", { name: "Found" }).getByRole("option", { name: /Pottery kiln visit/ }).click();
+  // The palette is still fading out while the day opens, and it holds the same words
+  await expect(page.getByRole("combobox", { name: "Search and commands" })).toHaveCount(0);
   const day = page.getByRole("dialog").filter({ hasText: "Pottery kiln visit" });
   await expect(day).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Search and commands" })).toHaveCount(0);
   await expect.poll(() => day.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 });
 
